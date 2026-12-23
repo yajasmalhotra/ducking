@@ -76,6 +76,13 @@ import SwiftUI
         .onChange(of:scene,initial:true) { _, phase in
             if phase == .background { speech.cancel() }
             if phase == .active {
+                #if targetEnvironment(simulator)
+                // The dedicated simulator already completed setup. Let its
+                // launcher reopen Practice without changing device onboarding.
+                if ProcessInfo.processInfo.arguments.contains("--ducking-practice") {
+                    practicing = true
+                }
+                #endif
                 shared = Transfer.read() != nil
                 if !shared { Transfer.clear() }
             }
@@ -157,6 +164,9 @@ import SwiftUI
                 Text("Includes English, texting slang and technical terms. Uppercase acronyms and mixed-case words keep their spelling.")
                 Link("FrequencyWords by Hermit Dave • English 2018",destination:URL(string:"https://github.com/hermitdave/FrequencyWords")!)
                 Link("Filtered and sorted list • CC BY-SA 4.0",destination:URL(string:"https://creativecommons.org/licenses/by-sa/4.0/")!)
+                Link("Tatoeba English sentences • CC0",destination:URL(string:"https://tatoeba.org/en/downloads")!)
+                Link("Google Books word list • filtered from david47k",destination:URL(string:"https://github.com/david47k/top-english-wordlists")!)
+                Link("Word list license • CC BY 3.0",destination:URL(string:"https://creativecommons.org/licenses/by/3.0/")!)
                 Link("FUTO swipe training data • MIT",destination:URL(string:"https://huggingface.co/datasets/futo-org/swipe.futo.org")!)
             }
         }

@@ -196,6 +196,24 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+for word in ["quantitative","microbiology","diffusion"] {
+    expect(expanded.swipe(Layout.path(word)).first == word,"supplemental swipe "+word)
+    expect(!expanded.recognizes(word),"swipe vocabulary must not change the tap dictionary")
+}
+expect(expanded.suggest("",after:"me",phrasePrefix:["let","me"]).first == "know","let me know")
+expect(expanded.suggest("",after:"you",phrasePrefix:["see","you"]).contains("soon"),"see you soon")
+expect(expanded.suggest("",after:"you",phrasePrefix:["have","you"]).contains("been"),"have you been")
+do {
+    let saved = text
+    text = "Let me "
+    typing.refresh()
+    expect(typing.options.first == "know","context in the live prediction strip")
+    text = "Let me. "
+    typing.refresh()
+    expect(!typing.options.contains("know"),"sentence boundary resets the prediction strip")
+    text = saved
+    typing.refresh()
+}
 for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
     expect(expanded.recognizes(term),"recognized modern term "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"modern swipe "+term)

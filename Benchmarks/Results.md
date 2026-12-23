@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 15 · Context and longer words
+
+We scored the frozen decoder on the same 48,401 public [FUTO swipe-1 gestures](https://huggingface.co/datasets/futo-org/swipe.futo.org) used for Build 14. These are prompted Wikipedia sentences with up to two correct preceding words. We used the separate development split while adjusting the model. [Reproduction and scope](Human/README.md)
+
+| First choices unless indicated | Build 14 | Build 15 without word network | Build 15 |
+| --- | ---: | ---: | ---: |
+| All gestures | 39,630 (81.88%) | 40,324 (83.31%) | 40,448 (83.57%) |
+| Top three | 42,440 (87.68%) | 43,153 (89.16%) | 43,161 (89.17%) |
+| 2–3 letters | 90.20% | 90.47% | 90.83% |
+| 4–6 letters | 78.22% | 79.11% | 79.44% |
+| 7+ letters | 75.93% | 79.53% | 79.56% |
+
+The word network accounted for 124 of the 818 extra first choices, including 63 short words. The other changes include additional vocabulary, frequency ranks, repeated-letter scoring and overshoot handling. Of 1,776 long targets outside the tap dictionary, 542 now ranked first. Long words already in the tap dictionary lost 45 first choices. The number of rejected gestures remained 125.
+
+Among 41,102 targets with preceding text, first-choice next-word hits grew from 3,578 (8.71%) to 4,663 (11.34%). Top-three hits grew from 6,393 (15.55%) to 7,595 (18.48%). The raw suggestion call took 0.45 ms at p95 before and 0.06 ms after on this Mac, timed once for each of 27,197 distinct prefixes. This excludes learning, display formatting and phrase overrides. On the separate 60-example conversation check, top-three hits rose from 27 to 41. That check overlaps the hand-written hints and was used during tuning.
+
+In the synthetic conversation replay, first choices fell from 6,846 to 6,837 of 7,072 and fully correct phrases from 2,091 to 2,081 of 2,304. Short challenge hits rose from 706 to 711 of 720. The two-letter set reached 1,472 first choices and 1,500 top-three hits out of 1,500. All 50 simulated “hi” swipes ranked first.
+
+The extra resources occupy 535 KiB on disk. In three alternating Mac replays of the first 12,000 development gestures, decoder p95 ranged from 1.16 to 2.66 ms for Build 14 and 1.55 to 3.49 ms for Build 15. Median peak process footprint was 17.19 and 17.96 MB respectively. Simulator restarts overlapped these runs and timing varied substantially with system load. These timings are unsuitable for estimating phone latency or energy use.
+
+### Simulator launch
+
+On the dedicated iOS 27.3 simulator, the extension crashed twice during startup while bridging a missing document identifier to Swift UUID. The keyboard now reads the public getter as an optional value and suspends predictions until a document is attached. Two subsequent cold boots opened Practice with Ducking selected and its process running. After the second boot, UI tests swiped “Hi” at 440, 540 and 840 points per second and tapped out “Let me ” followed by the “know” suggestion. No Full Access, keyboard reordering or injected text was required.
+
 ## Build 14 · Volunteer swipes
 
 We evaluated a frozen model on the held-out [FUTO swipe-1](https://huggingface.co/datasets/futo-org/swipe.futo.org) test split. Of 49,970 rows, 48,401 met the English gesture criteria. Each swipe starts with up to two preceding words from the prompt. The score ignores case and counts rejected gestures and unknown words as misses. These are prompted Wikipedia sentences. They give a different distribution from chats, and the prompt prefix avoids carrying mistakes forward. [Replay instructions and limitations](Human/README.md)

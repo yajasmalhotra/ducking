@@ -15,7 +15,7 @@ done
 "$d/replay" < "$d/test.tsv"
 ```
 
-Use dev to diagnose mistakes. Reserve test for evaluating a frozen model. To compare earlier code, extract its Engine folder with `git archive 9e14821 Engine | tar -x -C "$d"` and compile the current replay file against `"$d"/Engine/*.swift`. Run that binary from inside `"$d"` to use its vocabulary. Add `--no-context` to withhold the prompt prefix. Compile with `-D DUCKING_SKIP_NEURAL` to disable the network.
+Use dev to diagnose mistakes. Reserve test for evaluating a frozen model. To compare earlier code, extract its Engine folder with `git archive 9e14821 Engine | tar -x -C "$d"` and compile the current replay file against `"$d"/Engine/*.swift`. Run that binary from inside `"$d"` to use its vocabulary. Add `--no-context` to withhold the prompt prefix. Compile with `-D DUCKING_SKIP_NEURAL` to disable both neural models. Use `-D DUCKING_SKIP_LANGUAGE` for just the word-context network or `-D DUCKING_SKIP_LEXICON` for the extra ranks and vocabulary.
 
 The converter keeps lowercased English words with at least two letters, including internal apostrophes. It strips surrounding punctuation, discards empty or nonfinite paths, and maps normalized QWERTY positions into ten columns and three rows. It discards IDs and absolute timestamps. It uses no quality score or target distance cutoff. At most two preceding prompt words are supplied when the index agrees and the sentence is unflagged. No following text enters the decoder.
 
@@ -37,3 +37,34 @@ VECLIB_MAXIMUM_THREADS=1 python3 Training/train.py --public "$d/train.tsv" > "$d
 ```
 
 The trainer mixes simulated and public gestures. Only the simulated targets exclude benchmark tokens. Common words can occur across public splits. For each retained example the network ranks the intended shape against three high-scoring rivals. It sees no word IDs, context, user data or device identifiers. Copy the twelve rows into `GestureRanker.weights` and rerun both suites after changes. Scores depend on which candidates the decoder admits. Confirm calibration on the development set before evaluating the held-out split.
+
+## Next-word replay
+
+Use the TSVs prepared above. The first two fields are the target and its preceding prompt words. The model sees only the latter. The benchmark skips empty prefixes, times one prediction per distinct prefix, and scores the first three raw choices on every row, including repeated prefixes. It excludes capitalization, personal completions, emoji and multiword overrides. The small conversation file is a development check that overlaps handwritten phrases.
+
+```sh
+swiftc -O Engine/*.swift Benchmarks/Human/Next.swift -o "$d/next"
+"$d/next" --show < Benchmarks/Human/Conversation.tsv
+"$d/next" < "$d/test.tsv"
+mkdir "$d/old"
+git archive ce9c057 Engine | tar -x -C "$d/old"
+swiftc -O -D DUCKING_BASELINE "$d"/old/Engine/*.swift Benchmarks/Human/Next.swift -o "$d/base"
+(cd "$d/old" && "$d/base" < "$d/test.tsv")
+```
+
+## Regenerate the word-context network and swipe vocabulary
+
+Only the two text resources ship. Python and NumPy are needed for training. [Tatoeba's CC0 export](https://tatoeba.org/en/downloads) changes weekly. The December 19, 2026 archive had SHA-256 `a96e817d3cd8fbf6a33f22fff0ded29f91a0b43413335ba3d8c58eb43dd20775`. Extracting its 41,516 English rows gave SHA-256 `6eb97203d4df390ff3672b3d9f8e60e5f5260a2880b233126e4ed4cc664f64f0`. A different export or math library can change the weights. The committed resource is used for exact replay.
+
+```sh
+curl -fsSL https://downloads.tatoeba.org/exports/sentences_CC0.tar.bz2 -o "$d/tatoeba.tar.bz2"
+tar -xOjf "$d/tatoeba.tar.bz2" | awk -F '\t' '$2=="eng" {print $3}' > "$d/english.txt"
+shasum -a 256 "$d/tatoeba.tar.bz2" "$d/english.txt"
+VECLIB_MAXIMUM_THREADS=1 python3 Training/context.py "$d/english.txt" Engine/context.txt
+curl -fsSL https://raw.githubusercontent.com/david47k/top-english-wordlists/b7585f32cee8e140001054ad5b0bbf373245c360/top_english_words_lower_100000.txt -o "$d/ranked.txt"
+python3 Training/lexicon.py "$d/ranked.txt"
+```
+
+The network uses two shared 24-dimensional word embeddings, 48 hidden units and 512 words plus an unknown output. The training script holds back 5% of token examples for checkpoint selection and stores signed 8-bit matrices. At inference the output represents a change from the word's usual odds relative to the unknown class. Its influence is capped and fades on long gestures. The training set for this model contains no FUTO prompts or keyboard history.
+
+The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,550 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.

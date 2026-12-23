@@ -241,7 +241,8 @@ final class Typing: ObservableObject {
             }
         }
         if Predictor.protectedCase(partial) { options = [partial]; return }
-        options = model?.suggest(partial,after:prev).map {
+        let prefix = partial.isEmpty ? Self.swipeContext(text) : []
+        options = model?.suggest(partial,after:partial.isEmpty ? prefix.last ?? "" : prev,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
         if partial.isEmpty, !capsLock, let completion = model?.continuation(after:text) {

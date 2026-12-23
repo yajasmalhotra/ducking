@@ -31,6 +31,7 @@ final class Predictor {
         let prior: Double
     }
     private var words = [Word]()
+    private var language: SwipeLanguage?
     // These are intentional spellings, including short informal words.
     // The same policy applies before touch remapping, in phrase search,
     // and when an otherwise plausible swipe is biased by context.
@@ -92,19 +93,30 @@ final class Predictor {
         let prior: Double
         let bonus: Double
         let span: Float
+        let left, right, top, bottom: UInt8
         init(text:String,prior:Double,bonus:Double) {
             self.text = text
             self.prior = prior
             self.bonus = bonus
             var last:Point?, length = 0.0
+            var x0 = 19.0, x1 = 0.0, y0 = 2.0, y1 = 0.0
             for byte in text.utf8 where (97...122).contains(byte) {
                 let here = Predictor.keys[Int(byte-97)]
                 if let last { length += here.distance(last) }
+                x0 = min(x0,2*here.x)
+                x1 = max(x1,2*here.x)
+                y0 = min(y0,here.y-0.5)
+                y1 = max(y1,here.y-0.5)
                 last = here
             }
             span = Float(length)
+            left = UInt8(x0)
+            right = UInt8(x1)
+            top = UInt8(y0)
+            bottom = UInt8(y1)
         }
     }
+    private var baseCounts = [Int]()
     private var strokes = Array(repeating:[Stroke](),count:26*26)
     private var personal = [String:String]()
     private var extra = [Int:[Stroke]]()
@@ -141,6 +153,9 @@ final class Predictor {
             func read(_ name: String) -> String {
                 (try? String(contentsOf:directory.appendingPathComponent(name),encoding:.utf8)) ?? ""
             }
+            #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
+            language = SwipeLanguage(directory:directory)
+            #endif
             let ranked = read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init)
             recognized = Set(ranked)
             // Allow a broader vocabulary for longer, more distinctive paths.
@@ -187,12 +202,41 @@ final class Predictor {
         for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
             words.append(Word(text:term,letters:Array(term),prior:log(12.0)))
         }
-        for w in words { index(w.text,prior:w.prior) }
+        // Keep general frequency ranks and technical vocabulary strictly
+        // in the swipe index. They must not whitelist a tapped misspelling.
+        var general = [String:Double]()
+        var supplement = [Substring]()
+        #if !DUCKING_TRAINING && !DUCKING_SKIP_LEXICON
+        if let directory, let data = try? String(contentsOf:directory.appendingPathComponent("lexicon.txt"),encoding:.utf8) {
+            let lines = data.split(separator:"\n").drop(while:{ $0.hasPrefix("#") })
+            if let ranks = lines.first {
+                for (i,word) in ranks.split(separator:" ").enumerated() {
+                    let text = String(word)
+                    general[text] = log(200000.0/Double(i+1))
+                    if word.utf8.count >= 4 && i < 2500 { common.insert(text) }
+                }
+                supplement = Array(lines.dropFirst())
+            }
+        }
+        #endif
+        func adjusted(_ text:String,_ prior:Double) -> Double {
+            guard let broad = general[text] else { return prior }
+            let factor = text.utf8.count <= 3 || prior < 0 ? 0.75 : 0.63
+            return max(prior,(1-factor)*max(0,prior)+factor*broad)
+        }
+        for w in words { index(w.text,prior:adjusted(w.text,w.prior)) }
         // Include conversational two-letter words such as "hi". Other
         // two-letter subtitle fragments stay out even in full vocabulary mode.
         for w in recognized.union(Self.everyday).sorted() where !known.contains(w) && terms[w] == nil {
             guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && common.contains(w)) else { continue }
-            index(w,prior:common.contains(w) ? log(12.0) : -3)
+            index(w,prior:adjusted(w,common.contains(w) ? log(12.0) : -3))
+        }
+        baseCounts = strokes.map(\.count)
+        for word in supplement {
+            let text = String(word)
+            guard !known.contains(text), !recognized.contains(text), terms[text] == nil,
+                  !Self.everyday.contains(text) else { continue }
+            index(text,prior:-3)
         }
     }
     static func sample(_ points: [Point]) -> [Point] {
@@ -492,52 +536,82 @@ final class Predictor {
             }
             return total/5
         }
+        // Every rounded template stays inside its keys' bounding box.
+        // Distance outside either axis lower-bounds the full shape error,
+        // so entire candidates can be dismissed without building a path.
+        var left = Array(repeating:0.0,count:20), right = left
+        var top = Array(repeating:0.0,count:3), bottom = top
+        for pt in trail.dropFirst().dropLast() {
+            for i in 1...19 {
+                let delta = Double(i)*0.5-pt.x
+                left[i] += max(0,delta)
+                right[i] -= min(0,delta)
+            }
+            for i in 0...2 {
+                let delta = Double(i)+0.5-pt.y
+                top[i] += max(0,delta)
+                bottom[i] -= min(0,delta)
+            }
+        }
+        // The nearest endpoints usually fill the shortlist first. A tight
+        // cutoff then prunes distant paths before template alignment.
+        var nearby = [(bucket:Int,cost:Double)]()
         for (i,start) in Self.keys.enumerated() where start.distance(a) < 1.45 {
             for (j,end) in Self.keys.enumerated() where end.distance(b) < 1.45 {
                 let endpoints = (start.distance(a)+end.distance(b))*0.94
-                let bucket = i*26+j
-                let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
-                for stroke in candidates {
-                    let restricted = preferCommon && stroke.bonus == 0 && (personal.isEmpty || personal[stroke.text] == nil)
-                    // Long paths with multiple turns can identify specialist
-                    // words. Short gestures keep the conversational filter.
-                    let letters = stroke.text.utf8.count
-                    let specific = restricted && letters >= 5 && length > 5 &&
-                        endpoints < (letters >= 7 ? 1.68 : 1.20)
-                    if restricted {
-                        if !hasHistory && !specific { continue }
-                        // A rounded path can be much shorter than its template.
-                        // Discard only implausible spans before the full fit.
-                        if Double(stroke.span)+3 < length || Double(stroke.span) > length*2.6+4 { continue }
-                    }
-                    let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14*pairWeight
-                    let bias = endpoints + 0.035*Double(letters) - language - (preferCommon ? stroke.bonus : 0)
-                    var limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
-                    let shapeLimit = (letters >= 7 ? 2.2 : 1.65)+2.6*detail
-                    if specific && !hasHistory { limit = min(limit,shapeLimit) }
-                    if restricted && !specific && restrictedMatches.count == shortlist {
-                        limit = min(limit,restrictedMatches[shortlist-1].score-bias)
-                    }
-                    guard limit > 0 else { continue }
-                    path.removeAll(keepingCapacity:true)
-                    for byte in stroke.text.utf8 where (97...122).contains(byte) {
-                        path.append(Self.keys[Int(byte-97)])
-                    }
-                    let direct = error(0,cutoff:limit)
-                    let softened = path.count > 2 ? error(0.095,cutoff:min(limit,direct))+0.07 : direct
-                    let curved = path.count > 2 ? error(0.18,cutoff:min(limit,direct,softened))+0.19 : direct
-                    let score = bias + min(direct,softened,curved)
-                    if best.count == shortlist && score >= best[shortlist-1].score { continue }
-                    if specific && min(direct,softened,curved) < shapeLimit {
-                        offer((stroke.text,score+0.36,stroke.prior),to:&best)
-                        continue
-                    }
-                    if restricted && hasHistory {
-                        offer((stroke.text,score,stroke.prior),to:&restrictedMatches)
-                        continue
-                    }
-                    if !restricted { offer((stroke.text,score,stroke.prior),to:&best) }
+                nearby.append((i*26+j,endpoints))
+            }
+        }
+        nearby.sort { $0.cost < $1.cost }
+        for (bucket,endpoints) in nearby {
+            // Supplementary words cannot have normal tap history unless
+            // the user adds them. Skip the entire tail for short paths.
+            let baseOnly = preferCommon && personal.isEmpty && memory?.hasSwipeExamples != true &&
+                (length <= 5 || endpoints >= 1.68)
+            let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
+            let count = baseOnly ? baseCounts[bucket] : candidates.count
+            for stroke in candidates.prefix(count) {
+                let restricted = preferCommon && stroke.bonus == 0 && (personal.isEmpty || personal[stroke.text] == nil)
+                // Long paths with multiple turns can identify specialist
+                // words. Short gestures keep the conversational filter.
+                let letters = stroke.text.utf8.count
+                let specific = restricted && letters >= 5 && length > 5 &&
+                    endpoints < (letters >= 7 ? 1.68 : 1.20)
+                if restricted {
+                    if !hasHistory && !specific { continue }
+                    // A rounded path can be much shorter than its template.
+                    // Discard only implausible spans before the full fit.
+                    if Double(stroke.span)+3 < length || Double(stroke.span) > length*2.6+4 { continue }
                 }
+                let language = stroke.prior*0.055 + (restricted ? 0 : (context?[stroke.text] ?? 0)*0.14*pairWeight)
+                let bias = endpoints + 0.035*Double(letters) - language - (preferCommon ? stroke.bonus : 0)
+                var limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
+                let shapeLimit = (letters >= 7 ? 2.2 : 1.65)+2.6*detail
+                if specific && !hasHistory { limit = min(limit,shapeLimit) }
+                if restricted && !specific && restrictedMatches.count == shortlist {
+                    limit = min(limit,restrictedMatches[shortlist-1].score-bias)
+                }
+                guard limit > 0,
+                      left[Int(stroke.left)] + right[Int(stroke.right)] <= limit*5,
+                      top[Int(stroke.top)] + bottom[Int(stroke.bottom)] <= limit*5 else { continue }
+                path.removeAll(keepingCapacity:true)
+                for byte in stroke.text.utf8 where (97...122).contains(byte) {
+                    path.append(Self.keys[Int(byte-97)])
+                }
+                let direct = error(0,cutoff:limit)
+                let softened = path.count > 2 ? error(0.095,cutoff:min(limit,direct))+0.07 : direct
+                let curved = path.count > 2 ? error(0.18,cutoff:min(limit,direct,softened))+0.19 : direct
+                let score = bias + min(direct,softened,curved)
+                if best.count == shortlist && score >= best[shortlist-1].score { continue }
+                if specific && min(direct,softened,curved) < shapeLimit {
+                    offer((stroke.text,score+0.36,stroke.prior),to:&best)
+                    continue
+                }
+                if restricted && hasHistory {
+                    offer((stroke.text,score,stroke.prior),to:&restrictedMatches)
+                    continue
+                }
+                if !restricted { offer((stroke.text,score,stroke.prior),to:&best) }
             }
         }
         // A second shortlist keeps dictionary noise from crowding out
@@ -591,6 +665,13 @@ final class Predictor {
                 let miss = max(a.distance(start),b.distance(end))
                 let tolerance = keys.count == 2 && a.distance(b) < 1.65 ? 0.76 : 0.68
                 cost -= straight * max(0,min(1,(tolerance-miss)/0.25)) * 1.15
+                // A very short sweep between adjacent keys often coasts
+                // into the following key. Only favor frequent short words
+                // if the start was precise and the lift was ambiguous.
+                if keys.count == 2 && best[i].prior > 7 && start.distance(end) <= 1.1 &&
+                   a.distance(start) < 0.44 && b.distance(end) < 0.91 && length < 1.93 {
+                    cost -= straight*min(1.25,1.6*b.distance(end))
+                }
                 // A finger can pass through the second key, overshoot by
                 // one key and come back. Price that as a lift error only if
                 // the approach was direct. A well-traced turn still wins.
@@ -610,8 +691,8 @@ final class Predictor {
                 }
             }
             let prior = chat[word,default:0] * (1.03-0.68*detail)
-            let repeatBias = preferredDoubles.contains(word) && a.distance(keys[0]) < 0.55
-                ? 0.115 * min(1,fit*2) : 0
+            let repeatBias = preferredDoubles.contains(word)
+                ? 0.22 * min(1,fit*2) * max(0,min(1,(0.86-a.distance(keys[0]))/0.5)) : 0
             best[i].score = cost - frequency - evidence - informal - everyday - learned
             let commonBoost = keys.count <= 2 ? best[i].prior*0.037*uncertainty : max(0,best[i].prior-7)*0.08*uncertainty
             boosts.append(prior + (previous.isEmpty && keys.count > 2 ? 0 : commonBoost) + repeatBias)
@@ -644,6 +725,18 @@ final class Predictor {
                 }
             }
             #endif
+            // Consult the preceding words only to settle close calls.
+            if preferCommon, !prev.isEmpty, detail < 1, let language,
+               let leader = best.indices.min(by:{ ordered(best[$0],best[$1]) }),
+               !directLifts.contains(leader), fits[leader] > 0.3,
+               let hidden = language.encode(previous:prev,prefix:phrasePrefix) {
+                let floor = best[leader].score
+                let targeted = best.contains { $0.score-floor < 1 && (chat[$0.text] ?? 0) > 0.65 }
+                let weight = (targeted ? 0.12 : 0.3) * (1-detail) * min(1,(fits[leader]-0.3)/0.85)
+                for i in best.indices where best[i].score-floor < 1.25 {
+                    best[i].score -= weight * language.lift(best[i].text,after:hidden)
+                }
+            }
         } else if !chat.isEmpty {
             // Distinct spellings like "of" and "off" trace the same keys.
             // Context can break that tie even with an exact gesture.
@@ -736,7 +829,52 @@ final class Predictor {
             (pairs[$0.lowercased()]?[next.lowercased()] ?? 0) >= log(10.0) && score($0) > baseline + 0.45
         }.max { score($0) < score($1) }
     }
-    func suggest(_ input: String, after previous: String = "") -> [String] {
+    // These are alternative endings, not unambiguous phrase completions.
+    // Keep them out of the gesture and automatic completion dictionaries.
+    private static let conversationalEndings: [String:[String]] = [
+        "see you":["soon","tomorrow","later"], "talk to":["you","me","them"],
+        "happy birthday":["to","bro","love"], "good morning":["how","everyone","sunshine"],
+        "good night":["sleep","love","see"], "thanks for":["the","your","helping"],
+        "let me":["know","see","check"], "i'm not":["sure","going","feeling"],
+        "you wanna":["go","get","come"], "i'm finna":["go","get","be"],
+        "i'm tryna":["get","go","see"], "where you":["at","going","been"],
+        "sounds like":["a","you","fun"], "just got":["home","back","here"],
+        "on the":["way","phone","bus"], "could you":["please","send","help"],
+        "send me":["the","a","your"], "can we":["meet","talk","do"],
+        "i can":["do","see","get"], "i need":["to","a","your"],
+        "i have":["to","a","been"], "are we":["still","going","meeting"],
+        "let's catch":["up","the","a"], "see if":["you","we","it"],
+        "i feel":["like","better","bad"], "how's it":["going","looking","been"]
+    ]
+
+    // Reuse the same hidden state for all three slots. Limit the scan to
+    // frequent words and continuations already observed after this prefix.
+    private func nextWords(_ previous:String,prefix:[String],language:SwipeLanguage) -> [String] {
+        let prev = previous.lowercased()
+        let hidden = language.encode(previous:prev,prefix:prefix)
+        let context = pairs[prev] ?? [:]
+        var chat = conversation(prev,prefix:prefix)
+        if prefix.count >= 2, let endings = Self.conversationalEndings[prefix.suffix(2).joined(separator:" ").lowercased()] {
+            for (rank,word) in endings.enumerated() { chat[word] = 2.4 - 0.15*Double(rank) }
+        }
+        var best = [(text:String,score:Double)]()
+        func offer(_ word:String,prior:Double) {
+            let lift = hidden.map { language.lift(word,after:$0) } ?? 0
+            let score = 0.77*prior + 0.16*(context[word] ?? 0) + lift + 3.1*(chat[word] ?? 0)
+            if best.count == 3 && score < best[2].score { return }
+            best.append((word,score))
+            best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score > $1.score }
+            if best.count > 3 { best.removeLast() }
+        }
+        for (word,prior) in language.candidates { offer(word,prior:prior) }
+        for word in chat.keys where language.candidates[word] == nil { offer(word,prior:-6.8) }
+        return best.map { known.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text }
+    }
+
+    func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = []) -> [String] {
+        if input.isEmpty, !previous.isEmpty, let language {
+            return nextWords(previous,prefix:phrasePrefix,language:language)
+        }
         let s = input.lowercased(), chars = Array(s)
         guard chars.count <= 24 else { return [] }
         if Self.protectedCase(input) { return [input] }
@@ -1037,5 +1175,73 @@ private enum GestureRanker {
         }
         values += [fixed/11,flexible/11,nearestKey/11,rhythm/11]
         return values
+    }
+}
+
+// Separate from gesture geometry. Compare the odds of a common word
+// after the current prefix to its general frequency. Rare and unknown
+// candidates share a neutral reference, and never require a full softmax.
+private final class SwipeLanguage {
+    private struct Matrix: Decodable {
+        let scale: Float
+        let data: Data
+        var values: [Float] { data.map { Float(Int8(bitPattern:$0))*scale } }
+    }
+    private struct Parameters: Decodable {
+        let inputs, outputs: [String]
+        let embedding, weights, head: Matrix
+        let bias, offsets, prior: [Float]
+    }
+    let candidates: [String:Double]
+    private let input, output: [String:Int]
+    private let embedding, weights, head, bias, offsets: [Float]
+    private static let width = 24, units = 48
+
+    init?(directory:URL) {
+        guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
+              let p = try? JSONDecoder().decode(Parameters.self,from:data),
+              p.inputs.prefix(2).elementsEqual(["?","^"]), p.outputs.first == "?",
+              p.embedding.data.count == p.inputs.count*Self.width,
+              p.weights.data.count == 2*Self.width*Self.units, p.bias.count == Self.units,
+              p.head.data.count == Self.units*p.outputs.count, p.offsets.count == p.outputs.count,
+              p.prior.count == p.outputs.count
+        else { return nil }
+        // Names prominent in the source sentences do not make good
+        // unsolicited completions. Keep them out of the prediction strip.
+        let excluded: Set<String> = ["tom","mary","john","japan","japanese","english","french","boston","s","t","m","d"]
+        candidates = Dictionary(zip(p.outputs.dropFirst(),p.prior.dropFirst().map(Double.init))
+            .filter { !excluded.contains($0.0) },uniquingKeysWith:{ a,_ in a })
+        input = Dictionary(p.inputs.enumerated().map { ($1,$0) },uniquingKeysWith:{ a,_ in a })
+        output = Dictionary(p.outputs.enumerated().map { ($1,$0) },uniquingKeysWith:{ a,_ in a })
+        embedding = p.embedding.values
+        weights = p.weights.values
+        head = p.head.values
+        bias = p.bias
+        offsets = p.offsets
+    }
+
+    func encode(previous:String,prefix:[String]) -> [Float]? {
+        guard !previous.isEmpty else { return nil }
+        let prev = input[previous] ?? 0
+        let before = prefix.count > 1 ? (input[prefix[prefix.count-2].lowercased()] ?? 0) : 1
+        guard prev != 0 || before > 1 else { return nil }
+        let a = before*Self.width, b = prev*Self.width
+        var layer = bias
+        for i in layer.indices {
+            var sum = layer[i]
+            let row = i*Self.width*2
+            for j in 0..<Self.width {
+                sum += weights[row+j]*embedding[a+j] + weights[row+Self.width+j]*embedding[b+j]
+            }
+            layer[i] = max(0,sum)
+        }
+        return layer
+    }
+
+    func lift(_ word:String,after hidden:[Float]) -> Double {
+        guard let index = output[word] else { return 0 }
+        var score = offsets[index]
+        for j in hidden.indices { score += hidden[j]*head[index*Self.units+j] }
+        return Double(max(-3,min(3,score)))
     }
 }

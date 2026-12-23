@@ -190,8 +190,13 @@ final class KeyboardController: UIInputViewController {
         case .URL: field = .url
         default: field = .normal
         }
-        if document != proxy.documentIdentifier || typing.field != field {
-            document = proxy.documentIdentifier
+        // During cold launch UIKit can send textDidChange before attaching
+        // a document. Its nonnull UUID getter can then return nil and trap
+        // in Swift's UUID bridge. Read the public getter once as nullable.
+        let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
+        let current = proxy.perform(getter)?.takeUnretainedValue() as? UUID
+        if current == nil || document != current || typing.field != field {
+            document = current
             typing.endSession()
             typing.symbols = false
             typing.field = field
@@ -210,7 +215,7 @@ final class KeyboardController: UIInputViewController {
         if typing.returnLabel != label { typing.returnLabel = label }
         let literal = field.literal
         typing.capitalize = !literal && proxy.autocapitalizationType != UITextAutocapitalizationType.none
-        typing.predictions = !literal && proxy.autocorrectionType != .no
+        typing.predictions = current != nil && !literal && proxy.autocorrectionType != .no
         typing.refresh(external:true)
     }
 }
