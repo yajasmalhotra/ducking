@@ -347,7 +347,11 @@ struct TouchProfile: Codable {
         return copy
     }
     func key(_ raw: Character, tap: Tap) -> Character {
-        guard let original = Layout.centers[raw], original.distance(tap.point) > 0.30,
+        // Trust the central rectangle, including its corners. Only consult
+        // the learned offsets in the thin band near another target.
+        let radius = tap.fast ? 0.405 : 0.375
+        guard let original = Layout.centers[raw],
+              max(abs(original.x-tap.point.x),abs(original.y-tap.point.y)) > radius,
               let adjusted = center(raw,fast:tap.fast,origin:tap.origin) else { return raw }
         var result = raw, best = adjusted.distance(tap.point)-0.035
         for (c,base) in Layout.centers where c != raw && base.distance(tap.point) < 0.78 {

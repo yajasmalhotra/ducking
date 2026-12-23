@@ -3,6 +3,16 @@ import SwiftUI
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
+    var selectionFeedback: () -> Void = {}
+    var systemBackdrop = false
+    #if os(iOS)
+    var registerGrid: (UIView) -> Void = { _ in }
+    #endif
+    @State private var showMargins = false
+    @AppStorage("ducking.edgeGuideHidden") private var guideHidden = true
+    private var marginGuideVisible: Bool {
+        systemBackdrop ? !guideHidden : showMargins
+    }
     var target: Character?
     var calibrationTap: ((Point,Double)->Void)?
     @Environment(\.colorScheme) private var scheme
@@ -10,6 +20,10 @@ struct Board: View {
     @State private var pending: Transfer?
     @State private var emoji = false
     @State private var trail = [CGPoint]()
+    @State private var dragStart = 0.0
+    @State private var gridControl: GridHit?
+    private let outerInset = TapGrid.outerInset
+    private let topSlop = 4.0
     @State private var holding: Task<Void,Never>?
     @State private var fading: Task<Void,Never>?
     @State private var bubble: Bubble?
@@ -24,23 +38,23 @@ struct Board: View {
     @State private var words = 0
     @GestureState private var spaceDown = false
     @GestureState private var deleteDown = false
-    @State private var impact = 0
-    @State private var tick = 0
     @State private var supportsReview = false
     private struct Bubble {
         let label: String
         let center: CGPoint
-    }
-    private func feedback(selection:Bool = false) {
-        guard typing.preferences.haptics else { return }
-        if selection { tick += 1 } else { impact += 1 }
     }
     private var calibrating: Bool { calibrationTap != nil }
     private var dark: Bool { scheme == .dark }
     private var ink: Color { dark ? .white : .black }
     private var accent: Color { Color.blue }
     private var key: Color { dark ? Color(white:0.31) : .white }
-    private var control: Color { dark ? Color(white:0.22) : Color(white:0.78) }
+    private var control: Color { key }
+    private let stripHeight = SuggestionBar.height
+    private var keyFill: Color {
+        if reduceTransparency { return key }
+        if dark && systemBackdrop { return .white.opacity(0.20) }
+        return key.opacity(dark ? 0.85 : 0.88)
+    }
     private var rows: [String] {
         if !typing.symbols { return Layout.rows }
         return typing.alternate ? ["[]{}#%^*+=","_\\|~<>€£¥",".,?!'•…"] : ["1234567890","-/:;()$&@",".,?!'\"+"]
@@ -51,22 +65,41 @@ struct Board: View {
             else { Text(label).font(.system(size:label.count > 1 ? 17 : (label.first?.isLowercase == true ? 25 : 22))) }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .background((fill ?? key).opacity(reduceTransparency ? 1 : (dark ? 0.76 : 0.84)),
-                    in:RoundedRectangle(cornerRadius:9,style:.continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius:9,style:.continuous)
-                .strokeBorder(.white.opacity(dark ? 0.10 : 0.34),lineWidth:0.5)
-                .allowsHitTesting(false)
-        }
-        .shadow(color:.black.opacity(0.13),radius:0.4,y:0.65)
-        .padding(.horizontal,2.7).padding(.vertical,4)
+        .environment(\.symbolVariants,.none)
+        .background(fill == nil || fill == key ? keyFill : (fill ?? key),
+                    in:RoundedRectangle(cornerRadius:8,style:.continuous))
+        .padding(.horizontal,TapGrid.horizontal).padding(.vertical,TapGrid.vertical)
         .contentShape(Rectangle())
     }
+    private func tapGrid(_ w:CGFloat, _ h:CGFloat) -> TapGrid {
+        TapGrid(width:w,height:h,areas:typing.preferences.tapAreas,rows:rows)
+    }
     private func letter(at p: CGPoint, width: CGFloat, height: CGFloat) -> String {
-        let y = min(2,max(0,Int(p.y/height)))
-        let row = Array(rows[y])
-        let x = Int(p.x/width - (10-Double(row.count))/2)
-        return String(row[min(row.count-1,max(0,x))])
+        switch tapGrid(width,height).resolve(Point(p.x/width,p.y/height)) {
+        case .key(let value): return String(value)
+        case .shift,.delete,.ignored: return ""
+        }
+    }
+    private func shiftKey() {
+        if typing.symbols { typing.alternate.toggle() } else { typing.toggleShift() }
+    }
+    private func contact(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat) {
+        guard let start = path.first else {
+            if gridControl == .delete { stopDelete() }
+            gridControl = nil
+            show([],w,h)
+            return
+        }
+        if trail.isEmpty && gridControl == nil {
+            let hit = tapGrid(w,h).resolve(Point(start.x/w,start.y/h))
+            if hit == .ignored { return }
+            if hit == .delete || hit == .shift { gridControl = hit }
+        }
+        if gridControl == .delete && !calibrating && !trackpad {
+            deleteChanged(start.x - (path.last?.x ?? start.x))
+        } else if gridControl == nil {
+            show(path,w,h)
+        }
     }
     private func show(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat) {
         guard let start = path.first, let end = path.last else {
@@ -81,12 +114,11 @@ struct Board: View {
             return
         }
         if trail.isEmpty {
-            feedback()
             fading?.cancel()
             let raw = letter(at:start,width:w,height:h)
-            let y = min(2,max(0,Int(start.y/h)))
+            let y = tapGrid(w,h).row(Point(start.x/w,start.y/h))
             let row = Array(rows[y])
-            let x = row.firstIndex(of:raw.first!) ?? 0
+            guard let c = raw.first, let x = row.firstIndex(of:c) else { return }
             let center = CGPoint(x:(Double(x)+(11-Double(row.count))/2)*w,y:(Double(y)+0.5)*h)
             let shifted = typing.shift && !typing.symbols
             bubble = Bubble(label:shifted ? raw.uppercased() : raw,center:center)
@@ -98,7 +130,7 @@ struct Board: View {
                     guard !Task.isCancelled else { return }
                     choice = 0
                     choices = items
-                    feedback(selection:true)
+                    selectionFeedback()
                 }
             }
         }
@@ -111,13 +143,13 @@ struct Board: View {
         } else if let bubble {
             let direction = bubble.center.x > 5*w ? -1.0 : 1.0
             let next = min(choices.count-1,max(0,Int(((end.x-start.x)*direction/w).rounded())))
-            if next != choice { choice = next; feedback(selection:true) }
+            if next != choice { choice = next; selectionFeedback() }
         }
     }
     @ViewBuilder private func preview(_ w:CGFloat, _ h:CGFloat) -> some View {
         if let bubble, !trackpad {
             let center = bubble.center
-            let height = min(50,h+4)
+            let height = min(stripHeight+6,h+4)
             let y = center.y-h/2+6-height/2
             if !choices.isEmpty {
                 let reverse = center.x > 5*w
@@ -145,34 +177,69 @@ struct Board: View {
             }
         }
     }
-    private func commit(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat, _ time:Double) {
+    private func commit(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat, _ time:Double, _ duration:Double, rollover:Bool = false) {
         guard let start = path.first, !trackpad else { return }
-        let first = letter(at:start,width:w,height:h)
+        if let gridControl {
+            guard !calibrating else { return }
+            if gridControl == .shift { shiftKey() }
+            if gridControl == .delete { deleteEnded() }
+            return
+        }
+        let grid = tapGrid(w,h)
+        guard case .key(let letter) = grid.resolve(Point(start.x/w,start.y/h)) else { return }
+        let first = String(letter)
         let points = path.map { Point($0.x/w,$0.y/h) }
         if let calibrationTap { calibrationTap(points[0],time); return }
         if !choices.isEmpty {
             show(path,w,h)
             typing.tap(choices[choice])
             bubble = nil
-        } else if !typing.symbols, !typing.field.literal, points.contains(where:{ points[0].distance($0)>0.76 }) {
+        } else if !typing.symbols, !typing.field.literal, typing.preferences.swipeSensitivity.accepts(points,duration:duration,midWord:typing.midWord,rollover:rollover) {
             typing.swipe(points,fallback:first)
-        } else { typing.tap(first,at:points[0],now:time) }
-    }
-    private func drag(_ w:CGFloat, _ h:CGFloat) -> some Gesture {
-        DragGesture(minimumDistance:0).onChanged { value in
-            show((trail.isEmpty ? [value.startLocation] : trail)+[value.location],w,h)
-        }.onEnded { value in
-            commit(trail+[value.location],w,h,ProcessInfo.processInfo.systemUptime)
-            show([],w,h)
+        } else {
+            typing.tap(first,at:points[0],fixedTarget:rollover || grid.inGap(points[0],for:letter),now:time)
         }
     }
+    private func drag(_ w:CGFloat, _ h:CGFloat) -> some Gesture {
+        func position(_ p:CGPoint) -> CGPoint {
+            CGPoint(x:p.x-outerInset,y:p.y-topSlop)
+        }
+        return DragGesture(minimumDistance:0).onChanged { value in
+            if trail.isEmpty { dragStart = ProcessInfo.processInfo.systemUptime }
+            contact((trail.isEmpty ? [position(value.startLocation)] : trail)+[position(value.location)],w,h)
+        }.onEnded { value in
+            commit((trail.isEmpty ? [position(value.startLocation)] : trail)+[position(value.location)],w,h,dragStart,ProcessInfo.processInfo.systemUptime-dragStart)
+            contact([],w,h)
+        }
+    }
+    private func marginGuide(_ grid:TapGrid) -> some View {
+        let shift = grid.rowShift
+        return VStack(spacing:0) {
+            ForEach(0..<2,id:\.self) { row in
+                let margin = grid.sideMargin(row:row)
+                HStack(spacing:0) {
+                    Rectangle().frame(width:margin.active)
+                    Spacer()
+                    Rectangle().frame(width:margin.active)
+                }
+                .padding(.horizontal,margin.blank-margin.active)
+                .frame(height:grid.height + (row == 0 ? shift : 0))
+            }
+        }
+        .foregroundStyle(accent.opacity(0.38))
+        .padding(.top,topSlop)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private func grid(_ w:CGFloat, _ h:CGFloat) -> some View {
         ZStack(alignment:.topLeading) {
             ForEach(0..<3,id:\.self) { y in
                 let row = Array(rows[y])
+                let pressedKey = trail.last.map { letter(at:$0,width:w,height:h) }
                 ForEach(row.indices,id:\.self) { x in
                     let s = String(row[x])
-                    let pressed = trail.last.map { letter(at:$0,width:w,height:h) == s } ?? false
+                    let pressed = pressedKey == s
                     let highlighted = target == row[x] || (pressed && bubble == nil)
                     tile(trackpad ? "" : (typing.shift ? s.uppercased() : s),fill:highlighted ? accent : key)
                         .foregroundStyle(highlighted ? Color.white : ink)
@@ -182,7 +249,7 @@ struct Board: View {
                         .accessibilityAction { if !calibrating { typing.tap(s) } }
                 }
             }
-            if trail.count > 1 && bubble == nil && choices.isEmpty && !typing.symbols && !typing.field.literal && !calibrating {
+            if typing.preferences.swipeSensitivity != .off && trail.count > 3 && bubble == nil && choices.isEmpty && !typing.symbols && !typing.field.literal && !calibrating {
                 Path { path in path.addLines(Array(trail.suffix(55))) }
                     .stroke(accent.opacity(0.6),style:StrokeStyle(lineWidth:6,lineCap:.round,lineJoin:.round))
                     .allowsHitTesting(false)
@@ -190,64 +257,77 @@ struct Board: View {
         }
         .frame(width:10*w,height:3*h)
         .contentShape(Rectangle())
-        #if os(iOS)
-        .overlay {
-            ContactSurface(show:{ show($0,w,h) },commit:{ commit($0,w,h,$1) })
-        }
-        #else
-        .gesture(drag(w,h))
-        #endif
         .overlay(alignment:.bottom) {
             HStack(spacing:0) {
-                Button {
-                    feedback()
-                    if typing.symbols { typing.alternate.toggle() } else { typing.toggleShift() }
-                } label: {
+                Button(action:shiftKey) {
                     tile(typing.symbols ? (typing.alternate ? "123" : "#+=") : (typing.capsLock ? "capslock.fill" : (typing.shift ? "shift.fill" : "shift")),
-                         icon:!typing.symbols,fill:typing.shift && !typing.symbols ? key : control)
-                }.frame(width:1.5*w)
+                         icon:!typing.symbols,fill:typing.shift && !typing.symbols && dark ? Color.white : control)
+                        .foregroundStyle(typing.shift && !typing.symbols ? Color.black : ink)
+                        .padding(.trailing,TapGrid.controlSpacing*w)
+                }.frame(width:1.5*w).contentShape(Rectangle())
                 Spacer()
-                deleteKey.frame(width:1.5*w)
+                deleteKey.padding(.leading,TapGrid.controlSpacing*w).frame(width:1.5*w)
             }.frame(height:h).disabled(calibrating || trackpad)
         }
         .overlay { preview(w,h).allowsHitTesting(false).accessibilityHidden(true) }
+        .frame(width:10*w+2*outerInset,height:3*h+topSlop,alignment:.bottom)
+        .contentShape(Rectangle())
+        .overlay(alignment:.top) {
+            if showMargins && !systemBackdrop { marginGuide(tapGrid(w,h)) }
+        }
+        #if os(iOS)
+        .overlay {
+            ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating && typing.preferences.haptics,
+                           origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
+                           highlightMargins:systemBackdrop && marginGuideVisible,
+                           show:{ contact($0,w,h) },commit:{ commit($0,w,h,$1,$2,rollover:$3) })
+                .frame(width:10*w+2*outerInset,height:3*h+topSlop)
+        }
+        #else
+        .overlay {
+            Color.clear.contentShape(Rectangle()).gesture(drag(w,h))
+        }
+        #endif
         .zIndex(1)
     }
 
     private var deleteKey: some View {
-        tile(deleteDown ? "delete.left.fill" : "delete.left",icon:true,fill:deleteDown ? key : control)
+        tile(deleteDown || gridControl == .delete ? "delete.left.fill" : "delete.left",icon:true,fill:deleteDown || gridControl == .delete ? Color.secondary.opacity(0.5) : control)
             .accessibilityLabel("Delete").accessibilityAddTraits(.isButton)
             .accessibilityAction { typing.backspace() }
             .accessibilityAction(named:"Delete word") { typing.deleteWord() }
             .gesture(DragGesture(minimumDistance:0).updating($deleteDown) { _,down,_ in down = true }
-                .onChanged { value in
-                    if repeating == nil {
-                        feedback()
-                        repeating = Task { @MainActor in
-                            try? await Task.sleep(for:.milliseconds(390))
-                            var count = 0
-                            while !Task.isCancelled {
-                                didRepeat = true
-                                typing.backspace()
-                                count += 1
-                                try? await Task.sleep(for:.milliseconds(count < 10 ? 85 : 48))
-                            }
-                        }
-                    }
-                    let steps = Editing.deleteSteps(-value.translation.width)
-                    if steps > words {
-                        repeating?.cancel()
-                        while words < steps {
-                            typing.deleteWord(continuing:words > 0)
-                            words += 1
-                            feedback(selection:true)
-                        }
-                    }
-                }.onEnded { _ in
-                    if words == 0 && !didRepeat { typing.backspace() }
-                    stopDelete()
-                })
+                .onChanged { deleteChanged(-$0.translation.width) }
+                .onEnded { _ in deleteEnded() })
             .onChange(of:deleteDown) { _,down in if !down { stopDelete() } }
+    }
+    private func deleteChanged(_ distance:CGFloat) {
+        if repeating == nil {
+            let delay = typing.preferences.deleteDelay
+            repeating = Task { @MainActor in
+                try? await Task.sleep(for:.milliseconds(delay))
+                var count = 0
+                while !Task.isCancelled {
+                    didRepeat = true
+                    typing.backspace()
+                    count += 1
+                    try? await Task.sleep(for:.milliseconds(count < 10 ? 85 : 48))
+                }
+            }
+        }
+        let steps = Editing.deleteSteps(distance)
+        if steps > words {
+            repeating?.cancel()
+            while words < steps {
+                typing.deleteWord(continuing:words > 0)
+                words += 1
+                selectionFeedback()
+            }
+        }
+    }
+    private func deleteEnded() {
+        if words == 0 && !didRepeat { typing.backspace() }
+        stopDelete()
     }
     private func stopDelete() {
         repeating?.cancel()
@@ -256,19 +336,25 @@ struct Board: View {
         words = 0
     }
     private var spaceKey: some View {
-        tile(trackpad ? " " : "space",fill:spaceDown ? control : key)
+        tile(" ",fill:spaceDown ? Color.secondary.opacity(0.5) : key)
+            .overlay {
+                if systemBackdrop && marginGuideVisible && !trackpad {
+                    Text("Ducking · \(typing.preferences.tapAreas.edgeReach)%")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             .accessibilityLabel("Space").accessibilityAddTraits(.isButton)
             .accessibilityAction { typing.tap(" ") }
             .accessibilityAdjustableAction { typing.moveCursor($0 == .increment ? 1 : -1) }
             .gesture(DragGesture(minimumDistance:0).updating($spaceDown) { _,down,_ in down = true }
                 .onChanged { value in
                     if spaceTimer == nil {
-                        feedback()
                         spaceTimer = Task { @MainActor in
                             try? await Task.sleep(for:.milliseconds(320))
                             guard !Task.isCancelled else { return }
                             trackpad = true
-                            feedback(selection:true)
+                            selectionFeedback()
                         }
                     }
                     if !trackpad { anchor = value.translation.width; return }
@@ -286,6 +372,24 @@ struct Board: View {
         trackpad = false
         offset = 0
     }
+    private func suggestionButtons(_ words:[String]) -> some View {
+        ForEach(Array(words.enumerated()),id:\.offset) { i,word in
+            Button { typing.choose(word) } label: {
+                Text(word == typing.literal ? "“"+word+"”" : word)
+                    .font(.system(size:18,weight:.regular))
+                    .lineLimit(1).fixedSize(horizontal:true,vertical:false)
+                    .padding(.horizontal,8)
+                    .frame(minWidth:SuggestionBar.minimumWidth,maxWidth:.infinity,maxHeight:.infinity)
+                    .contentShape(Rectangle())
+            }
+            .overlay(alignment:.leading) {
+                if i > 0 {
+                    Rectangle().fill(.secondary.opacity(0.32))
+                        .frame(width:1,height:21).allowsHitTesting(false)
+                }
+            }
+        }
+    }
     private var strip: some View {
         HStack(spacing:0) {
             if calibrating {
@@ -301,7 +405,7 @@ struct Board: View {
                         ScrollView(.horizontal,showsIndicators:false) {
                             Text(review).lineLimit(1).padding(.leading,10)
                         }
-                        Button { feedback(); typing.acceptReview() } label: {
+                        Button { typing.acceptReview() } label: {
                             Image(systemName:"checkmark.circle.fill").frame(width:44,height:44)
                         }.foregroundStyle(accent).accessibilityLabel("Apply edit")
                     }
@@ -329,57 +433,65 @@ struct Board: View {
                 }.accessibilityLabel("Dismiss dictation")
             } else {
                 if typing.canUndo {
-                    Button { feedback(); typing.undoLast() } label: {
+                    Button { typing.undoLast() } label: {
                         Image(systemName:"arrow.uturn.backward").frame(width:40,height:44)
                     }.accessibilityLabel("Undo last edit")
                 }
                 if typing.options.isEmpty { Color.clear }
-                ForEach(Array(typing.displayedOptions.enumerated()),id:\.offset) { i,word in
-                    if i > 0 { Divider().frame(height:23) }
-                    Button { feedback(); typing.choose(word) } label: {
-                        Text(word == typing.literal ? "“"+word+"”" : word).lineLimit(1).minimumScaleFactor(0.65)
-                            .font(.system(size:17)).frame(maxWidth:.infinity,maxHeight:.infinity)
-                            .contentShape(Rectangle())
+                else {
+                    let words = typing.displayedOptions
+                    ViewThatFits(in:.horizontal) {
+                        SuggestionColumns { suggestionButtons(words) }
+                        ScrollView(.horizontal,showsIndicators:false) {
+                            HStack(spacing:0) { suggestionButtons(words) }
+                        }
+                        .id(words)
                     }
                 }
                 if supportsReview && typing.canReview {
-                    Button { feedback(); typing.proofread() } label: {
+                    Button { typing.proofread() } label: {
                         Image(systemName:"wand.and.stars").frame(width:40,height:44)
                     }.accessibilityLabel("Proofread last sentence on device")
                 }
             }
-        }.frame(maxWidth:.infinity).frame(height:44)
+        }.frame(maxWidth:.infinity).frame(height:stripHeight)
     }
 
     private func bottom(_ w:CGFloat, _ h:CGFloat) -> some View {
         HStack(spacing:0) {
             Button {
-                feedback()
                 if emoji { emoji = false; typing.symbols = false } else { typing.symbols.toggle() }
                 typing.alternate = false
-            } label: { tile(typing.symbols || emoji ? "ABC" : "123",fill:control) }
-            .frame(width:w*1.32)
+            } label: {
+                tile(typing.symbols || emoji ? "ABC" : "123",fill:control)
+                    .padding(.leading,outerInset).contentShape(Rectangle())
+            }
+            .frame(width:w*1.25+outerInset)
             .contextMenu {
+                Button(marginGuideVisible ? "Hide side tap areas" : "Show side tap areas") {
+                    if systemBackdrop { guideHidden.toggle() } else { showMargins.toggle() }
+                }
                 Button("Reset touch learning",role:.destructive) { typing.resetTouchLearning() }
                 Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
             }
             if let switcher { switcher.frame(width:w*1.12) }
             if !typing.field.literal {
-                Button { feedback(); if emoji { typing.backspace() } else { emoji = true } } label: {
+                Button { if emoji { typing.backspace() } else { emoji = true } } label: {
                     tile(emoji ? "delete.left" : "face.smiling",icon:true,fill:control)
-                }.frame(width:1.22*w)
+                }.frame(width:1.25*w)
             }
             spaceKey
             if typing.field.literal {
                 let shortcut = typing.field == .email ? "@" : "/"
-                Button { feedback(); typing.tap(shortcut) } label: { tile(shortcut) }.frame(width:w)
-                Button { feedback(); typing.tap(".") } label: { tile(".") }.frame(width:w)
+                Button { typing.tap(shortcut) } label: { tile(shortcut) }.frame(width:w)
+                Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
             }
-            Button { feedback(); typing.tap("\n") } label: {
+            Button { typing.tap("\n") } label: {
                 let plain = typing.returnLabel == "return"
                 tile(typing.returnLabel,icon:plain,fill:plain ? control : accent)
                     .foregroundStyle(plain ? ink : Color.white).accessibilityLabel(typing.returnLabel)
-            }.frame(width:w*2.25)
+                    .padding(.trailing,outerInset).contentShape(Rectangle())
+            }.frame(width:w*2.5+outerInset)
         }.frame(height:h).disabled(calibrating)
     }
     private func numbers(_ h:CGFloat) -> some View {
@@ -388,40 +500,40 @@ struct Board: View {
                 HStack(spacing:0) {
                     ForEach(1..<4,id:\.self) { x in
                         let digit = String(y*3+x)
-                        Button { feedback(); typing.tap(digit) } label: { tile(digit) }
+                        Button { typing.tap(digit) } label: { tile(digit) }
                     }
                 }.frame(height:h)
             }
             HStack(spacing:0) {
                 if typing.field == .decimal {
                     let decimal = Locale.current.decimalSeparator ?? "."
-                    Button { feedback(); typing.tap(decimal) } label: { tile(decimal,fill:control) }
+                    Button { typing.tap(decimal) } label: { tile(decimal,fill:control) }
                 } else if let switcher { switcher.frame(maxWidth:.infinity) }
                 else { Color.clear }
-                Button { feedback(); typing.tap("0") } label: { tile("0") }
+                Button { typing.tap("0") } label: { tile("0") }
                 deleteKey
             }.frame(height:h)
         }
     }
     var body: some View {
         GeometryReader { bounds in
-            let w = max(1,bounds.size.width/10)
-            let h = max(1,(bounds.size.height-44)/4)
+            let w = max(1,(bounds.size.width-2*outerInset)/10)
+            let h = max(1,(bounds.size.height-stripHeight)/4)
             VStack(spacing:0) {
                 if typing.field.numeric {
                     HStack {
                         if typing.field == .decimal, let switcher { switcher.frame(width:44) }
                         Spacer()
-                        Button(typing.returnLabel) { feedback(); typing.tap("\n") }.padding(.horizontal)
-                    }.frame(height:44)
+                        Button(typing.returnLabel) { typing.tap("\n") }.padding(.horizontal)
+                    }.frame(height:stripHeight)
                     numbers(h)
                 } else {
-                    strip
+                    strip.frame(height:stripHeight-(emoji && !typing.field.literal ? 0 : topSlop),alignment:.top)
                     if emoji && !typing.field.literal {
                         ScrollView(.horizontal,showsIndicators:false) {
                             LazyHGrid(rows:Array(repeating:GridItem(.fixed(h),spacing:0),count:3),spacing:0) {
                                 ForEach(Array("😂❤️😭🤣🥹😍😊🙏🔥🥰💀✨🙌🤔🫶😅😎🥲😄😬😔😘😁🥳😌😜😮‍💨🫡😩🙃🤦‍♀️💯👍👀💪🤝🎉👏👌🤷‍♂️😏👋✅😆😳🤗🥺🌹🫠😇💙💕😢🤍🥶😋🫣🤞🌎☕️🚀🍕🎵⚡️"),id:\.self) { c in
-                                    Button { feedback(); typing.tap(String(c)) } label: {
+                                    Button { typing.tap(String(c)) } label: {
                                         Text(String(c)).font(.system(size:30)).frame(width:46,height:h)
                                     }
                                 }
@@ -433,12 +545,8 @@ struct Board: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(ink)
-        .padding(.horizontal,3).padding(.bottom,3)
-        .modifier(KeyboardMaterial(opaque:reduceTransparency,dark:dark))
-        #if os(iOS)
-        .sensoryFeedback(.impact(weight:.light,intensity:0.55),trigger:impact)
-        .sensoryFeedback(.selection,trigger:tick)
-        #endif
+        .padding(.bottom,systemBackdrop ? 0 : 3)
+        .modifier(KeyboardMaterial(opaque:reduceTransparency,dark:dark,systemBackdrop:systemBackdrop))
         .task {
             guard !calibrating else { return }
             supportsReview = SentenceReview.available
@@ -453,10 +561,11 @@ struct Board: View {
             #endif
         }
         .onChange(of:typing.field) { _,_ in emoji = false; stopGestures() }
-        .onDisappear { stopGestures() }
+        .onDisappear { showMargins = false; stopGestures() }
     }
     private func stopGestures() {
         stopDelete()
+        gridControl = nil
         stopSpace()
         holding?.cancel()
         fading?.cancel()
@@ -471,9 +580,20 @@ import UIKit
 
 // A second thumb often lands before the first lifts. Commit the older
 // contact first, then start a new path instead of merging the two strokes.
+@MainActor protocol GridTouchFiltering {
+    func accepts(_ touch:UITouch) -> Bool
+    func finish(at end:Double, rollover:Bool)
+}
+
 private struct ContactSurface: UIViewRepresentable {
+    let isCalibration: Bool
+    let calibrationFeedback: Bool
+    let origin: CGPoint
+    let grid: TapGrid
+    let register: (UIView) -> Void
+    let highlightMargins: Bool
     let show: ([CGPoint]) -> Void
-    let commit: ([CGPoint],Double) -> Void
+    let commit: ([CGPoint],Double,Double,Bool) -> Void
     func makeUIView(context: Context) -> Contacts {
         let v = Contacts()
         v.isMultipleTouchEnabled = true
@@ -481,58 +601,201 @@ private struct ContactSurface: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: Contacts, context: Context) {
+        v.origin = origin
+        v.grid = grid
+        v.updateTargets(highlight:highlightMargins)
+        v.isCalibration = isCalibration
+        v.calibrationFeedback = calibrationFeedback
         v.show = show
         v.commit = commit
+        register(v)
     }
-    final class Contacts: UIView {
+    // Use a real control for each letter and side strip. Forward the same touches to
+    // the grid so swipes and two-thumb rollover still use a single path.
+    final class GridPad: UIControl {
+        override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
+            isHighlighted = true
+            superview?.touchesBegan(touches,with:event)
+        }
+        override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?) {
+            superview?.touchesMoved(touches,with:event)
+        }
+        override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
+            isHighlighted = false
+            superview?.touchesEnded(touches,with:event)
+        }
+        override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent?) {
+            isHighlighted = false
+            superview?.touchesCancelled(touches,with:event)
+        }
+        override var isHighlighted:Bool {
+            didSet { layer.opacity = isHighlighted ? 0.35 : 1 }
+        }
+    }
+
+    final class Contacts: UIView, GridTouchFiltering {
+        private lazy var margins = (0..<4).map { _ in makePad() }
+        private lazy var letters = (0..<26).map { _ in makePad() }
+        private func makePad() -> GridPad {
+            let pad = GridPad()
+            pad.isAccessibilityElement = false
+            pad.backgroundColor = UIColor.label.withAlphaComponent(0.02)
+            pad.isMultipleTouchEnabled = true
+            addSubview(pad)
+            return pad
+        }
+        private var lastLayout: [CGFloat] = []
+        func updateTargets(highlight:Bool) {
+            guard let grid else { return }
+            let layout:[CGFloat] = [grid.width,grid.height,origin.x,origin.y,
+                CGFloat(grid.areas.upperShare),CGFloat(grid.areas.edgeReach),
+                CGFloat(grid.areas.leftShare),CGFloat(grid.areas.letterShare),highlight ? 1 : 0]
+            guard lastLayout != layout else { return }
+            lastLayout = layout
+            let shift = grid.rowShift
+            var index = 0
+            for row in grid.rows.indices {
+                for column in 0..<grid.rows[row].count {
+                    // Overlap the native capture surfaces by a point on each
+                    // side. The shared grid still decides the exact cutoff.
+                    letters[index].frame = grid.keyFrame(row:row,column:column,top:origin.y)
+                        .insetBy(dx:-1,dy:-1)
+                    index += 1
+                }
+            }
+            for i in 0..<4 {
+                let row = i/2
+                let margin = grid.sideMargin(row:row)
+                let pad = margins[i]
+                let x = i.isMultiple(of:2) ? margin.blank-margin.active : 10*grid.width+2*origin.x-margin.blank
+                let y = row == 0 ? 0 : origin.y+grid.height+shift
+                let height = row == 0 ? origin.y+grid.height+shift : grid.height
+                pad.frame = CGRect(x:x,y:y,width:margin.active,height:height)
+                pad.backgroundColor = highlight ? UIColor.systemBlue.withAlphaComponent(0.45)
+                                               : UIColor.label.withAlphaComponent(0.02)
+            }
+        }
+        var grid: TapGrid?
+        func accepts(_ touch:UITouch) -> Bool {
+            guard let grid, grid.areas.edgeReach < 100 else { return true }
+            let p = position(touch)
+            return grid.resolve(Point(p.x/grid.width,p.y/grid.height)) != .ignored
+        }
+        var origin = CGPoint.zero
+        private func position(_ touch:UITouch) -> CGPoint {
+            let p = touch.location(in:self)
+            return CGPoint(x:p.x-origin.x,y:p.y-origin.y)
+        }
+        var isCalibration = false
+        var calibrationFeedback = false
+        private lazy var generator = UIImpactFeedbackGenerator(style:.light,view:self)
         var show: (([CGPoint]) -> Void)?
-        var commit: (([CGPoint],Double) -> Void)?
+        var commit: (([CGPoint],Double,Double,Bool) -> Void)?
+        private var roll = ThumbRoll<ObjectIdentifier>()
         private var active: UITouch?
         private var path = [CGPoint]()
         private var began = 0.0
-        private func finish() {
+        private var overlapped = false
+        func finish(at end:Double, rollover:Bool = false) {
             guard active != nil else { return }
             let samples = path
             path.removeAll()
             active = nil
-            commit?(samples,began)
+            roll.committed()
+            commit?(samples,began,max(0,end-began),rollover || overlapped)
+            overlapped = false
             show?([])
         }
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            for touch in touches.sorted(by:{ $0.timestamp < $1.timestamp }) {
-                finish()
+            // A simultaneous event may be split across UIControls. Read its
+            // grid contacts together so callback order cannot reorder letters.
+            var batch = touches
+            for touch in event?.allTouches ?? [] where touch.phase == .began {
+                if touch.view === self || touch.view?.superview === self { batch.insert(touch) }
+            }
+            for touch in batch.sorted(by:{ $0.timestamp < $1.timestamp }) {
+                guard accepts(touch), let grid else { continue }
+                let id = ObjectIdentifier(touch)
+                let p = position(touch)
+                let hit = grid.resolve(Point(p.x/grid.width,p.y/grid.height))
+                let letter:Bool
+                if case .key(let key) = hit { letter = key.isLetter } else { letter = false }
+                guard !roll.contains(id) else { continue }
+                if calibrationFeedback {
+                    generator.impactOccurred(intensity:0.65)
+                    generator.prepare()
+                }
+                let rolling = active != nil
+                finish(at:touch.timestamp,rollover:rolling)
+                guard let quickPair = roll.begin(id,time:touch.timestamp,letter:letter) else { continue }
+                overlapped = rolling || quickPair
                 active = touch
                 began = touch.timestamp
-                path = [touch.location(in:self)]
+                path = [p]
                 show?(path)
+                if quickPair && !isCalibration {
+                    finish(at:began,rollover:true)
+                }
             }
         }
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let t = active, touches.contains(t) else { return }
-            if path.count < 512 { path.append(t.location(in:self)) }
+            // Coalesced samples recover corners between display frames.
+            for sample in event?.coalescedTouches(for:t) ?? [t] {
+                let point = position(sample)
+                if let last = path.last, hypot(point.x-last.x,point.y-last.y) < 1 { continue }
+                if path.count < 512 { path.append(point) }
+            }
             show?(path)
         }
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let t = active, touches.contains(t) else { return }
-            path.append(t.location(in:self))
-            finish()
+            for touch in touches where roll.lift(ObjectIdentifier(touch)) {
+                path.append(position(touch))
+                finish(at:touch.timestamp)
+            }
         }
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let t = active, touches.contains(t) else { return }
-            path = []
-            active = nil
-            show?([])
+            for touch in touches where roll.lift(ObjectIdentifier(touch)) {
+                path = []
+                active = nil
+                roll.committed()
+                show?([])
+            }
         }
     }
 }
 #endif
 
+private struct SuggestionColumns: SwiftUI.Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if let width = proposal.width, width.isFinite {
+            return CGSize(width:width,height:SuggestionBar.height)
+        }
+        let ideal = subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width }
+        return CGSize(width:ideal,height:SuggestionBar.height)
+    }
+
+    func placeSubviews(in bounds:CGRect, proposal:ProposedViewSize, subviews:Subviews, cache:inout ()) {
+        let ideal = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
+        let widths = SuggestionBar.widths(available:bounds.width,ideal:ideal)
+        var x = bounds.minX
+        for (view,width) in zip(subviews,widths) {
+            view.place(at:CGPoint(x:x,y:bounds.midY),anchor:.leading,
+                       proposal:ProposedViewSize(width:width,height:bounds.height))
+            x += CGFloat(width)
+        }
+    }
+}
+
 private struct KeyboardMaterial: ViewModifier {
     let opaque: Bool
     let dark: Bool
+    let systemBackdrop: Bool
     @ViewBuilder func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius:21,style:.continuous)
-        if opaque {
+        if systemBackdrop {
+            content
+        } else if opaque {
             content.background(dark ? Color(white:0.15) : Color(white:0.87),in:shape)
         } else {
             content.background { Color.clear.glassEffect(.regular,in:shape) }

@@ -8,6 +8,24 @@ struct Preferences: Codable {
     var calibration: TouchProfile?
     var calibrationID: UUID?
 
+    // Missing settings from an earlier install must preserve words and calibration.
+    private var repeatDelayMS: Int?
+    private var activation: SwipeSensitivity?
+    private var areas: TapAreas?
+    var tapAreas: TapAreas {
+        get { areas ?? TapAreas() }
+        set { areas = newValue }
+    }
+    static let delayRange = 100...600
+    var deleteDelay: Int {
+        get { min(Self.delayRange.upperBound,max(Self.delayRange.lowerBound,repeatDelayMS ?? 200)) }
+        set { repeatDelayMS = newValue }
+    }
+    var swipeSensitivity: SwipeSensitivity {
+        get { activation ?? .balanced }
+        set { activation = newValue }
+    }
+
     static var url: URL? {
         #if os(iOS)
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.com.yajasmalhotra.ducking")?
@@ -84,6 +102,151 @@ enum Field: Equatable {
     case normal, email, url, number, decimal
     var numeric: Bool { self == .number || self == .decimal }
     var literal: Bool { self != .normal }
+}
+
+enum SuggestionBar {
+    static let height = 44.0
+    static let minimumWidth = 56.0
+
+    // Keep equal targets for short predictions. Transfer just enough space
+    // from shorter words to fit a long one, keeping a tappable minimum.
+    static func widths(available:Double, ideal:[Double]) -> [Double] {
+        guard !ideal.isEmpty else { return [] }
+        let equal = max(0,available)/Double(ideal.count)
+        let minimum = min(equal,minimumWidth)
+        let demand = ideal.map { max(0,$0-equal) }
+        let spare = ideal.map { max(0,equal-max(minimum,$0)) }
+        let needed = demand.reduce(0,+)
+        let free = spare.reduce(0,+)
+        guard needed > 0, free > 0 else { return Array(repeating:equal,count:ideal.count) }
+        let transfer = min(needed,free)
+        return ideal.indices.map { equal + transfer*(demand[$0]/needed - spare[$0]/free) }
+    }
+}
+
+struct TapAreas: Codable, Equatable {
+    var leftShare = 50
+    var upperShare = 50
+    var edgeReach = 100
+    var letterShare = 75
+}
+
+enum GridHit: Equatable {
+    case key(Character), shift, delete, ignored
+}
+
+// Coordinates use key pitches. Derive each boundary from the actual padding
+// in points so even extreme preferences leave the visible keycaps intact.
+struct TapGrid {
+    static let outerInset = 3.5
+    static let horizontal = 3.0
+    static let vertical = 4.1
+    static let controlSpacing = 0.20
+
+    let width: Double
+    let height: Double
+    var areas = TapAreas()
+    var rows = Layout.rows
+
+    private func fraction(_ percent:Int) -> Double { Double(min(100,max(0,percent))) / 100 }
+
+    var rowShift: Double { (2*fraction(areas.upperShare)-1)*Self.vertical }
+    private var columnShift: Double { (2*fraction(areas.leftShare)-1)*Self.horizontal }
+    private var controlBoundary: Double {
+        1.5*width + Self.horizontal - (Self.controlSpacing*width + 2*Self.horizontal)*fraction(areas.letterShare)
+    }
+    func row(_ point:Point) -> Int {
+        min(2,max(0,Int(point.y-rowShift/height)))
+    }
+
+    // Actual UIKit targets in points. Side strips are separate controls.
+    func keyFrame(row:Int,column:Int,top:Double) -> CGRect {
+        let count = rows[row].count
+        let offset = Double(10-count)*width/2
+        let start = offset + Double(column)*width + columnShift
+        let boundary = row == 2 ? controlBoundary : offset + Self.horizontal
+        let left = column == 0 ? boundary : start
+        let right = column == count-1 ? 10*width-boundary : start+width
+        let y = row == 0 ? 0 : top+Double(row)*height+rowShift
+        let bottom = top+Double(row+1)*height+(row == 2 ? 0 : rowShift)
+        return CGRect(x:Self.outerInset+left,y:y,width:right-left,height:bottom-y)
+    }
+
+    // Measure the blank strip in screen points, starting at the outer edge.
+    func sideMargin(row:Int) -> (blank:Double, active:Double) {
+        let blank = Self.outerInset + Self.horizontal + (10-Double(rows[row].count))*width/2
+        return (blank,blank*fraction(areas.edgeReach))
+    }
+
+    func resolve(_ point:Point) -> GridHit {
+        let y = row(point)
+        let letters = Array(rows[y])
+        let offset = (10-Double(letters.count))/2
+        if y == 2 {
+            let cutoff = controlBoundary/width
+            if point.x < cutoff { return .shift }
+            if point.x >= 10-cutoff { return .delete }
+        } else if areas.edgeReach < 100 {
+            let margin = sideMargin(row:y)
+            let distance = min(point.x,10-point.x)*width + Self.outerInset
+            if distance < margin.blank - margin.active { return .ignored }
+        }
+        let shift = columnShift/width
+        let index = min(letters.count-1,max(0,Int(point.x-offset-shift)))
+        return .key(letters[index])
+    }
+
+    // Keep learned offsets inside the keycaps. A tap in a shared gap or
+    // outer margin already has an explicit owner, even at a staggered corner.
+    func inGap(_ point:Point, for letter:Character) -> Bool {
+        guard let center = Layout.centers[letter] else { return false }
+        return abs(point.x-center.x)*width >= width/2-Self.horizontal ||
+               abs(point.y-center.y)*height >= height/2-Self.vertical
+    }
+}
+
+// UIKit can report the same batch through more than one pad. Each contact
+// starts once. Keep a thumb until lift even after its letter is committed.
+struct ThumbRoll<ID: Hashable> {
+    private var down: [ID:Double] = [:]
+    private(set) var pending: ID?
+
+    func contains(_ id:ID) -> Bool { down[id] != nil }
+    mutating func begin(_ id:ID, time:Double, letter:Bool) -> Bool? {
+        guard down[id] == nil else { return nil }
+        let quickPair = letter && down.values.contains { time >= $0 && time-$0 < 0.145 }
+        down[id] = letter ? time : -.infinity
+        pending = id
+        return quickPair
+    }
+    mutating func committed() { pending = nil }
+    mutating func lift(_ id:ID) -> Bool {
+        down[id] = nil
+        return id == pending
+    }
+}
+
+enum SwipeSensitivity: String, Codable, CaseIterable {
+    case off, low, balanced, high
+
+    // Use key widths and rows instead of pixels. Short adjacent-key words
+    // need a continuous, deliberate drag, not just a displaced lift sample.
+    func accepts(_ path:[Point], duration:Double, midWord:Bool, rollover:Bool = false) -> Bool {
+        guard self != .off, let start = path.first, let end = path.last else { return false }
+        // Thumb overlap is strong evidence of tapping. Keep long, deliberate
+        // swipes available even when the next thumb lands early.
+        if rollover && duration < 0.15 && !path.contains(where:{ start.distance($0) >= 1.8 }) { return false }
+        if self == .high { return path.contains { start.distance($0) > 0.76 } }
+        guard path.count >= 4 else { return false }
+        let low = self == .low
+        guard duration >= (low ? 0.085 : 0.055) else { return false }
+        let radius = midWord ? (low ? 2.3 : 1.85) : (low ? 1.6 : 1.18)
+        if path.dropLast().contains(where:{ start.distance($0) >= radius }) { return true }
+        guard !midWord, duration >= (low ? 0.16 : 0.105),
+              start.distance(end) >= (low ? 0.95 : 0.82) else { return false }
+        let halfway = Point((start.x+end.x)/2,(start.y+end.y)/2)
+        return path.dropFirst().dropLast().contains { $0.distance(halfway) < 0.36 }
+    }
 }
 
 enum Editing {

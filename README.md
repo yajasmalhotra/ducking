@@ -2,10 +2,11 @@
 
 An English keyboard for iOS 26 and later. Ducking learns where you tap, uses nearby words to resolve typos, and knows that “fucking” and “ducking” are both words.
 
-The extension uses UIKit’s keyboard-style input view, translucent keycaps, SwiftUI Liquid Glass, SF Symbols and an opaque fallback for Reduce Transparency. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
+The extension uses UIKit’s keyboard-style input view for its backdrop, translucent keycaps and SF Symbols. Calibration and the Mac preview use SwiftUI Liquid Glass. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
 
 ## Try it
 
+- The suggestion bar gives longer words extra space. Swipe across it to see more when full words exceed the available width.
 - Tap hellp and choose Hello. Swipe world and use 123 for punctuation. Double-tap Shift for caps lock.
 - Start a swipe just to the F side of the F/G boundary, continue through O to D, then swipe morning. If Food wins narrowly and Good is an alternative, look for Good morning in the first suggestion slot. Tap to accept both words. Clear gestures should outweigh the phrase prior.
 - Use the delete key immediately after committing a swipe to undo the word. Suggestions append a space.
@@ -13,6 +14,9 @@ The extension uses UIKit’s keyboard-style input view, translucent keycaps, Swi
 ## Editing and personalization
 
 - Hold Space until the key labels fade, then slide horizontally to move the insertion point. Drag Delete left for whole words and tap the undo arrow to restore the drag. Holding Delete in place repeats and accelerates. Double-tap Space after a word for a period.
+- Open **Personalize keyboard → Tap areas** to adjust each cutoff in 1% steps. Q, P, A and L cover their entire side margins by default. Hold **123** to show or hide the active margins and their percentage on Space. Lower Side margins to ignore touches at the very edge. The 6 pt gaps between letters and 8.2 pt gaps between rows split evenly by default. Z and M get 75% of the gaps beside Shift and Delete. Taps in gaps follow these settings even after calibration. Reopen the keyboard to apply changes.
+- Under **Personalize keyboard → Gestures**, choose Off, Low, Balanced or High for swipe sensitivity. Balanced rejects quick slips and allows deliberate short swipes. High uses the original activation threshold. Set Delete delay from 100 to 600 ms in 25 ms steps. The default is 200 ms. Switch away from Ducking and back to pick up changes.
+- For two-thumb typing, a second letter pressed within 145 ms while the first thumb is still down registers immediately. Lift the first thumb before starting a swipe or holding the next letter for accents.
 - Hold a letter for accents, numbers and punctuation. Slide over the menu to select an alternate and release. Email and URL fields have dedicated shortcuts and suppress automatic edits. Number and decimal pads use a separate layout when the host permits an extension.
 - Open **Personalize keyboard** in Ducking, or **Options → Personalize keyboard** in the Mac preview. Toggle previews, double-space periods and iPhone haptics. Add a personal word to protect it from automatic changes. Tap a suggestion to use its saved casing. Swipe indexing supports words of two or more English letters.
 - Tap **Calibrate touch** and type the highlighted letters without spaces. Cancel to keep the old profile or apply to replace it. The keyboard reads the new profile on its next appearance, once per calibration, so subsequent learning survives reopening. Clearing calibration also resets the adaptive profile.

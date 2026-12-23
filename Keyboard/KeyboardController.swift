@@ -14,14 +14,94 @@ private struct Globe: UIViewRepresentable {
     func updateUIView(_ uiView: UIButton, context: Context) {}
 }
 
+// Give the entire grid one UIKit target, including the blank margins.
+// Never take a touch from the suggestions, bottom row or system controls.
+private final class KeyboardInputView: UIInputView {
+    weak var gridSurface: UIView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, bounds.contains(point),
+              let surface = gridSurface, surface.window === window,
+              surface.isDescendant(of:self), !surface.isHidden, surface.isUserInteractionEnabled
+        else { return super.hitTest(point,with:event) }
+
+        let local = surface.convert(point,from:self)
+        if surface.bounds.minY <= local.y && local.y < surface.bounds.maxY {
+            // Use the input view's full width even if the hosting view has
+            // horizontal safe-area insets. Contacts applies the user's cutoff.
+            return surface.hitTest(local,with:event) ?? surface
+        }
+        return super.hitTest(point,with:event)
+    }
+}
+
+// Observe touch-down without claiming the gesture or waiting for SwiftUI to
+// render a changed key. This also covers two-thumb rollover and control keys.
+private final class KeyPressObserver: UIGestureRecognizer {
+    var haptics = true
+    private var impact: UIImpactFeedbackGenerator?
+    private var selection: UISelectionFeedbackGenerator?
+
+    func attach(to surface: UIView) {
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        surface.addGestureRecognizer(self)
+        impact = UIImpactFeedbackGenerator(style:.light,view:surface)
+        selection = UISelectionFeedbackGenerator(view:surface)
+    }
+
+    func prepare() {
+        if haptics { impact?.prepare() }
+    }
+
+    func select() {
+        guard haptics else { return }
+        selection?.selectionChanged()
+        selection?.prepare()
+    }
+
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        // The bottom row has separate SwiftUI gestures. Finish a preceding
+        // grid contact before Space or Return can commit out of order.
+        if let surface = (view as? KeyboardInputView)?.gridSurface,
+           let grid = surface as? GridTouchFiltering,
+           let next = touches.filter({ touch in
+               guard let target = touch.view, !target.isDescendant(of:surface), target !== surface else { return false }
+               return touch.location(in:surface).y >= surface.bounds.maxY
+           }).min(by:{ $0.timestamp < $1.timestamp }) {
+            grid.finish(at:next.timestamp,rollover:true)
+        }
+        guard haptics, touches.contains(where: { ($0.view as? GridTouchFiltering)?.accepts($0) ?? true }) else { return }
+        impact?.impactOccurred(intensity:0.65)
+        impact?.prepare()
+    }
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        if numberOfTouches <= touches.count { state = .failed }
+    }
+    override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent) { state = .failed }
+    override func canPrevent(_ other:UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other:UIGestureRecognizer) -> Bool { false }
+}
+
 final class KeyboardController: UIInputViewController {
     private let typing = Typing(url:Bundle.main.url(forResource:"model",withExtension:"tsv"))
+    private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
     private var height: NSLayoutConstraint?
     override func loadView() {
         // Let UIKit composite its keyboard material with the host surface.
-        inputView = UIInputView(frame:.zero,inputViewStyle:.keyboard)
+        inputView = KeyboardInputView(frame:.zero,inputViewStyle:.keyboard)
+    }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+        [.left,.right]
+    }
+    private var keyboardHeight: CGFloat {
+        // Give each row more vertical reach without reducing the suggestion bar.
+        let pitch = traitCollection.verticalSizeClass == .compact ? 41.5 : 55.0
+        return SuggestionBar.height + 4*pitch
     }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -46,13 +126,16 @@ final class KeyboardController: UIInputViewController {
         typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
         typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         let child = UIHostingController(rootView:Board(typing:typing))
+        child.safeAreaRegions = []
         host = child
         addChild(child)
         child.view.backgroundColor = .clear
         child.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(child.view)
         child.didMove(toParent:self)
-        let size = view.heightAnchor.constraint(equalToConstant:266)
+        presses.attach(to:view)
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        let size = view.heightAnchor.constraint(equalToConstant:keyboardHeight)
         size.priority = UILayoutPriority(999)
         height = size
         NSLayoutConstraint.activate([size,child.view.leadingAnchor.constraint(equalTo:view.leadingAnchor),
@@ -62,9 +145,17 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         typing.symbols = false
         typing.apply(.load())
-        host?.rootView = Board(typing:typing,switcher:needsInputModeSwitchKey ? AnyView(Globe(controller:self)) : nil)
+        presses.haptics = typing.preferences.haptics
+        presses.prepare()
+        host?.rootView = Board(typing:typing,
+            switcher:needsInputModeSwitchKey ? AnyView(Globe(controller:self)) : nil,
+            selectionFeedback:{ [weak self] in self?.presses.select() },systemBackdrop:true,
+            registerGrid:{ [weak self] surface in
+                (self?.inputView as? KeyboardInputView)?.gridSurface = surface
+            })
         update()
     }
     override func viewDidDisappear(_ animated: Bool) {
@@ -73,7 +164,7 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        height?.constant = traitCollection.verticalSizeClass == .compact ? 202 : 266
+        height?.constant = keyboardHeight
     }
     override func textDidChange(_ textInput: UITextInput?) { update() }
     override func selectionDidChange(_ textInput: UITextInput?) { update() }

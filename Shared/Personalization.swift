@@ -16,7 +16,7 @@ struct Personalization: View {
             return true
         } catch { failed = true; return false }
     }
-    private func binding(_ path:WritableKeyPath<Preferences,Bool>) -> Binding<Bool> {
+    private func binding<T>(_ path:WritableKeyPath<Preferences,T>) -> Binding<T> {
         Binding(get:{ settings[keyPath:path] },set:{ value in update { $0[keyPath:path] = value } })
     }
     private func add() {
@@ -36,6 +36,27 @@ struct Personalization: View {
                     #if os(iOS)
                     Text("Haptics depend on device and system settings. Try without Full Access first. Enabling it in Settings also permits network access.")
                     #endif
+                }
+                Section {
+                    NavigationLink("Tap areas") {
+                        TapAreaSettings(areas:binding(\.tapAreas))
+                    }
+                    Picker("Swipe sensitivity",selection:binding(\.swipeSensitivity)) {
+                        ForEach(SwipeSensitivity.allCases,id:\.self) { mode in
+                            Text(mode.rawValue.capitalized).tag(mode)
+                        }
+                    }
+                    Stepper(value:binding(\.deleteDelay),in:Preferences.delayRange,step:25) {
+                        HStack {
+                            Text("Delete delay")
+                            Spacer()
+                            Text("\(settings.deleteDelay) ms").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Gestures")
+                } footer: {
+                    Text("Choose Low if taps turn into swipes. A shorter delay starts repeating Delete sooner. Reopen the keyboard to use changes.")
                 }
                 Section {
                     Button { calibrating = true } label: {
@@ -100,6 +121,83 @@ struct Personalization: View {
     }
 }
 
+private struct TapAreaSettings: View {
+    @Binding var areas: TapAreas
+
+    var body: some View {
+        Form {
+            Section {
+                AreaSlider(title:"Side margins",value:$areas.edgeReach) { "\($0)% active" }
+            } footer: {
+                Text("At 100%, taps all the way to the screen edges type Q, P, A or L. Lower this to ignore part of each margin, starting at the screen edge.")
+            }
+            Section {
+                AreaSlider(title:"Between letters",value:$areas.leftShare) { "\($0)% left · \(100-$0)% right" }
+                AreaSlider(title:"Between rows",value:$areas.upperShare) { "\($0)% upper · \(100-$0)% lower" }
+            } footer: {
+                Text("Every tap in a gap counts. At 50%, the boundary is halfway between the two keys.")
+            }
+            Section {
+                AreaSlider(title:"Beside Shift and Delete",value:$areas.letterShare) { "\($0)% to Z and M" }
+            } footer: {
+                Text("Raise this if you hit Shift or Delete when aiming for Z or M. The visible keys stay the same size.")
+            }
+            Section {
+                Button("Reset tap areas") { areas = TapAreas() }.disabled(areas == TapAreas())
+            } footer: {
+                Text("Switch away from Ducking and back to apply changes.")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Tap areas")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+private struct AreaSlider: View {
+    let title: String
+    @Binding var value: Int
+    let summary: (Int) -> String
+    @State private var draft: Int?
+
+    var body: some View {
+        let amount = draft ?? value
+        VStack(alignment:.leading,spacing:5) {
+            ViewThatFits(in:.horizontal) {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Text(summary(amount)).foregroundStyle(.secondary).monospacedDigit()
+                }.fixedSize(horizontal:true,vertical:false)
+                VStack(alignment:.leading) {
+                    Text(title)
+                    Text(summary(amount)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Slider(value:Binding(get:{ Double(draft ?? value) },set:{ draft = Int($0.rounded()) }),
+                   in:0...100,step:1) { editing in
+                if !editing, let draft {
+                    value = draft
+                    self.draft = nil
+                }
+            }
+            .labelsHidden()
+        }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(summary(amount))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: value = min(100,value+1)
+            case .decrement: value = max(0,value-1)
+            @unknown default: break
+            }
+        }
+    }
+}
+
 private struct CalibrationView: View {
     let settings: Preferences
     let apply: (TouchProfile)->Void
@@ -150,7 +248,7 @@ private struct CalibrationView: View {
                         let before = session.count
                         session.accept(point,now:time)
                         retry = before == session.count
-                    }).frame(height:266)
+                    }).frame(height:251)
                 }
             }
             .navigationTitle("Calibrate touch")

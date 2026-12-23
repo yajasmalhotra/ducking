@@ -25,6 +25,7 @@ final class Typing: ObservableObject {
     private var model: Predictor?
     private var snapshot: String?
     private var lastPredictions = true
+    var midWord: Bool { !committed && !typed.isEmpty }
     var literal: String? {
         guard !committed, !replacing.isEmpty, predictions, !options.isEmpty else { return nil }
         return replacing
@@ -224,7 +225,7 @@ final class Typing: ObservableObject {
         if let split = model.splitRun(word) { return split }
         return model.correction(word,after:previous,taps:taps,profile:profile)
     }
-    func tap(_ raw: String, at point: Point? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
+    func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, now: Double = ProcessInfo.processInfo.systemUptime) {
         shiftTime = -.infinity
         if raw == " ", preferences.doubleSpace, !field.literal, now >= lastSpace, now-lastSpace < 0.34,
            let text = context(), text == snapshot, text.last == " ", let end = text.dropLast().last,
@@ -245,7 +246,7 @@ final class Typing: ObservableObject {
         let sample = point.map { TouchProfile.Tap(point:$0,fast:now-previousTime < 0.17,origin:taps.last?.point) }
         previousTime = now
         var key = raw
-        if predictions, !symbols, let sample, let c = raw.first, raw.count == 1, !capsLock {
+        if !fixedTarget, predictions, !symbols, let sample, let c = raw.first, raw.count == 1, !capsLock {
             key = String(profile.key(c,tap:sample))
         }
         // A border tap should not turn "ig" into "if" before the spelling

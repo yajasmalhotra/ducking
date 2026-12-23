@@ -127,6 +127,7 @@ func fresh() -> Typing {
     return t
 }
 let learner = fresh()
+let grid = TapGrid(width:40,height:51)
 let boundary = Point(3.055,0.5)
 learner.tap("r",at:boundary)
 expect(text == "r","initial mapping")
@@ -143,6 +144,9 @@ reloaded.tap("r",at:boundary)
 expect(text == "e","personalized boundary after restart, got "+text)
 reloaded.tap("r",at:Point(3.5,0.5))
 expect(text == "er","center tap stays stable")
+reloaded.tap("r",at:boundary,fixedTarget:grid.inGap(boundary,for:"r"))
+expect(text == "err","explicit gap cutoff overrides learned remapping")
+reloaded.backspace()
 reloaded.resetTouchLearning()
 reloaded.tap("r",at:boundary)
 expect(text == "err","reset")
@@ -313,7 +317,167 @@ for field in [Field.url,.email,.decimal,.number] {
     expect(text == "abc  " && !typing.canReview,"literal field")
 }
 typing.field = .normal
+for (letter,point) in Layout.centers {
+    expect(grid.resolve(point) == .key(letter),"key center "+String(letter))
+    for dx in [-0.49,0.49] {
+        for dy in [-0.49,0.49] {
+            expect(grid.resolve(Point(point.x+dx,point.y+dy)) == .key(letter),"key corner "+String(letter))
+        }
+    }
+}
+expect(grid.resolve(Point(-0.09,-0.07)) == .key("q"),"extended left and top margin")
+expect(grid.resolve(Point(10.09,0.4)) == .key("p"),"extended right margin")
+expect(grid.resolve(Point(0.01,1.4)) == .key("a") && grid.resolve(Point(9.99,1.9)) == .key("l"),"second row edges")
+expect(grid.resolve(Point(1.4,2.25)) == .key("z") && grid.resolve(Point(8.59,2.85)) == .key("m"),"wider Z and M targets")
+expect(grid.resolve(Point(1.25,2.3)) == .shift && grid.resolve(Point(8.75,2.4)) == .delete,"retain shift and delete")
+expect(SuggestionBar.widths(available:390,ideal:[52,65,41]) == [130,130,130],"equal short suggestions")
+let flexible = SuggestionBar.widths(available:360,ideal:[170,95,58])
+expect(flexible[0] == 170 && flexible[1] >= 95 && flexible[2] >= 58,"room for a longer suggestion")
+for width in [240.0,313.0,393.0,852.0] {
+    for ideal in [[400.0,300,42],[80.0,180,25],[280.0,270,260],[200.0],[50.0,220]] {
+        let columns = SuggestionBar.widths(available:width,ideal:ideal)
+        expect(abs(columns.reduce(0,+)-width) < 0.001 && columns.allSatisfy { $0 >= 55.99 },"suggestions fit with controls")
+    }
+}
+// Sample the complete surface, including outer margins and row intersections.
+for screenWidth in [320.0,393.0,402.0,430.0,852.0] {
+    let w = (screenWidth-2*TapGrid.outerInset)/10
+    let h = screenWidth > 500 ? 41.5 : 55
+    var surface = TapGrid(width:w,height:h)
+    let margin = surface.sideMargin(row:1)
+    expect(margin.active == w/2 + 6.5 && margin.blank == margin.active,"guide spans the entire A/L margin")
+    for distance in [0.0,0.5,2,6,12,margin.active-0.1] {
+        let left = Point((distance-TapGrid.outerInset)/w,1.5)
+        let right = Point((screenWidth-distance-TapGrid.outerInset)/w,1.5)
+        _ = typeLine("")
+        for point in [left,right] {
+            if case .key(let key) = surface.resolve(point) {
+                typing.tap(String(key),at:point,fixedTarget:surface.inGap(point,for:key))
+            }
+        }
+        expect(text == "al","side margins insert A and L at distance "+String(distance))
+    }
+    var missed = 0
+    for x in 0...Int(screenWidth) {
+        for y in -4..<Int(h*3) {
+            if surface.resolve(Point((Double(x)-TapGrid.outerInset)/w,Double(y)/h)) == .ignored { missed += 1 }
+        }
+    }
+    expect(missed == 0,"default full coverage at "+String(screenWidth))
+    for share in [0,25,50,75,100] {
+        surface.areas = TapAreas(leftShare:share,upperShare:share,edgeReach:share,letterShare:share)
+        let fraction = Double(share)/100
+        for (row,keys) in Layout.rows.enumerated() {
+            for (column,key) in keys.enumerated() {
+                let frame = surface.keyFrame(row:row,column:column,top:4)
+                for x in [frame.minX+0.01,frame.maxX-0.01] {
+                    for y in [frame.minY+0.01,frame.maxY-0.01] {
+                        let hit = surface.resolve(Point((x-TapGrid.outerInset)/w,(y-4)/h))
+                        expect(hit == .key(key),"native target matches cutoff for "+String(key))
+                    }
+                }
+            }
+        }
+        let guide = surface.sideMargin(row:1)
+        expect(abs(guide.active - margin.blank*fraction) < 0.001,"side guide tracks cutoff")
+        let split = 1 + (6*fraction-3)/w
+        expect(surface.resolve(Point(split-0.001,0.5)) == .key("q") &&
+               surface.resolve(Point(split+0.001,0.5)) == .key("w"),"letter gap cutoff")
+        let line = 1 + (8.2*fraction-4.1)/h
+        expect(surface.resolve(Point(0.75,line-0.001)) == .key("q") &&
+               surface.resolve(Point(0.75,line+0.001)) == .key("a"),"row gap cutoff")
+        let z = 1.5 + 3/w - fraction*(0.2+6/w)
+        expect(surface.resolve(Point(z-0.001,2.5)) == .shift &&
+               surface.resolve(Point(z+0.001,2.5)) == .key("z"),"shift gap cutoff")
+        expect(surface.resolve(Point(10-z+0.001,2.5)) == .delete &&
+               surface.resolve(Point(10-z-0.001,2.5)) == .key("m"),"delete gap cutoff")
+        for row in 0...1 {
+            let y = Double(row)+0.5
+            let margin = Double(row)*0.5 + 3/w
+            let edge = margin - fraction*(margin+3.5/w)
+            expect(surface.resolve(Point(edge+0.001,y)) == .key(row == 0 ? "q":"a") &&
+                   surface.resolve(Point(10-edge-0.001,y)) == .key(row == 0 ? "p":"l"),"both margins active")
+            if share < 100 {
+                expect(surface.resolve(Point(edge-0.001,y)) == .ignored &&
+                       surface.resolve(Point(10-edge+0.001,y)) == .ignored,"edge exclusion is symmetric")
+            }
+        }
+        for (letter,center) in Layout.centers {
+            expect(surface.resolve(center) == .key(letter) && !surface.inGap(center,for:letter),"retain key centers")
+        }
+    }
+}
+// Simulate pad callbacks with duplicate deliveries and reversed lifts.
+// Test on the actual horizontal and vertical cutoffs, including repeated keys.
+for reverse in [true,false] {
+    for interval in [0.0,0.015,0.045,0.095] {
+        var roll = ThumbRoll<Int>()
+        _ = typeLine("")
+        for pair in 0..<16 {
+            let time = 200+Double(pair)*0.25
+            let points = pair.isMultiple(of:2)
+                ? [Point(1,0.5),Point(1,0.5)]
+                : [Point(1,1),Point(1.5,1)]
+            for id in [0,1] {
+                let stamp = time+interval*Double(id)
+                if let old = roll.pending {
+                    guard case .key(let c) = grid.resolve(points[old]) else { fatalError() }
+                    typing.tap(String(c),at:points[old],fixedTarget:true,now:time)
+                    roll.committed()
+                }
+                let instant = roll.begin(id,time:stamp,letter:true)
+                expect(instant == (id == 1),"commit second thumb immediately")
+                if instant == true, case .key(let c) = grid.resolve(points[id]) {
+                    typing.tap(String(c),at:points[id],fixedTarget:true,now:stamp)
+                    roll.committed()
+                }
+                expect(roll.begin(id,time:stamp,letter:true) == nil,"ignore duplicate pad callback")
+            }
+            for id in reverse ? [1,0] : [0,1] {
+                expect(!roll.lift(id),"no double insert on lift")
+            }
+        }
+        expect(text == String(repeating:"wwas",count:8),"seam roll preserves repeated and staggered taps")
+    }
+}
+var slowRoll = ThumbRoll<Int>()
+expect(slowRoll.begin(0,time:1,letter:true) == false,"single press allows swipe and hold")
+slowRoll.committed()
+expect(slowRoll.begin(1,time:1.3,letter:true) == false,"long overlap allows swipe")
+expect(!slowRoll.lift(0) && slowRoll.lift(1),"only pending contact finishes")
+let drift = [Point(2,1),Point(2.12,1),Point(2.3,1),Point(2.94,1)]
+let adjacent = [Point(2,1),Point(2.18,1),Point(2.5,1),Point(2.83,1),Point(3,1)]
+let swipe = Predictor.sample(Layout.path("hello"))
+expect(!SwipeSensitivity.balanced.accepts(adjacent,duration:0.12,midWord:false,rollover:true),"overlap protects adjacent taps")
+expect(SwipeSensitivity.balanced.accepts(swipe,duration:0.24,midWord:false,rollover:true),"retain deliberate swipes across rollover")
+for word in ["bookkeeper","mississippi","qazwsxedc","allllll","keyboard","successfully"] {
+    _ = typeLine("")
+    for (index,letter) in word.enumerated() {
+        let center = Layout.centers[letter]!
+        let point = Point(center.x + (index.isMultiple(of:2) ? 0.39 : -0.39),center.y+0.39)
+        guard case .key(let hit) = grid.resolve(point) else { failed += 1; continue }
+        typing.tap(String(hit),at:point,now:100+Double(index)*0.045)
+    }
+    expect(text == word,"rapid corner taps preserve "+word)
+}
+expect(!SwipeSensitivity.balanced.accepts(drift,duration:0.085,midWord:false),"ignore displaced lift")
+expect(!SwipeSensitivity.balanced.accepts(adjacent,duration:0.04,midWord:false),"ignore fast flick")
+expect(SwipeSensitivity.balanced.accepts(adjacent,duration:0.125,midWord:false),"deliberate adjacent swipe")
+expect(!SwipeSensitivity.balanced.accepts(adjacent,duration:0.125,midWord:true),"protect tapped word")
+expect(!SwipeSensitivity.low.accepts(adjacent,duration:0.125,midWord:false),"lower sensitivity")
+expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal swipe retained")
+expect(!SwipeSensitivity.off.accepts(swipe,duration:0.29,midWord:false),"disable swipe")
+expect(SwipeSensitivity.high.accepts(drift,duration:0.04,midWord:false),"legacy sensitivity")
+let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
+expect(legacy.tapAreas == TapAreas(),"older settings get full margin coverage")
+expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 200 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
 var settings = Preferences()
+settings.deleteDelay = 0
+expect(settings.deleteDelay == 100,"bound minimum repeat delay")
+settings.deleteDelay = 900
+expect(settings.deleteDelay == 600,"bound maximum repeat delay")
+settings.deleteDelay = 150
+settings.swipeSensitivity = .low
 settings.doubleSpace = false
 settings.add("  zyxQuack ")
 settings.add("ZyxQuack")
@@ -346,10 +510,13 @@ for c in Calibration.text {
 expect(calibration.finished && calibration.target == nil && Set(Calibration.text).count == 26,"calibrate full keyboard")
 expect(calibration.profile.center("q",fast:true)!.x > 0.55,"learn offset")
 settings.calibrate(calibration.profile)
+settings.tapAreas = TapAreas(leftShare:63,upperShare:45,edgeReach:88,letterShare:72)
 settings.add("Aave")
 let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try settings.save(to:settingsFile)
 let saved = Preferences.load(from:settingsFile)
+expect(saved.tapAreas == settings.tapAreas,"tap area settings persist")
+expect(saved.swipeSensitivity == .low && saved.deleteDelay == 150,"gesture settings persist")
 try FileManager.default.removeItem(at:settingsFile)
 expect(saved.calibrationID == settings.calibrationID && saved.words == ["Aave"] && !saved.doubleSpace,"load shared settings")
 let seeded = fresh()
