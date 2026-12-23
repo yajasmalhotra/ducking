@@ -502,6 +502,17 @@ final class Typing: ObservableObject {
         guard error/24 < 1.25 else { return }
         memory.teachSwipe(retry.path,from:retry.rejected,to:word)
     }
+    // Use the same boundary for the one- and two-word language models.
+    // A previous sentence must not bias the first stroke of the next one.
+    static func swipeContext(_ text:String) -> [String] {
+        let adjacent = text.suffix(96).reversed().prefix {
+            $0.isLetter || $0 == " " || $0 == "'" || $0 == "’"
+        }
+        return String(adjacent.reversed()).split(separator:" ").suffix(2).map {
+            normalized(String($0))
+        }
+    }
+
     func swipe(_ points: [Point], fallback: String) {
         lastSpace = -.infinity
         resetWord()
@@ -509,11 +520,8 @@ final class Typing: ObservableObject {
         cancelReview()
         if text != snapshot || !predictions || !committed { recentSwipes.removeAll() }
         var close = 1
-        let prev = predictions ? tokens(text+" ").0 : ""
-        // Only the adjacent words can supply a phrase match. Stop at
-        // punctuation, line breaks and other token boundaries.
-        let adjacent = text.reversed().prefix { $0.isLetter || $0 == " " }
-        let prefix = String(adjacent.reversed()).split(separator:" ").suffix(2).map(String.init)
+        let prefix = predictions && !field.literal ? Self.swipeContext(text) : []
+        let prev = prefix.last ?? ""
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
         guard let matches = model?.swipe(adjusted,after:prev,memory:learnsSwipes ? memory : nil,
                                          preferCommon:preferences.preferCommon,

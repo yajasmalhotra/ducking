@@ -1,5 +1,49 @@
 # Ducking keyboard benchmarks
 
+## Neural swipe ranking
+
+Three builds use identical Swift benchmark code and inputs. The middle column has the new vocabulary, candidate filters and phrase context, with only the neural adjustment disabled. The last column adds the trained model. All figures count first choices unless stated otherwise.
+
+| Measure | a844cc8 | Updated rules alone | With neural ranking |
+| --- | ---: | ---: | ---: |
+| 72 phrases, correct swipes out of 7,072 | 6,720 | 6,744 | 6,837 |
+| Whole phrases out of 2,304 | 1,980 | 2,002 | 2,080 |
+| Subagent out of 64 | 64 | 64 | 64 |
+| Short targets in context out of 720 | 665 | 689 | 689 |
+| Conversation targets out of 600 | 580 | 581 | 585 |
+| Specific targets out of 600 | 346 | 537 | 558 |
+| Current vocabulary out of 480 | 462 | 462 | 469 |
+| Separate two-letter swipes out of 1,500 | 1,421 | 1,421 | 1,458 |
+| Three-letter noisy swipes out of 101 | 94 | 94 | 94 |
+| Cut corners out of 200 | 191 | 191 | 190 |
+| Endpoint drift out of 200 | 180 | 179 | 181 |
+| Mixed errors out of 200 | 163 | 162 | 166 |
+| Continuous curves out of 200 | 186 | 186 | 187 |
+| Main set p95 per swipe | 0.79 ms | 1.04 ms | 1.07 ms |
+| With history p95 per swipe | 2.40 ms | 2.47 ms | 2.36 ms |
+
+The additional four groups have 100 preselected target words, each replayed with 24 different gestures after the given prefix. Unlike the 72-phrase set, the prefix is always correct. Both count rejected swipes as misses. The gesture training script excludes benchmark words as positive examples. These are development tests and some phrases occur in the context rules. They do not measure accuracy with human thumbs. The biggest gain for specialized words comes from letting more plausible long paths into the candidate list. The network helped with 93 more first choices on the 7,072-swipe set. One fewer cut-corner trace was correct. After just “we”, “met” missed first place in all 24 trials but stayed in the top three. “Meet” and “met” have identical paths. The separate border-tap stress test scored 230/320 on all three builds.
+
+Each timing is the median of three optimized Mac runs per build, in varying order. Median peak process footprint was 19.99 MB before and 20.23 MB after, including the benchmark data. Timing excludes UI work. The broader candidate search adds time on the main set. The neural adjustment scores only close matches on sufficiently sampled gestures. Run each command from this checkout with an extracted copy of a844cc8 for the first command.
+
+```sh
+before=$(mktemp -d)
+git archive a844cc8 | tar -x -C "$before"
+bash benchmark.sh "$before"
+DUCKING_SKIP_NEURAL=1 bash benchmark.sh
+bash benchmark.sh
+```
+
+### Simulator checks
+
+On an iPhone 18 Pro Max simulator at 440 × 956 points, we used the same drag from (365, 690) to (186, 735) after tapping “Turn ” and “Out ”. Ducking inserted “off” and “of”, respectively. On the final rebuild, once the keyboard was visible, a drag from (252, 749) to (337, 676) yielded “Hi” with a wave emoji and no GPU suggestion. A subsequent drag from (321, 684) to (219, 741) and taps on I, D, K, Space produced “Hi ig idk ”. An earlier drag during initial presentation did not enter text. The cloud driver tests straight segments. Curved multi-turn paths run through the Swift replay harness.
+
+### Rebuilding the model
+
+Run `VECLIB_MAXIMUM_THREADS=1 python3 Training/train.py` with NumPy and Xcode installed. Copy the 12 resulting rows into `GestureRanker.weights` in Engine/Predictor.swift. The rows include folded input normalization, a bias and an output weight. No training code or NumPy runs in the app.
+
+The generator chooses target words from the [ranked English vocabulary](../Engine/recognized.txt), filters out benchmark tokens and simulates dense and sparse strokes. Out of 24,800 generated gestures, 21,501 had the target and at least three rival candidates. Each contributes a four-way softmax loss. The 12-hidden-unit network receives only geometry and alignment measurements. The vocabulary and the candidate search affect which examples survive. Regenerate after changing either and compare the disabled and enabled results before updating weights.
+
 ## Imperfect gesture replay
 
 We chose 72 phrases and replayed each 32 times using simulated thumb offsets, rounded corners, uneven samples, and a drifting lift. Each swipe carries the previous prediction forward. The test includes the Balanced sensitivity gate. Single letters are treated as taps and excluded from swipe counts. The scorer ignores capitalization and otherwise requires exact spelling. For example, “I'm” counts as a miss for “im”.
@@ -16,7 +60,7 @@ We chose 72 phrases and replayed each 32 times using simulated thumb offsets, ro
 | Separate two-letter test | 1,388 / 1,500 | 1,421 / 1,500 |
 | Separate three-letter noisy test | 95 / 101 | 94 / 101 |
 | Separate continuous curves | 185 / 200 | 186 / 200 |
-| Main set p95 per swipe | 0.82 ms | 0.75 ms |
+| Main set p95 per swipe | 0.79 ms | 1.04 ms | 1.07 ms |
 | Additional set p95 with history | 3.10 ms | 2.14 ms |
 | Peak benchmark process footprint | 24.56 MB | 25.58 MB |
 

@@ -203,6 +203,16 @@ for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait"
 for word in ["observatory","astrophysics","cardiovascular","intercontinental","sustainability"] {
     expect(expanded.swipe(Layout.path(word)).first == word,"distinctive long path "+word)
 }
+for term in ["clanker","glazing","larping","mewing","ragebaiting","doomscrolled","openclaw","reranker","workspaces","sidequest"] {
+    expect(expanded.recognizes(term),"contemporary vocabulary "+term)
+    expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"contemporary swipe "+term)
+    expect(typeLine(term+" ",prefix:"a ") == "a "+term+" ","preserve typed term "+term)
+}
+expect(Typing.swipeContext("he said I’m on ") == ["i'm","on"],"normalize contractions")
+expect(Typing.swipeContext("please turn. ") == [],"swipe context stops at a sentence boundary")
+expect(Typing.swipeContext("take off\nTurn ") == ["turn"],"new line resets swipe context")
+expect(expanded.swipe(Layout.path("met"),after:"we",phrasePrefix:["can","we"]).first == "meet","can we meet")
+expect(expanded.swipe(Layout.path("meet"),after:"we",phrasePrefix:["when","we"]).first == "met","when we met")
 expect(expanded.swipe(Layout.path("of"),after:"turn").first == "off","turn off with no double trace")
 expect(expanded.swipe(Layout.path("of"),after:"out").first == "of","out of")
 expect(expanded.swipe(Layout.path("met"),after:"we").contains("met"),"keep close alternative")
@@ -213,12 +223,18 @@ expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
 do {
     for trace in ["hi","hui","huo","hoi","hio","huoi"] {
         let guesses = expanded.swipe(Layout.path(trace))
+        let dense = Predictor.sample(Layout.path(trace))
+        expect(expanded.swipe(dense).first == "hi","sampled overshoot "+trace)
         expect(guesses.first == "hi","hi despite "+trace+" got "+guesses.joined(separator:"/"))
         expect(Set(guesses).isDisjoint(with:["hoi","huo","hui"]),"rare alternatives for "+trace)
     }
     for word in ["go","no","ok","if","of","in","so","ya","yo","it","me","we","is","us","bff","you","hit","hey","hook"] {
         expect(expanded.swipe(Layout.path(word)).first == word,"short gesture "+word)
     }
+    let diagonal = Predictor.sample([Point(5.74,1.64),Point(7.70,0.34)])
+    let hello = expanded.swipe(diagonal)
+    expect(hello.first == "hi" && !hello.contains("GPU"),"keep irrelevant initialisms out of hi alternatives")
+    expect(expanded.swipe(Layout.path("gpu")).first == "GPU","recognize a deliberate GPU swipe")
     let rare = Layout.path("hoi")
     expect(expanded.recognizes("hoi"),"tap vocabulary is independent")
     expect(expanded.swipe(rare,preferCommon:false).first == "hoi","full vocabulary opt-out")

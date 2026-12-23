@@ -115,6 +115,7 @@ import Foundation
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")
         let p = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
+        ThumbReplay.challenge(p)
         ThumbReplay.run(p)
         ThumbReplay.run(p,personalized:true)
         ThumbReplay.run(p,unseen:true)

@@ -54,6 +54,37 @@ enum ThumbReplay {
         },duration)
     }
 
+    // Keep these targets out of gesture training. Score in a real preceding
+    // context and vary the articulation of each word independently.
+    static let challenges = [
+        ("Short", "say hi|join us|is it|get in|i am|wake up|a bit|we met|let me|ride on|we can|call my|to be|give it|feel so|send to|tell him|went by|take off|one of|how do|i was|do we|go to|oh no|can go|i had|at the|we are|did you"),
+        ("Conversation", "pretty sure|great news|need help|next time|let them|catch you|talk later|went home|enjoy dinner|left early|my friend|your phone|love that|this week|the bus|we should|get some|feel good|for lunch|they said|you know|what else|he told|you could|what happened"),
+        ("Specific", "the observatory|study astrophysics|more sustainable|the cardiologist|new regulations|the legislature|our infrastructure|my dermatologist|turn clockwise|a telescope|from scratch|the motherboard|an encyclopedia|my headphones|a spreadsheet|the cafeteria|a suitcase|the chandelier|pretty straightforward|ancient mythology|clearly misunderstood|more comfortable|incredible performance|my prescription|upload attachments"),
+        ("Current", "the subagent|parallel subagents|more agentic|use autocomplete|takes screenshots|that ragebait|stop doomscrolling|start vibecoding|test passkeys|new worktrees|the codebase|their chatbot|a deepfake|use multimodal|the groupchat|new microdramas|more brainrot|the algorithm|for onboarding|our workflows")
+    ]
+
+    static func challenge(_ model:Predictor) {
+        for (group,pairs) in challenges {
+            var total = 0, correct = 0, three = 0, rejected = 0, misses = [String:Int]()
+            for (index,pair) in pairs.split(separator:"|").enumerated() {
+                let words = pair.split(separator:" ").map(String.init)
+                let word = words.last!, prefix = Array(words.dropLast())
+                for j in 0..<24 {
+                    let (trace,duration) = trace(word,seed:27183+index*379+j*7)
+                    let accept = SwipeSensitivity.balanced.accepts(trace,duration:duration,midWord:false)
+                    let matches = accept ? model.swipe(trace,after:prefix.last!,phrasePrefix:prefix).map { $0.lowercased() } : []
+                    total += 1
+                    if !accept { rejected += 1 }
+                    if matches.first == word { correct += 1 }
+                    else { misses[word,default:0] += 1 }
+                    if matches.contains(word) { three += 1 }
+                }
+            }
+            print("Challenge",group,correct,"top 3",three,"of",total,"rejected",rejected,
+                  misses.keys.sorted().map { "\($0)=\(misses[$0]!)" }.joined(separator:" "))
+        }
+    }
+
     static func run(_ model:Predictor, personalized: Bool = false, unseen:Bool = false) {
         var history = TypingHabits(nil)
         for _ in 0..<3 {

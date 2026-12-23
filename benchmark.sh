@@ -6,5 +6,7 @@ root=$PWD
 temp=$(mktemp -d)
 trap 'rm -f "$temp/benchmark"; rmdir "$temp"' EXIT
 cd "${1:-.}"
-swiftc -O Engine/*.swift Shared/Typing.swift "$root"/Benchmarks/*.swift -o "$temp/benchmark"
+flags=(-O)
+if [[ "${DUCKING_SKIP_NEURAL:-0}" == 1 ]]; then flags+=(-D DUCKING_SKIP_NEURAL); fi
+swiftc "${flags[@]}" Engine/*.swift Shared/Typing.swift "$root"/Benchmarks/*.swift -o "$temp/benchmark"
 "$temp/benchmark"
