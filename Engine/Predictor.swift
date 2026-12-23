@@ -3354,6 +3354,22 @@ final class Predictor {
         return Self.restoreCase(value,like:raw)
     }
 
+    // Auto-select only on a short ambiguous path or an indistinguishable
+    // spelling. A strong right context should never rewrite a specific noun.
+    func insertionChoice(_ trail:[Point], alternatives:[String], prefix:[String], next:String) -> String? {
+        guard let first = alternatives.first, first.utf8.count <= 5,
+              !Self.shorthand.contains(next), personal[next] == nil,
+              let word = reconsider(trail,alternatives:alternatives,next:next,
+                                    previous:prefix.last ?? "",input:.completed,
+                                    before:prefix.dropLast().last ?? ""),
+              word != first else { return nil }
+        let a = first.lowercased(), b = word.lowercased()
+        if VisitRanker.path(a) == VisitRanker.path(b) { return word }
+        guard a.utf8.count <= 3, b.utf8.count <= 3, common.contains(b),
+              !Self.deliberateOnly.contains(b), terms[a] == nil else { return nil }
+        return word
+    }
+
     enum Continuation { case swipe, typing, completed }
 
     // Keep the stroke in the decision. A frequent phrase alone cannot

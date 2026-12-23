@@ -241,6 +241,38 @@ final class KeyboardUITests: XCTestCase {
         add(shot)
     }
 
+    func testSwipeInsertion() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        let field = app.textFields["sample"]
+        func point(_ x:Double,_ y:Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956))
+        }
+        for (word, letters, result) in [
+            ("far",[(176.0,740.0),(46,740),(155,684)],"go too far"),
+            ("work",[(67,684),(373,684),(155,684),(353,740)],"go to work")
+        ] {
+            point(220,740).tap()
+            point(373,684).tap()
+            point(222,852).tap()
+            for (x,y) in letters { point(x,y).tap() }
+            XCTAssertEqual((field.value as? String)?.lowercased(),"go "+word)
+            // Move the caret back to the boundary after "Go" in the host.
+            field.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0.5))
+                .withOffset(CGVector(dx:31,dy:0)).tap()
+            point(198,684).press(forDuration:0.025,thenDragTo:point(373,684),
+                withVelocity:XCUIGestureVelocity(rawValue:780),thenHoldForDuration:0)
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = "Insert before "+word
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTAssertEqual((field.value as? String)?.lowercased(),result)
+            app.buttons["Clear"].tap()
+        }
+    }
+
     func testTyping() throws {
         let app = XCUIApplication()
         app.launch()

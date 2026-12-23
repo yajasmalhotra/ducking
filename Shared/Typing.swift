@@ -75,6 +75,7 @@ final class Typing: ObservableObject {
     private var lastSpace = -Double.infinity
     var move: (Int) -> Void = { _ in }
     var context: () -> String? = { nil }
+    var afterCursor: () -> String = { "" }
     var insert: (String) -> Void = { _ in }
     var erase: () -> Void = {}
     var deleteFeedback: () -> Void = {}
@@ -557,6 +558,12 @@ final class Typing: ObservableObject {
             return
         }
         lastSpace = raw == " " ? now : -.infinity
+        // The space or punctuation to the right belongs to the host.
+        // Add an internal separator only if the user starts another word.
+        if deferredSpace, raw.first?.isLetter == true, context() == snapshot, canReplace() {
+            insert(" ")
+            refresh()
+        }
         let aligned = context() == snapshot
         var continued = aligned && predictions && !field.literal ? reviewRows : []
         if !aligned {
@@ -961,9 +968,29 @@ final class Typing: ObservableObject {
         options = [label]+Array(swiped ? options.dropFirst().prefix(2) : options.prefix(2))
     }
 
+    // Look one word ahead only at an insertion boundary. Keep punctuation,
+    // identifiers and the next sentence out of the language model.
+    private static func nextWord(left:String, right:String) -> String? {
+        guard !right.isEmpty, left.last?.isLetter != true || right.first == " " else { return nil }
+        let suffix = right.drop(while:{ $0 == " " })
+        let word = suffix.prefix(while:{ $0.isLetter })
+        guard (2...22).contains(word.count), word.allSatisfy({ $0.isASCII && $0.isLowercase }),
+              word.count < suffix.count || right.count < 32 else { return nil }
+        if let end = suffix.dropFirst(word.count).first {
+            guard end.isWhitespace || ".,!?;:)".contains(end) else { return nil }
+            if end == ".", suffix.dropFirst(word.count+1).first?.isLetter == true { return nil }
+        }
+        return String(word)
+    }
+
+    private var deferredSpace: Bool { committed && !replacing.isEmpty && replacing.last != " " }
+
     func swipe(_ points: [Point], fallback: String) {
         lastSpace = -.infinity
-        let text = context() ?? ""
+        let current = context()
+        let text = current ?? ""
+        let right = current != nil && predictions && field == .normal ? afterCursor() : ""
+        let separated = right.first.map { $0.isWhitespace || ".,!?:;)]}”".contains($0) } ?? false
         cancelReview()
         if text != snapshot || !learnsSwipes { draft = .init() }
         if text != snapshot || !predictions || field.literal { reviewRows.removeAll() }
@@ -975,8 +1002,8 @@ final class Typing: ObservableObject {
         var close = 1
         let prefix = predictions && !field.literal ? Self.swipeContext(text) : []
         let authored = authoredPrefix(text,context:prefix)
-        let prior = previousSwipe(in:text)
-        let tapped = text == snapshot && typed.isEmpty ? nearbyTap : nil
+        let prior = separated ? nil : previousSwipe(in:text)
+        let tapped = !separated && text == snapshot && typed.isEmpty ? nearbyTap : nil
         resetWord()
         let prev = prefix.last ?? ""
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
@@ -987,10 +1014,12 @@ final class Typing: ObservableObject {
                                   closeMatches:{ close = $0 })
         lastPath = Predictor.sample(adjusted)
         var candidates = matches.map { format($0,upper:shift) }
+        var preferredSpelling = false
         if learnsSwipes {
             if let key = matches.first {
                 if let preferred = memory.preferredSwipe(key,among:matches,prefix:prefix) {
                     candidates.swapAt(0,preferred)
+                    preferredSpelling = true
                 }
                 swipeMemoryKey = key
             }
@@ -1001,6 +1030,25 @@ final class Typing: ObservableObject {
             }
             swipePrefix = authored
             strokeWinner = candidates.first
+        }
+        // Use the same on-device comparison that normally waits for the
+        // next word. An existing suffix can inform this insertion, never
+        // become a gesture label or teach an unconditional spelling.
+        if !right.isEmpty, !capsLock, !hasDraftChoice, !preferredSpelling,
+           let original = matches.first, candidates.count > 1,
+           let next = Self.nextWord(left:text,right:right),
+           !useHabits || !habits.frequent(original.lowercased()),
+           !learnsSwipes || memory.matchingSwipes(lastPath,prefix:prefix).isEmpty,
+           let choice = model.insertionChoice(lastPath,alternatives:matches,
+                                              prefix:Self.repairContext(text,word:original),next:next),
+           !memory.contains(original+" "+next,choice+" "+next) {
+            let word = format(choice,upper:shift)
+            candidates.removeAll { $0 == word }
+            candidates.insert(word,at:0)
+            candidates = Array(candidates.prefix(3))
+            swipeMemoryKey = nil
+            strokeWinner = nil
+            swipePrefix = nil
         }
         guard let first = candidates.first else { tap(fallback); return }
         if let prior, !hasDraftChoice {
@@ -1014,8 +1062,8 @@ final class Typing: ObservableObject {
             }
         }
         if text.last?.isLetter == true { insert(" ") }
-        commit(first)
-        if hasDraftChoice {
+        commit(first,space:!separated)
+        if hasDraftChoice || separated {
             reviewRows.removeAll()
             recentSwipes.removeAll()
             options = candidates
@@ -1049,8 +1097,8 @@ final class Typing: ObservableObject {
         }
         return shape(a) == shape(b)
     }
-    private func commit(_ word: String) {
-        replacing = word+" "
+    private func commit(_ word: String, space:Bool = true) {
+        replacing = word+(space ? " " : "")
         insert(replacing)
         snapshot = context()
         committed = true
@@ -1073,7 +1121,7 @@ final class Typing: ObservableObject {
     func chooseEmoji(_ suggestion: EmojiSuggestion) {
         guard suggestion == emojiSuggestion, let text = context(), text == snapshot,
               text.hasSuffix(suggestion.suffix), canReplace() else { return }
-        let replacement = suggestion.emoji + (committed ? " " : "")
+        let replacement = suggestion.emoji + (committed && !deferredSpace ? " " : "")
         lastSpace = -.infinity
         resetWord()
         for _ in suggestion.suffix { erase() }
@@ -1111,10 +1159,11 @@ final class Typing: ObservableObject {
             return
         }
         // Confirming the current swipe should never erase and reinsert it.
-        if committed, suffix == word+" " {
+        if committed, suffix == word+" " || suffix == word {
             if !hasDraftChoice, learnsSwipes, let swipePrefix, word == strokeWinner, canReplace() {
                 memory.confirmSwipe(lastPath,winner:word,alternatives:Array(options.dropFirst()),prefix:swipePrefix) { _ in true }
             }
+            if deferredSpace { options = []; return }
             resetWord()
             refresh()
             return
@@ -1169,10 +1218,11 @@ final class Typing: ObservableObject {
             options = []
             return
         }
+        let addSpace = !deferredSpace
         resetWord()
         for _ in suffix { erase() }
         lastPath = []
-        commit(word)
+        commit(word,space:addSpace)
         options = []
     }
 

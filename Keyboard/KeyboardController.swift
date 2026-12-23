@@ -116,6 +116,11 @@ final class KeyboardController: UIInputViewController {
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return nil }
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""
         }
+        typing.afterCursor = { [weak self] in
+            guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false,
+                  let suffix = proxy.documentContextAfterInput else { return "" }
+            return String(suffix.prefix(32))
+        }
         typing.canReplace = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return false }
             guard let next = proxy.documentContextAfterInput?.first else { return true }

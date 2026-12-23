@@ -1593,3 +1593,21 @@ done
 ```
 
 For the public controls, follow the 40–270 ms filter in the timing replay. The development seeds were 6523361 for fast and release, and 652071 for the varying-acceleration generator. Check the actual changed rows as well as totals. A lost intentional swipe could otherwise be hidden by a gain elsewhere.
+
+## Inserting a swipe into existing text
+
+Use the `--intent` files from [Tap and swipe intent](#tap-and-swipe-intent). Each trial uses the same motion three times in the production Swift editor with learning disabled. First supply the left context alone, then put a word directly after the cursor, then put an existing space before that same word. The last two passes must yield identical text and alternatives after accounting for the space. If the first choice changes, the original must remain available. Both rejected gestures and gestures with no match count as misses.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+swiftc -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Insertion.swift -o "$d/insert"
+python3 Benchmarks/Human/mixed.py --check | "$d/insert"
+python3 Benchmarks/Human/mixed.py --check --controls | "$d/insert"
+python3 Benchmarks/Human/apostrophes.py --transfer | "$d/insert" --pairs
+for split in dev test; do
+    python3 Benchmarks/Human/mixed.py --recorded "$d/$split-motion.tsv" |
+        awk -F '\t' 'length($1)<=6' | "$d/insert" --rows
+done
+```
+
+For the original synthetic runs omit `--check` and change `--transfer` to `--challenge`. The two versions of each apostrophe pair share one motion. For recorded data the next prompt must confirm the preceding context, including the target. The swipes are real, the cursor placements are simulated and the supplied words are lowercased. A missing prefix can represent a fresh sentence or an unavailable part of the prompt. No next word is supplied during a normal end-of-message swipe.

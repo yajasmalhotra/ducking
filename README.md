@@ -10,6 +10,8 @@ Ducking can also learn a new name after a failed swipe. Delete the whole result,
 
 For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).
 
+Try editing **go far**. Put the cursor between the two words and swipe from T to O. Ducking can insert **too** for **go too far**. The same swipe in **go work** gives **go to work**. It checks the next word on-device when the host supplies it, keeps the original reading in the bar and reuses the existing space. The following word stays out of learning history.
+
 Swipe from the gap between I and O down to N after “log” and again after “turn”. Ducking can read the same motion as “log in” or “turn on”. Start clearly on the other letter for “log on” or “turn in”.
 
 Try a loose A-to-S swipe that ends closer to D. The same motion can give “just as” or “please add”. A wide turn from A through N can give “salt and” or “ask anna”. Ducking learns which words tend to follow similar phrases. That lets it use a wider vocabulary when two suggestions are close. A clear gesture or a saved spelling takes priority. [See the comparison tests](Benchmarks/Results.md#build-48--choosing-between-familiar-words).

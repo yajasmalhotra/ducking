@@ -1,5 +1,23 @@
 # Ducking keyboard benchmarks
 
+## Build 68 · Swiping into a sentence
+
+In an independent iOS text field the same T-to-O swipe inserted “too” between “go” and “far” and “to” between “go” and “work”. Ducking uses its existing local phrase model and spelling tables, which usually need to wait for the next word. During an insertion the next word is already available. Only short alternatives or spellings with indistinguishable paths can move ahead. The original reading stays on the bar.
+
+The [insertion replay](Human/README.md#inserting-a-swipe-into-existing-text) compares the same editor and motion with and without a visible following word. The counts measure correct first choices, ignoring capitalization. Rejections and single-tap fallbacks count as misses. No user history was supplied.
+
+| Input | Attempts | Left only | Both sides | Fixed | Lost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Simulated “are” and “ate”, second seed | 960 | 476 | 907 | 431 | 0 |
+| Other simulated phrases, second seed | 3,200 | 2,854 | 2,949 | 95 | 0 |
+| Paired apostrophe examples, transfer set | 1,344 | 599 | 922 | 323 | 0 |
+| Recorded development gestures | 27,038 | 24,698 | 24,711 | 15 | 2 |
+| Recorded test gestures | 24,636 | 22,437 | 22,449 | 20 | 8 |
+
+The simulations target ambiguous phrases and use previously studied generators. In the apostrophe set one motion produced both intended results for 378 of 672 pairs. In the recorded test split the net improvement was 12 words, about 0.05 percentage points. “Were” became “we’re” twice with an empty supplied prefix, and “if the” became “of the” once. These replays use gestures for targets up to six characters with a verified adjacent prompt. They simulate an edit using the following prompt word. They do not measure real editing frequency or change end-of-message predictions.
+
+Across both recorded splits, all 51,619 decoded swipes gave the same word, spacing and options whether a space already followed the cursor or the editor supplied it. That check excludes 44 activation rejections and 11 fallback taps. The keyboard reads at most one 32-character prefix of the following text per eligible swipe and does not save it or send it to a service.
+
 ## Build 67 · Completing names from iOS
 
 The [vocabulary replay](Human/README.md#ios-vocabulary-lookup) uses 12,000 synthetic spellings and 200 shortcuts. Across five optimized Mac runs, the median index build took 33.81 ms on a background task. The previous exact-match index took 10.53 ms in the Build 65 test. The new index also folds accents and sorts spellings for prefix matching.

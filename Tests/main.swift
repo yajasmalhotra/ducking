@@ -1900,6 +1900,76 @@ do {
     editor.resetPreferences()
 }
 
+// Insertions use one existing word on the right, without rewriting it
+// or saving it in the local correction history.
+do {
+    let editor = fresh()
+    editor.resetPreferences()
+    editor.resetTypingHabits()
+    var suffix = "", reads = 0
+    editor.afterCursor = { reads += 1; return suffix }
+    func place(_ left:String, _ right:String, _ path:[Point] = Layout.path("to")) {
+        text = left
+        suffix = right
+        editor.endSession()
+        editor.refresh()
+        editor.swipe(path,fallback:"t")
+    }
+    place("go ","far")
+    expect(text == "go too " && editor.options.first == "too" && editor.options.contains("to"),"read the following word for a repeated letter")
+    editor.choose("to")
+    expect(text == "go to ","keep the initial spelling reachable")
+    place("go ","work")
+    expect(text == "go to ","the same swipe can be an infinitive")
+    place("go"," far")
+    expect(text+suffix == "go too far","supply a leading space but reuse the following space")
+    editor.choose("to")
+    expect(text+suffix == "go to far","alternate preserves the existing space")
+    editor.tap("a")
+    expect(text+suffix == "go to a far","typing after a swipe adds only the internal space")
+    place("go "," far")
+    editor.choose("too")
+    editor.swipe(Layout.path("very"),fallback:"v")
+    expect(text+suffix == "go too very far","a second swipe keeps the host space")
+    place("we ","dinner",clippedTurn)
+    expect(text == "we ate " && editor.options.contains("are"),"use the following noun for an ambiguous swipe")
+    place("we ","ready",clippedTurn)
+    expect(text == "we are ","same clipped motion before an adjective")
+    place("go ",". far")
+    expect(text+suffix == "go to. far","never borrow a cue across a period")
+    place("go ","\nfar")
+    expect(text+suffix == "go to\nfar","never borrow a cue across a line")
+    for name in ["FAR", "far@example.com", "far.net", "far_away", "far2"] {
+        place("go ",name)
+        expect(text == "go to ","ignore identifiers, addresses and acronyms")
+    }
+    place("say ",", please",Layout.path("hi"))
+    expect(text+suffix == "say hi, please","no space before punctuation")
+    if let emoji = editor.emojiSuggestion {
+        editor.chooseEmoji(emoji)
+        expect(text+suffix == "say 👋, please","emoji inherits the same insertion boundary")
+    } else { expect(false,"insertion allows an emoji") }
+    var custom = Preferences()
+    custom.words = ["to"]
+    editor.apply(custom)
+    place("go ","far")
+    expect(text == "go to ","preserve personal dictionary entries")
+    editor.apply(Preferences())
+    reads = 0
+    editor.predictions = false
+    place("go ","far")
+    editor.predictions = true
+    for field in [Field.credential,.email,.url,.number,.decimal] {
+        editor.field = field
+        place("go ","far")
+    }
+    editor.field = .normal
+    editor.context = { nil }
+    place("","far")
+    expect(reads == 0,"do not fetch following text in literal fields, selections or when predictions are off")
+    editor.resetPreferences()
+}
+
 // Repeated letters share a path. Do not teach a different gesture for
 // the exact same stroke, and never use an unverified earlier sentence.
 do {
