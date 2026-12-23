@@ -11,6 +11,16 @@ struct Preferences: Codable {
     // Missing settings from an earlier install must preserve words and calibration.
     private var repeatDelayMS: Int?
     private var activation: SwipeSensitivity?
+    private var learnCorrections: Bool?
+    private var preferFrequent: Bool?
+    var learnSwipes: Bool {
+        get { learnCorrections ?? true }
+        set { learnCorrections = newValue }
+    }
+    var preferCommon: Bool {
+        get { preferFrequent ?? true }
+        set { preferFrequent = newValue }
+    }
     private var areas: TapAreas?
     var tapAreas: TapAreas {
         get { areas ?? TapAreas() }

@@ -80,6 +80,22 @@ import Foundation
         swipes(sets,p,label:"Original",noisy:true)
         swipes(extra,p,label:"Additional",noisy:true)
         imprecise(p,words:(sets+extra).flatMap { $0.split(separator:" ").map(String.init) },label:"Everyday")
+        // Model one explicit alternate selection per near miss. Replay a
+        // slightly shifted gesture to check generalization beyond exact matches.
+        var taught = 0, before = 0, after = 0
+        for (j,word) in (sets+extra).flatMap({ $0.split(separator:" ").map(String.init) }).enumerated() {
+            let path = gesture(word,j,true)
+            let options = p.swipe(path)
+            guard let winner = options.first, winner.lowercased() != word,
+                  options.dropFirst().contains(where:{ $0.lowercased() == word }) else { continue }
+            var memory = EditMemory(nil)
+            memory.teachSwipe(Predictor.sample(path),from:winner,to:word)
+            let replay = path.map { Point($0.x+0.05,$0.y-0.04) }
+            taught += 1
+            if p.swipe(replay).first?.lowercased() == word { before += 1 }
+            if p.swipe(replay,memory:memory).first?.lowercased() == word { after += 1 }
+        }
+        print("Shifted near misses before learning",before,"after learning",after,"of",taught)
         let t = Typing(url:url,defaults:nil)
         var text = ""
         t.capitalize = false

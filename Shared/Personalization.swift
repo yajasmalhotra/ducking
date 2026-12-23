@@ -59,6 +59,14 @@ struct Personalization: View {
                     Text("Choose Low if taps turn into swipes. A shorter delay starts repeating Delete sooner. Reopen the keyboard to use changes.")
                 }
                 Section {
+                    Toggle("Prefer common words",isOn:binding(\.preferCommon))
+                    Toggle("Learn from swipe corrections",isOn:binding(\.learnSwipes))
+                } header: {
+                    Text("Swipe predictions")
+                } footer: {
+                    Text("Choose a suggestion or delete a swipe and type its replacement followed by a space. Turning learning off pauses saved preferences. Hold 123 on the keyboard and choose Reset correction memory to erase them.")
+                }
+                Section {
                     Button { calibrating = true } label: {
                         Label(settings.calibration == nil ? "Calibrate touch" : "Recalibrate touch",systemImage:"hand.tap")
                     }

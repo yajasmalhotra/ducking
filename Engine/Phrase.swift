@@ -7,6 +7,13 @@ struct EditMemory {
     private let store: UserDefaults?
     private let key: SymmetricKey
     private var edits: [Data]
+    private struct SwipeExample: Codable {
+        let word: Data
+        let cells: [Data]
+        let count: Int
+    }
+    private var swipes: [SwipeExample] = []
+    private static let examples = "ducking.swipeExamples.v1"
     private static let list = "ducking.preferences.v1"
     private static let seed = "ducking.preferences.seed"
     init(_ store: UserDefaults?) {
@@ -17,6 +24,10 @@ struct EditMemory {
             key = SymmetricKey(size:.bits256)
         }
         edits = store?.array(forKey:Self.list) as? [Data] ?? []
+        if let data = store?.data(forKey:Self.examples),
+           let saved = try? JSONDecoder().decode([SwipeExample].self,from:data) {
+            swipes = Array(saved.suffix(64))
+        }
     }
     private func tag(_ from:String,_ to:String) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for:Data((from.lowercased()+"\0"+to.lowercased()).utf8),using:key))
@@ -39,7 +50,56 @@ struct EditMemory {
         store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
         store?.set(edits,forKey:Self.list)
     }
+    // Two staggered grids make small changes near a cell boundary tolerable.
+    // Store only keyed fingerprints, never raw paths or the replacement text.
+    private func cells(_ trail:[Point]) -> [Data] {
+        var result = [Data]()
+        for i in [0,4,8,12,16,20,23] {
+            for shift in [0.0,0.5] {
+                let x = Int(floor(trail[i].x/1.25+shift))
+                let y = Int(floor(trail[i].y/1.25+shift))
+                result.append(tag("cell-\(i)-\(shift)","\(x),\(y)"))
+            }
+        }
+        return result
+    }
+    private func similarity(_ a:[Data],_ b:[Data]) -> Double {
+        guard a.count == 14, b.count == 14 else { return 0 }
+        var hits = 0
+        for i in stride(from:0,to:14,by:2) {
+            if a[i] == b[i] || a[i+1] == b[i+1] { hits += 1 }
+        }
+        return hits == 7 ? 1 : hits == 6 ? 0.65 : 0
+    }
+    func swipeBoost(_ word:String, trail:[Point]) -> Double {
+        guard !swipes.isEmpty, trail.count == 24 else { return 0 }
+        let key = tag("swipe-word",word)
+        guard swipes.contains(where:{ $0.word == key }) else { return 0 }
+        let shape = cells(trail)
+        var boost = 0.0
+        for sample in swipes where sample.word == key {
+            boost = max(boost,similarity(sample.cells,shape)*(0.58+Double(sample.count)*0.27))
+        }
+        return boost
+    }
+    mutating func teachSwipe(_ trail:[Point], from:String, to:String) {
+        guard trail.count == 24, from.lowercased() != to.lowercased() else { return }
+        let word = tag("swipe-word",to), rejected = tag("swipe-word",from)
+        let shape = cells(trail)
+        var count = 1
+        let previous = swipes
+        swipes = previous.filter { sample in
+            guard sample.word == word || sample.word == rejected,
+                  similarity(sample.cells,shape) > 0 else { return true }
+            if sample.word == word { count = min(3,sample.count+1) }
+            return false
+        }
+        swipes = Array(swipes.suffix(63)) + [SwipeExample(word:word,cells:shape,count:count)]
+        store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
+        if let data = try? JSONEncoder().encode(swipes) { store?.set(data,forKey:Self.examples) }
+    }
     mutating func clear() {
+        store?.removeObject(forKey:Self.examples)
         store?.removeObject(forKey:Self.list)
         store?.removeObject(forKey:Self.seed)
         self = EditMemory(store)

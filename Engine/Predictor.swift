@@ -58,6 +58,7 @@ final class Predictor {
     private struct Stroke {
         let text: String
         let prior: Double
+        let bonus: Double
     }
     private var strokes = Array(repeating:[Stroke](),count:26*26)
     private var personal = [String:String]()
@@ -72,7 +73,7 @@ final class Predictor {
             personal[text] = word
             let bucket = Int(a-97)*26+Int(b-97)
             if !strokes[bucket].contains(where:{ $0.text == text }) {
-                extra[bucket,default:[]].append(Stroke(text:text,prior:8))
+                extra[bucket,default:[]].append(Stroke(text:text,prior:8,bonus:0.32))
             }
         }
     }
@@ -82,18 +83,21 @@ final class Predictor {
         guard let a = text.utf8.first, let b = text.utf8.last,
               (97...122).contains(a), (97...122).contains(b), text.utf8.count > 1 else { return }
         let bucket = Int(a-97)*26+Int(b-97)
-        strokes[bucket].append(Stroke(text:text,prior:prior))
+        strokes[bucket].append(Stroke(text:text,prior:prior,bonus:everydayBonus(text)))
     }
     private(set) var pairs = [String:[String:Double]]()
     private(set) var known = Set<String>()
     private var recognized = Set<String>()
+    private var common = Set<String>()
     private var terms = [String:String]()
     init(_ data: String, directory: URL? = nil) {
         if let directory {
             func read(_ name: String) -> String {
                 (try? String(contentsOf:directory.appendingPathComponent(name),encoding:.utf8)) ?? ""
             }
-            recognized = Set(read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init))
+            let ranked = read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init)
+            recognized = Set(ranked)
+            common = Set(ranked.prefix(6000))
             for word in read("terms.txt").split(whereSeparator: { $0.isWhitespace }) {
                 terms[word.lowercased()] = String(word)
             }
@@ -183,7 +187,17 @@ final class Predictor {
         return best + 0.38*ends
     }
 
-    func swipe(_ points: [Point], after previous: String = "") -> [String] {
+    // Everyday conversation is a better signal for swipes than the
+    // book-based tap model alone. Keep rare words available on clear paths.
+    private func everydayBonus(_ word:String) -> Double {
+        if personal[word] != nil { return 0.32 }
+        if Self.shorthand.contains(word) { return 0.23 }
+        if common.contains(word) { return 0.24 }
+        if terms[word] != nil { return 0.15 }
+        return 0
+    }
+
+    func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true) -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
         let context = pairs[previous.lowercased()]
@@ -226,7 +240,7 @@ final class Predictor {
                 let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
                 for stroke in candidates {
                     let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
-                    let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language
+                    let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language - (preferCommon ? stroke.bonus : 0)
                     let limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
                     guard limit > 0 else { continue }
                     path.removeAll(keepingCapacity:true)
@@ -255,7 +269,10 @@ final class Predictor {
             let evidence = min(0.65,(context?[best[i].text] ?? 0)*0.1)
             let frequency = best[i].prior * (0.052-0.027*short)
             let informal = Self.shorthand.contains(best[i].text) ? 0.07 : 0
-            best[i].score = (0.22+short*0.15)*best[i].score + fit - frequency - evidence - informal
+            let word = best[i].text
+            let learned = memory?.swipeBoost(word,trail:trail) ?? 0
+            let everyday = preferCommon ? everydayBonus(word) * min(1,fit*2) * (1-0.75*short) : 0
+            best[i].score = (0.22+short*0.15)*best[i].score + fit - frequency - evidence - informal - everyday - learned
         }
         best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
         return best.prefix(3).map {

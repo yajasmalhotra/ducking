@@ -331,6 +331,70 @@ samePath.choose(opposite)
 let changedMind = fresh()
 changedMind.swipe(Layout.path("imma"),fallback:"i")
 expect(text == opposite+" ","new swipe preference takes priority")
+// Correct a near miss through the suggestion strip, then replay it
+// with jitter after relaunch. Deleting and typing must work independently.
+let paused = fresh()
+var pausedPreferences = Preferences()
+pausedPreferences.preferCommon = false
+pausedPreferences.learnSwipes = false
+let pausedRoundTrip = try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(pausedPreferences))
+expect(!pausedRoundTrip.learnSwipes && !pausedRoundTrip.preferCommon,"swipe settings survive save")
+paused.apply(pausedRoundTrip)
+paused.swipe(ambiguous,fallback:"f")
+paused.choose("good")
+expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"learning disabled")
+let swipeLearner = fresh()
+swipeLearner.resetPreferences()
+swipeLearner.swipe(ambiguous,fallback:"f")
+expect(text == "food " && swipeLearner.options.contains("good"),"ambiguous baseline")
+swipeLearner.choose("good")
+let replay = fresh()
+let nearbyPath = ambiguous.map { Point($0.x+0.02,$0.y+0.02) }
+replay.swipe(nearbyPath,fallback:"f")
+expect(text == "good ","learn nearby gesture after restart, got "+text)
+replay.backspace()
+replay.swipe(Layout.path("food"),fallback:"f")
+expect(text == "food ","precise different gesture stays food")
+replay.resetPreferences()
+let retype = fresh()
+retype.swipe(ambiguous,fallback:"f")
+retype.backspace()
+for c in "good " { retype.tap(String(c)) }
+let corrected = fresh()
+corrected.swipe(nearbyPath,fallback:"f")
+expect(text == "good ","learn delete and retype after restart, got "+text)
+corrected.resetPreferences()
+let noLearning = fresh()
+noLearning.swipe(ambiguous,fallback:"f")
+expect(text == "food ","reset clears learned swipe")
+noLearning.backspace()
+text = "elsewhere "
+noLearning.refresh(external:true)
+for c in "good " { noLearning.tap(String(c)) }
+expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"never learn across a cursor move")
+noLearning.endSession()
+text = ""
+noLearning.refresh()
+noLearning.swipe(ambiguous,fallback:"f")
+noLearning.backspace()
+for c in "zebra " { noLearning.tap(String(c)) }
+expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"unrelated retype ignored")
+var swipeEdits = EditMemory(prefs)
+let shape = Predictor.sample(ambiguous)
+swipeEdits.teachSwipe(shape,from:"food",to:"good")
+let initialBoost = swipeEdits.swipeBoost("good",trail:shape)
+swipeEdits.teachSwipe(shape,from:"food",to:"good")
+expect(initialBoost > 0 && swipeEdits.swipeBoost("good",trail:shape) > initialBoost,"repeat correction strengthens ranking")
+swipeEdits.teachSwipe(shape,from:"good",to:"food")
+expect(swipeEdits.swipeBoost("good",trail:shape) == 0,"opposite correction reverses learning")
+expect(swipeEdits.swipeBoost("food",trail:Predictor.sample(Layout.path("zebra"))) == 0,"do not transfer unrelated shapes")
+for i in 0..<70 {
+    swipeEdits.teachSwipe(shape,from:"food",to:"choice"+String(i))
+}
+let savedSwipes = try JSONSerialization.jsonObject(with:prefs.data(forKey:"ducking.swipeExamples.v1")!) as? [[String:Any]]
+expect(savedSwipes?.count == 64 && swipeEdits.swipeBoost("choice0",trail:shape) == 0,"bounded swipe history")
+swipeEdits.clear()
+expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"reset removes persisted examples")
 // Gesture thresholds use points. Deletion and cursor counts use graphemes.
 expect(Editing.cursorSteps(-6.9) == 0 && Editing.cursorSteps(-14) == -2 && Editing.cursorSteps(21) == 3,"cursor steps")
 expect([21,22,63,64,106].map(Editing.deleteSteps) == [0,1,1,2,3],"word thresholds")
@@ -518,6 +582,7 @@ expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal s
 expect(!SwipeSensitivity.off.accepts(swipe,duration:0.29,midWord:false),"disable swipe")
 expect(SwipeSensitivity.high.accepts(drift,duration:0.04,midWord:false),"legacy sensitivity")
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
+expect(legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
 expect(legacy.tapAreas == TapAreas(),"older settings get full margin coverage")
 expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 200 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
 var settings = Preferences()
