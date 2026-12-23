@@ -38,11 +38,20 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 
 When Ducking opens, it asks iOS for its [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon). This works without Full Access. Ducking holds the supplied spellings and shortcuts in memory while the keyboard is visible. iOS controls which entries are available. Your Apple keyboard’s learned word frequencies, touch adjustments and swipe history stay with Apple’s keyboard.
 
+## Bring your vocabulary over
+
+Open **Personalize keyboard → Import from Apple**. The switch for **Use iOS vocabulary** is on by default. Type three or more letters of a name to see a completion when a single spelling matches. For example, typing **zoel** can offer **Zoëline**. A live name you choose can become a draft-only swipe after selection, with both learning options enabled.
+
+- **Choose contact names** opens [Apple’s contact picker](https://developer.apple.com/documentation/contactsui/cncontactpickerviewcontroller). Review first, middle and family names and nicknames as individual words. Ducking saves only the entries you check. It doesn’t retain contact cards, phone numbers, email addresses or relationships.
+- **Choose text replacements** loads a [Mac text replacement export](https://support.apple.com/en-ie/guide/mac-help/mchl2a7bd795/27/mac/27). On a Mac that syncs replacements with your iPhone, open **System Settings → Keyboard → Text Replacements**. Drag selected entries into iCloud Drive and open that .plist file in Ducking. Review entries and deselect anything private. The file limit is 2 MB. XML and binary property lists are supported.
+- Imported entries are saved in the same protected settings file as your personal dictionary. They work with the live vocabulary switch off. You can keep up to 2,048 entries. Reopen the keyboard after editing. Swipe left on a saved entry to remove it or choose **Remove all imports**. This leaves the original Apple entries intact.
+- Imported names with 5–24 English letters can gain swipe priority. Ducking keeps common words like “will” and “summer” lowercase in ordinary sentences. Explicit dictionary spellings take priority. Current iOS shortcut expansions take precedence over a file copy. The importer skips existing entries and conflicting rows.
+
 ## Try it
 
 - If your iPhone has the **omw** text replacement, type it and tap **On my way!**. Tap the quoted spelling or press Space to keep the abbreviation. Undo restores the original capitalization when the host supplies the full replacement in its text context. Your Ducking dictionary takes priority.
 - Matching respects manual Shift. Sentence capitalization can still match a lowercase shortcut. Type the entire shortcut in a normal prediction-enabled field. Pasting, swiping or moving the cursor into existing text won’t reveal expansions. Ducking supports single-token triggers up to 64 UTF-8 bytes and single-line replacements up to 1,024 bytes.
-- Ducking protects names supplied as spellings against automatic correction. It doesn’t add these names to the swipe vocabulary, where they could displace common words.
+- Ducking protects names supplied as spellings against automatic correction. It keeps the full live spelling list out of swipe ranking so short swipes can still favor common words.
 
 - Tap the four squares at the right of the suggestions to open **Keyboard tools**. Review lives in this menu. Automatic shows Undo after an edit and otherwise leaves the left side free for words. Use the pin to choose Snippets, Paste (on iOS) or None instead.
 - Tap the emoji beside the suggestions to replace a typed or swiped word like “pizza” with 🍕. Press Space first when typing to keep both. Matching runs locally and you can turn off Emoji suggestions in the app.

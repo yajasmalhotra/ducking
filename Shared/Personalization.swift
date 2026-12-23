@@ -1,4 +1,8 @@
 import SwiftUI
+import UniformTypeIdentifiers
+#if os(iOS)
+import ContactsUI
+#endif
 
 // Grouped forms need more contrast than the default footer color.
 extension Color {
@@ -84,6 +88,11 @@ struct Personalization: View {
                         SnippetList(settings:settings,save:{ next in update { $0 = next } })
                     } label: {
                         Label("Saved snippets",systemImage:"text.badge.plus")
+                    }
+                    NavigationLink {
+                        AppleImportView(settings:settings,save:{ next in update { $0 = next } })
+                    } label: {
+                        Label("Import from Apple",systemImage:"square.and.arrow.down")
                     }
                     NavigationLink {
                         Form {
@@ -547,5 +556,199 @@ private struct SnippetList: View {
         }
         .navigationTitle("Saved snippets")
         .alert("Couldn’t save snippets",isPresented:$failed) { Button("OK",role:.cancel) {} }
+    }
+}
+
+
+#if os(iOS)
+// The system picker grants only the selection and doesn't require
+// Contacts access. Discard the contact records before presenting review.
+private struct NamePicker: UIViewControllerRepresentable {
+    let picking: Bool
+    let finish: ([AppleEntry]?) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    // Contacts dismisses its own controller. Hosting it inside another
+    // SwiftUI sheet can dismiss the entire Personalize flow on selection.
+    func makeUIViewController(context:Context) -> UIViewController { UIViewController() }
+    func updateUIViewController(_ presenter:UIViewController,context:Context) {
+        let coordinator = context.coordinator
+        coordinator.finish = finish
+        guard picking, coordinator.active == nil, presenter.view.window != nil else { return }
+        let picker = CNContactPickerViewController()
+        picker.delegate = coordinator
+        coordinator.active = picker
+        presenter.present(picker,animated:true)
+        picker.presentationController?.delegate = coordinator
+    }
+
+    final class Coordinator: NSObject, CNContactPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        weak var active: CNContactPickerViewController?
+        func presentationControllerDidDismiss(_ presentationController:UIPresentationController) { finish(nil) }
+        var finish: ([AppleEntry]?) -> Void
+        init(_ finish:@escaping ([AppleEntry]?) -> Void) { self.finish = finish }
+        func contactPickerDidCancel(_ picker: CNContactPickerViewController) { finish(nil) }
+        func contactPicker(_ picker: CNContactPickerViewController, didSelect contacts:[CNContact]) {
+            finish(contacts.flatMap { c in
+                AppleEntry.names([c.isKeyAvailable(CNContactGivenNameKey) ? c.givenName : "",
+                                  c.isKeyAvailable(CNContactMiddleNameKey) ? c.middleName : "",
+                                  c.isKeyAvailable(CNContactFamilyNameKey) ? c.familyName : "",
+                                  c.isKeyAvailable(CNContactNicknameKey) ? c.nickname : ""])
+            })
+        }
+    }
+}
+#endif
+
+private struct AppleImportView: View {
+    @State var settings: Preferences
+    let save: (Preferences) -> Bool
+    @State private var picking = false
+    @State private var choosingFile = false
+    @State private var reading = false
+    @State private var pending = [AppleEntry]()
+    @State private var selected = Set<String>()
+    @State private var notice: String?
+    @State private var clearing = false
+
+    private func persist(_ edit:(inout Preferences)->Void) {
+        var next = settings
+        edit(&next)
+        if save(next) { settings = next }
+        else { notice = "Couldn’t save changes on this device." }
+    }
+    private func review(_ items:[AppleEntry]) {
+        let entries = AppleEntry.newEntries(items,for:settings)
+        pending = entries
+        selected = Set(entries.prefix(remaining).map(\.id))
+        notice = entries.isEmpty ? "No new supported entries. Duplicates and conflicting shortcuts are skipped." : nil
+    }
+    private var remaining:Int { AppleEntry.limit - settings.imported.count }
+
+    private func read(_ url:URL) {
+        reading = true
+        Task {
+            defer { reading = false }
+            do {
+                let entries = try await Task.detached(priority:.userInitiated) {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let file = try FileHandle(forReadingFrom:url)
+                    defer { try? file.close() }
+                    let data = try file.read(upToCount:AppleEntry.maxBytes+1) ?? Data()
+                    return try AppleEntry.replacements(data)
+                }.value
+                review(entries)
+            } catch { notice = "Choose an Apple text replacement .plist file up to 2 MB." }
+        }
+    }
+    private func entry(_ item:AppleEntry) -> some View {
+        VStack(alignment:.leading,spacing:3) {
+            if !item.shortcut.isEmpty { Text(verbatim:item.shortcut).font(.headline) }
+            Text(verbatim:item.text).foregroundStyle(item.shortcut.isEmpty ? Color.primary : Color.duckingDetail)
+        }
+    }
+    var body: some View {
+        List {
+            #if os(iOS)
+            Section {
+                Toggle("Use iOS vocabulary",isOn:Binding(get:{ settings.useAppleSuggestions },
+                    set:{ value in persist { $0.useAppleSuggestions = value } }))
+            } footer: {
+                Text("Use available names, spellings and text replacements while the keyboard is open. Full Access isn’t needed. iOS keeps your typing and swipe history private.")
+            }
+            #endif
+            if pending.isEmpty {
+                Section {
+                    #if os(iOS)
+                    Button { picking = true } label: {
+                        Label("Choose contact names",systemImage:"person.crop.circle")
+                    }
+                    #endif
+                    Button { choosingFile = true } label: {
+                        Label("Choose text replacements",systemImage:"doc")
+                    }
+                    if reading { ProgressView("Reading replacements…") }
+                } header: {
+                    Text("Save on this device")
+                } footer: {
+                    Text("Review entries before saving. To export from a synced Mac, open System Settings → Keyboard → Text Replacements. Drag selected rows into iCloud Drive and choose the .plist file here.")
+                }
+                .disabled(reading || remaining <= 0)
+            }
+            if let notice { Text(notice).foregroundStyle(Color.duckingDetail) }
+            if !pending.isEmpty {
+                Section {
+                    Button(selected.count == 1 ? "Import 1 entry" : "Import \(selected.count) entries") {
+                        let chosen = pending.filter { selected.contains($0.id) }
+                        let before = settings.imported.count
+                        persist { $0.imported += chosen }
+                        if settings.imported.count > before {
+                            notice = chosen.count == 1 ? "Saved 1 entry. Reopen the keyboard to use it." :
+                                "Saved \(chosen.count) entries. Reopen the keyboard to use them."
+                            pending = []
+                            selected = []
+                        }
+                    }
+                    .disabled(selected.isEmpty)
+                    Button(selected.isEmpty ? "Select all" : "Deselect all") {
+                        selected = selected.isEmpty ? Set(pending.prefix(remaining).map(\.id)) : []
+                    }
+                    Button("Cancel",role:.cancel) { pending = []; selected = [] }
+                } header: {
+                    Text("Review \(pending.count) new entries")
+                } footer: {
+                    Text("Only checked entries are saved. \(remaining) slots available. Skip passwords, codes and other sensitive information.")
+                }
+                Section {
+                    ForEach(pending) { item in
+                        Button {
+                            if selected.contains(item.id) { selected.remove(item.id) }
+                            else if selected.count < remaining { selected.insert(item.id) }
+                        } label: {
+                            HStack {
+                                entry(item)
+                                Spacer()
+                                Image(systemName:selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selected.contains(item.id) ? Color.accentColor : Color.secondary)
+                            }
+                        }
+                        .accessibilityAddTraits(selected.contains(item.id) ? .isSelected : [])
+                    }
+                }
+            } else if !settings.imported.isEmpty {
+                Section {
+                    Button("Remove all imports",role:.destructive) { clearing = true }
+                    ForEach(settings.imported) { item in entry(item).lineLimit(3) }
+                        .onDelete { offsets in persist { $0.imported.remove(atOffsets:offsets) } }
+                } header: {
+                    Text("Imported · \(settings.imported.count)")
+                } footer: {
+                    Text("Removing imports leaves Apple’s originals and your personal dictionary unchanged. Live iOS suggestions can still appear.")
+                }
+            }
+        }
+        .navigationTitle("Import from Apple")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .background {
+            NamePicker(picking:picking) { names in
+                picking = false
+                if let names { review(names) }
+            }.frame(width:0,height:0)
+        }
+        #endif
+        .fileImporter(isPresented:$choosingFile,allowedContentTypes:[.propertyList]) { result in
+            switch result {
+            case .success(let url): read(url)
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled { notice = "Couldn’t open the file." }
+            }
+        }
+        .confirmationDialog("Remove all imported entries?",isPresented:$clearing,titleVisibility:.visible) {
+            Button("Remove imports",role:.destructive) {
+                persist { $0.imported = [] }
+                if settings.imported.isEmpty { notice = nil }
+            }
+        }
     }
 }

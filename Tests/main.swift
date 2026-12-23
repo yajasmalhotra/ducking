@@ -258,6 +258,100 @@ do {
     expect(typeLine("wrold ") == "world ","normal typo correction without protected name")
 }
 do {
+    let live = SystemVocabulary([("","Zoëline"),("","Zoehan"),("","Zoëline"),
+                                 ("","Patchpilot"),("","Iggy"),("","O’Malley"),("idk","Live expansion")])
+    typing.systemVocabulary = live
+    for raw in ["zo","zoe","PATCH","ig","hey@patch","https://patch"] {
+        _ = typeLine(raw)
+        expect(typing.systemCompletion == nil,"avoid ambiguous or private prefix "+raw)
+    }
+    _ = typeLine("zoel")
+    expect(typing.displayedOptions.contains("Zoëline"),"diacritic-insensitive Apple completion")
+    if let choice = typing.systemCompletion {
+        typing.chooseSystem(choice,keepLiteral:false)
+        expect(text == "Zoëline " && typing.undoLast() && text == "zoel","restore unaccented prefix")
+    }
+    _ = typeLine("patchx")
+    typing.backspace()
+    expect(typing.systemCompletion?.output == "Patchpilot","completion after deleting mistap")
+    typing.backspace()
+    typing.tap("h")
+    expect(typing.systemCompletion?.output == "Patchpilot","completion after retyping")
+    if let stale = typing.systemCompletion {
+        typing.systemVocabulary = SystemVocabulary()
+        typing.chooseSystem(stale,keepLiteral:false)
+        expect(text == "patch","reject detached keyboard suggestion")
+    }
+    typing.systemVocabulary = live
+    _ = typeLine("o'ma")
+    expect(typing.systemCompletion?.output == "O’Malley","curly apostrophe name")
+    _ = typeLine("tch",prefix:"pa")
+    expect(typing.systemCompletion == nil,"host prefix cannot trigger name lookup")
+    _ = typeLine("")
+    typing.insertVerbatim("zoel")
+    expect(typing.systemCompletion == nil,"pasted prefix cannot reveal a contact")
+    for field in [Field.credential,.email,.url,.decimal,.number] {
+        typing.field = field
+        _ = typeLine("zoel")
+        expect(typing.systemCompletion == nil,"no Apple completions in literal fields")
+    }
+    typing.field = .normal
+    let xmlRows = [["replace":"zzz","with":"On the way back"],["replace":"zzz","with":"On the way back"],
+                   ["shortcut":"idk","phrase":"File expansion"],["replace":"","with":"Garblox"],
+                   ["replace":"x","with":"First"],["replace":"x","with":"Second"],
+                   ["replace":"n o","with":"Unsupported"],["bad":"row"]]
+    var settings = Preferences()
+    settings.add("Duckling")
+    for format in [PropertyListSerialization.PropertyListFormat.xml,.binary] {
+        let data = try PropertyListSerialization.data(fromPropertyList:xmlRows,format:format,options:0)
+        let batch = try AppleEntry.replacements(data)
+        let items = AppleEntry.newEntries(batch,for:settings)
+        expect(items.map(\.text) == ["On the way back","File expansion","Garblox"],"review plist, skip ambiguous shortcuts and duplicates")
+        settings.imported = items
+        expect(AppleEntry.newEntries(batch,for:settings).isEmpty,"reimport never duplicates")
+        settings.imported = []
+    }
+    expect((try? AppleEntry.replacements(Data("invalid".utf8))) == nil,"malformed plist")
+    expect((try? AppleEntry.replacements(Data(count:AppleEntry.maxBytes+1))) == nil,"limit oversized imports")
+    let parts = AppleEntry.names(["Dara","Dara","Neo Vega","O’Malley","221b","Duckling",""])
+    let selected = AppleEntry.newEntries(parts,for:settings)
+    expect(selected.map(\.text) == ["Dara","Neo","Vega","O’Malley"],"deduplicate names and skip saved entries")
+    settings.imported = selected + [AppleEntry("idk","File expansion")!,AppleEntry("","Patchpilot")!]
+    expect(settings.importedSwipeNames == ["Patchpilot"],"short imported names do not boost short swipes")
+    typing.apply(settings)
+    _ = typeLine("idk")
+    expect(typing.systemOffer?.output == "Live expansion","iOS has newer shortcut than export")
+    settings.useAppleSuggestions = false
+    let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try settings.save(to:location)
+    let reloaded = Preferences.load(from:location)
+    try FileManager.default.removeItem(at:location)
+    expect(!reloaded.useAppleSuggestions && reloaded.imported == settings.imported,"imports persist after reopening")
+    typing.apply(reloaded)
+    _ = typeLine("idk")
+    expect(typing.systemOffer?.output == "File expansion","file works without system vocabulary")
+    _ = typeLine("zoel")
+    expect(typing.systemCompletion == nil,"turn off live Apple names")
+    _ = typeLine("patc")
+    expect(typing.systemCompletion?.output == "Patchpilot","manually selected names stay available")
+    _ = typeLine("")
+    typing.swipe(Predictor.sample(Layout.path("patchpilot")),fallback:"p")
+    expect(typing.options.contains("Patchpilot"),"explicitly imported name can be swiped")
+    settings.imported += AppleEntry.names(["Will","Summer","May"])
+    typing.apply(settings)
+    for word in ["will","summer","may"] {
+        _ = typeLine("")
+        typing.swipe(Predictor.sample(Layout.path(word)),fallback:"w")
+        expect(text == word+" ","imported names keep everyday swipes lowercase "+text)
+    }
+    settings.imported = []
+    typing.apply(settings)
+    _ = typeLine("patc")
+    expect(typing.systemCompletion == nil && typing.preferences.words == ["Duckling"],"remove imports independently")
+    typing.systemVocabulary = SystemVocabulary()
+    typing.apply(Preferences())
+}
+do {
     expect(typeLine("PIZZA",prefix:"Get ") == "Get PIZZA","emoji is opt-in per word")
     let pizza = typing.emojiSuggestion!
     expect(pizza.emoji == "🍕","case insensitive emoji")

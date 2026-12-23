@@ -286,6 +286,10 @@ final class Predictor {
     private var strokes = Array(repeating:[Stroke](),count:26*26)
     private var personal = [String:String]()
     private var extra = [Int:[Stroke]]()
+    func canPromoteName(_ spelling:String) -> Bool {
+        let key = spelling.lowercased()
+        return !known.contains(key) && !common.contains(key) && !Self.shorthand.contains(key)
+    }
     func setPersonal(_ words:[String]) {
         personal.removeAll()
         extra.removeAll()

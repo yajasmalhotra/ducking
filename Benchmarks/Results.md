@@ -1,5 +1,16 @@
 # Ducking keyboard benchmarks
 
+## Build 67 · Completing names from iOS
+
+The [vocabulary replay](Human/README.md#ios-vocabulary-lookup) uses 12,000 synthetic spellings and 200 shortcuts. Across five optimized Mac runs, the median index build took 33.81 ms on a background task. The previous exact-match index took 10.53 ms in the Build 65 test. The new index also folds accents and sorts spellings for prefix matching.
+
+| Index | Taps per run | Median per tap | 95th percentile |
+| --- | ---: | ---: | ---: |
+| Empty | 1,134 | 63.46 µs | 128.46 µs |
+| 12,200 entries | 1,134 | 64.54 µs | 130.92 µs |
+
+Times are medians of five runs within this build. All 200 shortcuts inserted and reversed in each run. The unrelated phrases kept identical predictions. The timing excludes fetching iOS entries, decoding imports from disk, host communication and rendering. Separate functional tests cover ambiguous prefixes, accent folding, manual imports, common-word casing, deletion and credential fields.
+
 ## Build 66 · Keeping a slipping tap from becoming a swipe
 
 A quick press on T can finish over O. In Balanced mode, Ducking now checks whether most of the motion happened near lift. A straight, accelerating drag across several keys can stay a tap if the timing model also rates it a slip. The same 60 ms contact braking toward O still swipes “to”. The change reuses the existing model and motion samples.

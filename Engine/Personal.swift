@@ -20,7 +20,92 @@ struct KeyboardColors: Codable, Equatable {
     var suggestion, keys, action: Tint?
 }
 
+// Only user-reviewed imports are persisted. UIKit's supplementary
+// dictionary is a separate, in-memory resource.
+struct AppleEntry: Codable, Hashable, Identifiable, Sendable {
+    let shortcut: String
+    let text: String
+    var id: String { shortcut.isEmpty ? "word:"+text.lowercased() : "key:"+shortcut }
+    static let limit = 2048
+    static let maxBytes = 2 * 1024 * 1024
+
+    init?(_ shortcut:String, _ text:String) {
+        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              text.utf8.count <= 1024, !text.contains(where:\.isNewline),
+              shortcut.utf8.count <= 64, !shortcut.contains(where:\.isWhitespace) else { return nil }
+        if shortcut.isEmpty || shortcut == text {
+            guard Self.validSpelling(text) else { return nil }
+            self.shortcut = ""
+        } else {
+            self.shortcut = shortcut
+        }
+        self.text = text
+    }
+
+    static func validSpelling(_ value:String) -> Bool {
+        value.utf8.count <= 128 && value.first?.isLetter == true &&
+            value.allSatisfy { $0.isLetter || $0.isNumber || "'’- ".contains($0) }
+    }
+
+    static func names(_ parts:[String]) -> [Self] {
+        parts.flatMap { part in
+            part.split(whereSeparator:\.isWhitespace).compactMap { Self("",String($0)) }
+        }
+    }
+
+    // Both XML and binary property lists are produced by Apple tools.
+    static func replacements(_ data:Data) throws -> [Self] {
+        guard data.count <= maxBytes,
+              let rows = try PropertyListSerialization.propertyList(from:data,format:nil) as? [[String:Any]]
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return rows.compactMap { row in
+            guard let text = (row["with"] ?? row["phrase"]) as? String else { return nil }
+            let raw = row["replace"] ?? row["shortcut"] ?? ""
+            guard let key = raw as? String else { return nil }
+            return Self(key,text)
+        }
+    }
+
+    static func newEntries(_ entries:[Self], for settings:Preferences) -> [Self] {
+        var keys = Set(settings.imported.map(\.id))
+        for word in settings.words { keys.insert("word:"+word.lowercased()) }
+        let saved = Set(settings.words.map { $0.lowercased() })
+        var result = [Self]()
+        var ambiguous = Set<String>()
+        var seen = [String:String]()
+        for entry in entries where !keys.contains(entry.id) && !saved.contains(entry.shortcut.lowercased()) {
+            if let other = seen[entry.id] {
+                if !entry.shortcut.isEmpty && other != entry.text { ambiguous.insert(entry.id) }
+                continue
+            }
+            seen[entry.id] = entry.text
+            result.append(entry)
+        }
+        return result.filter { !ambiguous.contains($0.id) }
+    }
+}
+
 struct Preferences: Codable {
+    private var appleSuggestions: Bool?
+    var useAppleSuggestions: Bool {
+        get { appleSuggestions ?? true }
+        set { appleSuggestions = newValue }
+    }
+    private var importedEntries: [AppleEntry]?
+    var imported: [AppleEntry] {
+        get { importedEntries ?? [] }
+        set { importedEntries = newValue.isEmpty ? nil : Array(newValue.prefix(AppleEntry.limit)) }
+    }
+
+    // Short names can be ordinary words or initialisms. Reserve personal
+    // swipe priority for longer spellings the user chose explicitly.
+    var importedSwipeNames: [String] {
+        imported.compactMap { item -> String? in
+            guard item.shortcut.isEmpty, (5...24).contains(item.text.utf8.count),
+                  item.text.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+            return item.text
+        }
+    }
     var giphyKey: String?
     private var palette: KeyboardColors?
     var colors: KeyboardColors {

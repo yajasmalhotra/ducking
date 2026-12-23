@@ -123,7 +123,7 @@ final class KeyboardController: UIInputViewController {
         }
         let checker = UITextChecker()
         typing.systemRecognizes = { word in
-            checker.rangeOfMisspelledWord(in:word,range:NSRange(location:0,length:word.utf16.count),
+            UITextChecker.hasLearnedWord(word) || checker.rangeOfMisspelledWord(in:word,range:NSRange(location:0,length:word.utf16.count),
                 startingAt:0,wrap:false,language:"en_US").location == NSNotFound
         }
         typing.insert = { [weak self] in self?.textDocumentProxy.insertText($0) }
@@ -154,12 +154,12 @@ final class KeyboardController: UIInputViewController {
         typing.symbols = false
         typing.apply(.load())
         vocabularyTask?.cancel()
-        vocabularyTask = Task { [weak self] in
+        vocabularyTask = typing.preferences.useAppleSuggestions ? Task { [weak self] in
             guard let lexicon = await self?.requestSupplementaryLexicon(), !Task.isCancelled else { return }
             let entries = lexicon.entries.map { ($0.userInput,$0.documentText) }
             let vocabulary = await Task.detached(priority:.utility) { SystemVocabulary(entries) }.value
             if !Task.isCancelled { self?.typing.systemVocabulary = vocabulary }
-        }
+        } : nil
         presses.haptics = typing.preferences.haptics
         presses.prepare()
         host?.rootView = Board(typing:typing,

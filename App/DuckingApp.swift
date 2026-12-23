@@ -157,6 +157,7 @@ import SwiftUI
             }
             Section("Privacy") {
                 Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Only the online GIF picker contacts GIPHY. It sends GIF searches you submit and requests for results, never the text in your message. Ducking never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
+                Text("Ducking uses the vocabulary iOS makes available while the keyboard is open. In Personalize → Import from Apple, you can turn this off or choose names and text replacements to keep on this device. Only the entries you approve are copied. Removing them leaves the originals on your Apple devices.")
                 Text("With Full Access, tap Paste on the keyboard to insert text. Otherwise, use the app’s Paste menu. Ducking keeps only snippets you save in Personalize keyboard.")
                 Text("Choose Apple Passwords or another provider in Settings → General → AutoFill & Passwords. iOS uses its own keyboard in secure fields. Switch keyboards with the globe if AutoFill isn’t visible.")
             }

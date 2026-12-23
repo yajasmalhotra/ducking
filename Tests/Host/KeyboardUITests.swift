@@ -169,6 +169,61 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((app.textFields["sample"].value as? String)?.lowercased(),"go")
     }
 
+    func testAppleImport() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launch()
+        let personalize = app.buttons["Personalize keyboard"]
+        XCTAssertTrue(personalize.waitForExistence(timeout:8))
+        personalize.tap()
+        let link = app.buttons["Import from Apple"]
+        XCTAssertTrue(link.waitForExistence(timeout:5))
+        link.tap()
+        let names = app.buttons["Choose contact names"]
+        XCTAssertTrue(names.waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Choose text replacements"].exists)
+        XCTAssertTrue(app.switches["Use iOS vocabulary"].exists)
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Apple vocabulary"
+        shot.lifetime = .keepAlways
+        add(shot)
+        #if targetEnvironment(simulator)
+        if app.staticTexts["Appleseed"].exists { throw XCTSkip("Sample already imported") }
+        names.tap()
+        let picker = app.navigationBars["Contacts"]
+        XCTAssertTrue(picker.waitForExistence(timeout:6))
+        // Use only the simulator's built-in example. Review the two parts
+        // separately and save just the surname, then undo this import.
+        let sample = app.cells["John Appleseed"]
+        guard sample.waitForExistence(timeout:3) else { throw XCTSkip("Needs Apple’s sample contacts") }
+        sample.tap()
+        picker.buttons["Done"].tap()
+        let surname = app.buttons["Appleseed"]
+        guard surname.waitForExistence(timeout:6) else { return XCTFail("Missing review after contact selection") }
+        app.buttons["Deselect all"].tap()
+        surname.tap()
+        let save = app.buttons["Import 1 entry"]
+        XCTAssertTrue(save.isEnabled)
+        let review = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        review.name = "Review contact"
+        review.lifetime = .keepAlways
+        add(review)
+        save.tap()
+        let saved = app.staticTexts["Appleseed"]
+        guard saved.waitForExistence(timeout:5) else { return XCTFail("Missing saved contact name") }
+        XCTAssertFalse(app.staticTexts["John"].exists)
+        saved.swipeLeft()
+        let delete = app.buttons["Delete"].firstMatch
+        if delete.waitForExistence(timeout:2) { delete.tap() }
+        XCTAssertTrue(saved.waitForNonExistence(timeout:5))
+        XCTAssertTrue(names.waitForExistence(timeout:5))
+        names.tap()
+        XCTAssertTrue(sample.waitForExistence(timeout:6))
+        picker.buttons["Done"].tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout:5))
+        XCTAssertTrue(names.wait(for:\.isHittable,toEqual:true,timeout:4))
+        #endif
+    }
+
     func testColors() throws {
         let keyboard = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         keyboard.launch()
