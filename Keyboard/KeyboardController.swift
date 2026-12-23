@@ -159,6 +159,7 @@ final class KeyboardController: UIInputViewController {
         host?.rootView = Board(typing:typing,
             switcher:needsInputModeSwitchKey ? AnyView(Globe(controller:self)) : nil,
             selectionFeedback:{ [weak self] in self?.presses.select() },systemBackdrop:true,
+            allowPaste:hasFullAccess,nextKeyboard:{ [weak self] in self?.advanceToNextInputMode() },
             registerGrid:{ [weak self] surface in
                 (self?.inputView as? KeyboardInputView)?.gridSurface = surface
             })
@@ -177,11 +178,18 @@ final class KeyboardController: UIInputViewController {
     private func update() {
         let proxy = textDocumentProxy
         let field: Field
+        let kind = proxy.textContentType ?? nil
+        let sensitive = proxy.isSecureTextEntry == true || kind == .username || kind == .password ||
+            kind == .newPassword || kind == .oneTimeCode || kind == .creditCardNumber ||
+            kind == .creditCardSecurityCode
         switch proxy.keyboardType {
-        case .emailAddress: field = .email
-        case .URL: field = .url
+        // Preserve the host's numeric pad for OTPs and card fields.
+        // Number pads already disable prediction, review and clipboard.
         case .numberPad, .asciiCapableNumberPad: field = .number
         case .decimalPad: field = .decimal
+        case _ where sensitive: field = .credential
+        case .emailAddress: field = .email
+        case .URL: field = .url
         default: field = .normal
         }
         if document != proxy.documentIdentifier || typing.field != field {

@@ -68,6 +68,49 @@ struct Personalization: View {
                     #endif
                 }
                 Section {
+                    NavigationLink {
+                        SnippetList(settings:settings,save:{ next in update { $0 = next } })
+                    } label: {
+                        Label("Saved snippets",systemImage:"text.badge.plus")
+                    }
+                    NavigationLink {
+                        Form {
+                            Section {
+                                ForEach(SwipeInk.allCases,id:\.self) { ink in
+                                    Button { update { $0.trailColor = ink } } label: {
+                                        HStack(spacing:12) {
+                                            Image(systemName:ink == .hidden ? "eye.slash" : "circle.fill")
+                                                .foregroundStyle(ink == .hidden ? Color.secondary : ink.color)
+                                                .frame(width:24)
+                                            Text(ink.rawValue.capitalized).foregroundStyle(.primary)
+                                            Spacer()
+                                            if settings.trailColor == ink {
+                                                Image(systemName:"checkmark").fontWeight(.semibold).foregroundStyle(Color.blue)
+                                            }
+                                        }.contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(settings.trailColor == ink ? .isSelected : [])
+                                }
+                            }
+                            Section {
+                                if settings.trailColor != .hidden {
+                                    Stepper("Width · \(settings.trailWidth) pt",value:binding(\.trailWidth),in:2...10)
+                                    Path { path in
+                                        path.move(to:CGPoint(x:12,y:42))
+                                        path.addCurve(to:CGPoint(x:226,y:15),control1:CGPoint(x:70,y:-42),control2:CGPoint(x:130,y:105))
+                                    }
+                                    .stroke(settings.trailColor.color.opacity(0.78),style:StrokeStyle(lineWidth:CGFloat(settings.trailWidth),lineCap:.round))
+                                    .frame(width:238,height:58).frame(maxWidth:.infinity)
+                                    .accessibilityHidden(true)
+                                }
+                            } footer: {
+                                Text("Hiding the line keeps swipe typing on. Reopen the keyboard to apply changes.").foregroundStyle(Color.duckingDetail)
+                            }
+                        }.navigationTitle("Swipe trail")
+                    } label: {
+                        LabeledContent("Swipe trail",value:settings.trailColor.rawValue.capitalized)
+                    }
                     NavigationLink("Tap areas") {
                         TapAreaSettings(areas:binding(\.tapAreas))
                     }
@@ -144,8 +187,8 @@ struct Personalization: View {
                 }
                 Section("Sentence review") {
                     Text(SentenceReview.available
-                         ? "Tap the wand to check your last sentence on this device. Review the suggestion and tap the checkmark to apply it."
-                         : "On-device sentence review is unavailable here. Regular autocorrect and swipe still work.")
+                         ? "Tap the wand to review the last sentence with Apple’s on-device model. Ducking includes close alternatives from recent swipes. Tap the checkmark to apply the edit."
+                         : "The wand can check questions and reconsider recent swipes locally. Apple’s language model is unavailable here.")
                 }
             }
             .navigationTitle("Personalize")
@@ -308,5 +351,63 @@ private struct CalibrationView: View {
         #if os(macOS)
         .frame(width:418,height:552)
         #endif
+    }
+}
+
+
+private struct SnippetList: View {
+    @State var settings: Preferences
+    let save: (Preferences)->Bool
+    @State private var draft = ""
+    @State private var editing: String?
+    @State private var failed = false
+    private var pending: Preferences? {
+        var next = settings
+        return next.saveSnippet(draft,replacing:editing) ? next : nil
+    }
+    private func write(_ next:Preferences) {
+        guard save(next) else { failed = true; return }
+        settings = next
+        editing = nil
+        draft = ""
+    }
+    var body: some View {
+        List {
+            Section {
+                TextField("Text to insert",text:$draft,axis:.vertical)
+                    .lineLimit(2...6).autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                Button(editing == nil ? "Save snippet" : "Save changes") {
+                    if let pending { write(pending) }
+                }.disabled(pending == nil)
+                if editing != nil {
+                    Button("Cancel edit") { editing = nil; draft = "" }
+                }
+            } footer: {
+                Text("Save up to 16 short texts on this device. Reopen the keyboard and tap the snippets icon to insert one. Keep passwords and codes in your password manager.").foregroundStyle(Color.duckingDetail)
+                if draft.utf8.count > 1024 { Text("Shorten this snippet to 1,024 bytes.").foregroundStyle(.red) }
+            }
+            if !settings.snippets.isEmpty {
+                Section("Saved snippets") {
+                    ForEach(settings.snippets,id:\.self) { text in
+                        HStack {
+                            Button { editing = text; draft = text } label: {
+                                Text(verbatim:text).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading)
+                            }.buttonStyle(.borderless)
+                            Button(role:.destructive) {
+                                var next = settings
+                                next.removeSnippet(text)
+                                write(next)
+                            } label: { Image(systemName:"trash").frame(width:44,height:44) }
+                            .buttonStyle(.borderless).accessibilityLabel("Remove snippet")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Saved snippets")
+        .alert("Couldn’t save snippets",isPresented:$failed) { Button("OK",role:.cancel) {} }
     }
 }

@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Imperfect gesture replay
+
+We chose 72 phrases and replayed each 32 times using simulated thumb offsets, rounded corners, uneven samples, and a drifting lift. Each swipe carries the previous prediction forward. The test includes the Balanced sensitivity gate. Single letters are treated as taps and excluded from swipe counts. The scorer ignores capitalization and otherwise requires exact spelling. For example, “I'm” counts as a miss for “im”.
+
+| Test | Before (5af9406) | With contextual ranking |
+| --- | ---: | ---: |
+| First choices across all three sets | 6,373 / 7,072 | 6,720 / 7,072 |
+| Top three | 6,764 / 7,072 | 7,011 / 7,072 |
+| Entire phrase correct | 1,711 / 2,304 | 1,980 / 2,304 |
+| Main set | 2,728 / 3,072 | 2,961 / 3,072 |
+| Additional set with history | 1,556 / 1,696 | 1,635 / 1,696 |
+| Later set | 2,089 / 2,304 | 2,124 / 2,304 |
+| Subagent in two phrases | 0 / 64 | 64 / 64 |
+| Separate two-letter test | 1,388 / 1,500 | 1,421 / 1,500 |
+| Separate three-letter noisy test | 95 / 101 | 94 / 101 |
+| Separate continuous curves | 185 / 200 | 186 / 200 |
+| Main set p95 per swipe | 0.82 ms | 0.75 ms |
+| Additional set p95 with history | 3.10 ms | 2.14 ms |
+| Peak benchmark process footprint | 24.56 MB | 25.58 MB |
+
+Run `bash benchmark.sh` from this version. To measure the baseline, pass a checkout of `5af9406` as the first argument. The script uses the same current benchmark sources for both engine versions. For peak footprint, run the optimized executable directly under macOS `/usr/bin/time -l`, excluding compilation.
+
+The corpora are development checks. We inspected errors during tuning and some examples overlap the conversational model. Real-world accuracy needs independent human traces. Times are one optimized run per engine on a Mac, including gesture classification and ranking. They exclude rendering, app input, and the optional system model. The footprint includes the benchmark harness and its test data. Timing varies with system load.
+
+Remaining confusions include “meet” and “met”, whose traced shapes can be identical, and “bug” and “big”, which rely on a small change in the middle of a short gesture. The late set also exposed “tab” as a missing common swipe. We added it during this pass.
+
 ## Common swipe vocabulary
 
 This comparison runs the same synthetic gestures against build 10 (`8c670cd`) and build 11, using the default settings and an empty learning history. Counts are correct first choices on the Mac. Actual thumb movements and iPhone touch sampling can differ.

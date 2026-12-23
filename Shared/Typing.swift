@@ -43,6 +43,8 @@ final class Typing: ObservableObject {
     }
     private var replacing = ""
     private var lastPath = [Point]()
+    // Ephemeral candidates only, never persisted or shared with another field.
+    private var recentSwipes = [[String]]()
     private var repair: (label: String, suffix: String)?
     private var committed = false
 
@@ -153,6 +155,7 @@ final class Typing: ObservableObject {
     func endSession() {
         endDelete()
         cancelReview()
+        recentSwipes.removeAll()
         lastSpace = -.infinity
         capsLock = false
         shiftTime = -.infinity
@@ -199,6 +202,7 @@ final class Typing: ObservableObject {
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
         lastPredictions = predictions
         cancelReview()
+        recentSwipes.removeAll()
         if external { endDelete(); resetWord(); lastSpace = -.infinity }
         phrase = nil
         snapshot = current
@@ -239,6 +243,9 @@ final class Typing: ObservableObject {
         options = model?.suggest(partial,after:prev).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
+        if partial.isEmpty, !capsLock, let completion = model?.continuation(after:text) {
+            options = [completion]+Array(options.prefix(2))
+        }
     }
     // Multiword edits must be confined to the contiguous input we just
     // produced. A selection change, deletion or external edit clears the span.
@@ -476,7 +483,7 @@ final class Typing: ObservableObject {
         lastSpace = -.infinity
         if !old.from.isEmpty { memory.remember(old.from,old.edit) }
         for _ in old.replacement { erase() }
-        insert(old.original)
+        if !old.original.isEmpty { insert(old.original) }
         resetWord()
         skipCorrection = true
         refresh()
@@ -498,6 +505,9 @@ final class Typing: ObservableObject {
         lastSpace = -.infinity
         resetWord()
         let text = context() ?? ""
+        cancelReview()
+        if text != snapshot || !predictions || !committed { recentSwipes.removeAll() }
+        var close = 1
         let prev = predictions ? tokens(text+" ").0 : ""
         // Only the adjacent words can supply a phrase match. Stop at
         // punctuation, line breaks and other token boundaries.
@@ -506,7 +516,8 @@ final class Typing: ObservableObject {
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
         guard let matches = model?.swipe(adjusted,after:prev,memory:learnsSwipes ? memory : nil,
                                          preferCommon:preferences.preferCommon,
-                                         habits:useHabits ? habits : nil,phrasePrefix:prefix), !matches.isEmpty else {
+                                         habits:useHabits ? habits : nil,phrasePrefix:prefix,
+                                         closeMatches:{ close = $0 }), !matches.isEmpty else {
             tap(fallback)
             return
         }
@@ -528,6 +539,13 @@ final class Typing: ObservableObject {
         lastPath = Predictor.sample(adjusted)
         if text.last?.isLetter == true { insert(" ") }
         commit(candidates[0])
+        if predictions && !field.literal {
+            let winner = Self.normalized(candidates[0])
+            let protect = personal[winner] != nil || Predictor.shorthand.contains(winner) ||
+                candidates[0].dropFirst().contains(where:{ $0.isUppercase }) || winner != matches[0].lowercased()
+            recentSwipes.append(Array(candidates.prefix(protect ? 1 : close)))
+            if recentSwipes.count > 6 { recentSwipes.removeFirst() }
+        }
         options = candidates
         if let repair { options[0] = repair.label }
     }
@@ -553,6 +571,15 @@ final class Typing: ObservableObject {
               let snapshot else { return nil }
         return EmojiSuggestion(snapshot,committed:committed)
     }
+    // A paste or snippet is a single literal insertion. Do not send it
+    // through correction, swipe learning or the typed word history.
+    func insertVerbatim(_ text:String) {
+        guard field != .credential, !field.numeric, !text.isEmpty else { return }
+        endSession()
+        insert(text)
+        refresh()
+    }
+
     func chooseEmoji(_ suggestion: EmojiSuggestion) {
         guard suggestion == emojiSuggestion, let text = context(), text == snapshot,
               text.hasSuffix(suggestion.suffix), canReplace() else { return }
@@ -583,6 +610,21 @@ final class Typing: ObservableObject {
         let suffix = repair.flatMap { $0.label == word ? $0.suffix : nil } ?? replacing
         guard let text = context(), text == snapshot, suffix.isEmpty || text.hasSuffix(suffix) else {
             refresh()
+            return
+        }
+        // Confirming the current swipe should never erase and reinsert it.
+        if committed, suffix == word+" " {
+            resetWord()
+            refresh()
+            return
+        }
+        if !committed, suffix.isEmpty, word.contains(" "), options.contains(word) {
+            guard canReplace() else { return }
+            resetWord()
+            let addition = word+" "
+            insert(addition)
+            refresh()
+            undo = ("",addition,"","")
             return
         }
         if committed, learnsSwipes, let key = swipeMemoryKey,
@@ -629,21 +671,42 @@ final class Typing: ObservableObject {
         if reviewError { reviewError = false }
         if review != nil { review = nil }
     }
-    func proofread() {
-        guard canReview, SentenceReview.available, let before = snapshot, before == context(),
+    func alternateReadings(_ source:String) -> [(text:String,gain:Double)] {
+        guard recentSwipes.count >= 2, recentSwipes.contains(where:{ $0.count > 1 }),
+              let model else { return [] }
+        let suffix = recentSwipes.compactMap { $0.first }.joined(separator:" ")
+        guard source == suffix || source.hasSuffix(" "+suffix) else { return [] }
+        let prefix = String(source.dropLast(suffix.count))
+        let dictionary = Set(personal.keys)
+        return model.readings(recentSwipes).compactMap { candidate in
+            guard let value = SentenceReview.checked(prefix+candidate.text,source:source,dictionary:dictionary) else { return nil }
+            return (value,candidate.gain)
+        }
+    }
+    func proofread(useSystemModel:Bool = true) {
+        guard canReview, let before = snapshot, before == context(),
               canReplace(), let source = SentenceReview.snippet(before) else { return }
         cancelReview()
+        let alternatives = alternateReadings(source)
+        let dictionary = Set(personal.keys)
+        let fallback = alternatives.first(where:{ $0.gain > 0.25 })?.text ??
+            SentenceReview.questionPunctuation(source,dictionary:dictionary)
+        guard useSystemModel && SentenceReview.available else {
+            review = fallback ?? ""
+            return
+        }
         reviewing = true
         request = Task { @MainActor [weak self] in
-            let answer = try? await SentenceReview.generate(source)
+            let answer = try? await SentenceReview.generate(source,alternatives:alternatives.map { $0.text })
             guard !Task.isCancelled, let self else { return }
             self.reviewing = false
             guard self.snapshot == before, self.context() == before, self.canReview else { return }
-            let dictionary = Set(self.personal.keys)
-            if let answer {
-                self.review = SentenceReview.checked(answer,source:source,dictionary:dictionary) ?? ""
-            } else if let local = SentenceReview.questionPunctuation(source,dictionary:dictionary) {
-                self.review = local
+            if let answer, let checked = SentenceReview.checked(answer,source:source,dictionary:dictionary) {
+                self.review = checked
+            } else if let fallback {
+                self.review = fallback
+            } else if answer != nil {
+                self.review = ""
             } else {
                 self.reviewError = true
             }

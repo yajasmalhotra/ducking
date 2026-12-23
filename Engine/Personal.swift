@@ -1,6 +1,42 @@
 import Foundation
 
+enum SwipeInk: String, Codable, CaseIterable {
+    case blue, mint, purple, orange, graphite, hidden
+}
+
 struct Preferences: Codable {
+    private var ink: SwipeInk?
+    private var thickness: Int?
+    private var saved: [String]?
+    var trailColor: SwipeInk {
+        get { ink ?? .blue }
+        set { ink = newValue }
+    }
+    var trailWidth: Int {
+        get { min(10,max(2,thickness ?? 6)) }
+        set { thickness = newValue }
+    }
+    var snippets: [String] { saved ?? [] }
+    static let snippetLimit = 16
+    @discardableResult mutating func saveSnippet(_ text:String, replacing:String? = nil) -> Bool {
+        let value = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        var items = snippets
+        guard !value.isEmpty, value.utf8.count <= 1024,
+              value == replacing || !items.contains(value) else { return false }
+        if let replacing {
+            guard let index = items.firstIndex(of:replacing) else { return false }
+            items[index] = value
+        } else {
+            guard items.count < Self.snippetLimit else { return false }
+            items.append(value)
+        }
+        saved = items
+        return true
+    }
+    mutating func removeSnippet(_ text:String) {
+        saved?.removeAll { $0 == text }
+    }
+
     var words: [String] = []
     var haptics = true
     var previews = true
@@ -65,6 +101,16 @@ struct Preferences: Codable {
         return (try? JSONDecoder().decode(Self.self,from:data)) ?? Self()
     }
 
+    static var fileOptions: Data.WritingOptions {
+        #if os(macOS) && DUCKING_TEST_FIXTURES
+        // The command-line suite writes invented fixtures. A locked Mac
+        // refuses to create files with complete protection (Cocoa 513).
+        return [.atomic]
+        #else
+        return [.atomic,.completeFileProtection]
+        #endif
+    }
+
     func save(to location:URL? = url) throws {
         let data = try JSONEncoder().encode(self)
         #if os(macOS)
@@ -74,7 +120,7 @@ struct Preferences: Codable {
         }
         #endif
         guard var location else { throw CocoaError(.fileNoSuchFile) }
-        try data.write(to:location,options:[.atomic,.completeFileProtection])
+        try data.write(to:location,options:Self.fileOptions)
         var metadata = URLResourceValues()
         metadata.isExcludedFromBackup = true
         try? location.setResourceValues(metadata)
@@ -119,7 +165,7 @@ struct Calibration {
 }
 
 enum Field: Equatable {
-    case normal, email, url, number, decimal
+    case normal, email, url, number, decimal, credential
     var numeric: Bool { self == .number || self == .decimal }
     var literal: Bool { self != .normal }
 }
@@ -262,6 +308,19 @@ enum SwipeSensitivity: String, Codable, CaseIterable {
         guard duration >= (low ? 0.085 : 0.055) else { return false }
         let radius = midWord ? (low ? 2.3 : 1.85) : (low ? 1.6 : 1.18)
         if path.dropLast().contains(where:{ start.distance($0) >= radius }) { return true }
+        // A close pair (e.g. W→E) can start and end inside the gap.
+        // Require a sustained path with motion distributed across the
+        // stroke. A tap with a displaced lift, or two thumbs, cannot qualify.
+        if !low && !midWord && !rollover && duration >= 0.15 && path.count >= 7 {
+            let distance = start.distance(end)
+            if distance >= 0.65 && distance < 1.35 {
+                let along = path.dropFirst().dropLast().map {
+                    (($0.x-start.x)*(end.x-start.x)+($0.y-start.y)*(end.y-start.y))/(distance*distance)
+                }
+                if let first = along.firstIndex(where:{ (0.15...0.44).contains($0) }),
+                   along.dropFirst(first+1).contains(where:{ (0.56...0.85).contains($0) }) { return true }
+            }
+        }
         guard !midWord, duration >= (low ? 0.16 : 0.105),
               start.distance(end) >= (low ? 0.95 : 0.82) else { return false }
         let halfway = Point((start.x+end.x)/2,(start.y+end.y)/2)

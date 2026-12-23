@@ -24,7 +24,7 @@ struct Transfer: Codable {
         var fileURL = file
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try JSONEncoder().encode(self).write(to:file,options:[.atomic,.completeFileProtection])
+        try JSONEncoder().encode(self).write(to:file,options:Preferences.fileOptions)
         try? fileURL.setResourceValues(values)
     }
     static func clear() {

@@ -61,6 +61,17 @@ typing.swipe(ambiguous,fallback:"f")
 print(text,typing.options)
 typing.swipe(Layout.path("morning"),fallback:"m")
 print(text,typing.options)
+typing.swipe(Layout.path("everyone"),fallback:"e")
+typing.proofread(useSystemModel:false)
+if typing.review != "Good morning everyone" { print("FAIL re-read completed swipes",typing.review as Any); failed += 1 }
+typing.acceptReview()
+if text != "Good morning everyone " || !typing.undoLast() || text != "Food morning everyone " {
+    print("FAIL accept and undo swipe sentence",text); failed += 1
+}
+text = ""
+typing.refresh()
+typing.swipe(ambiguous,fallback:"f")
+typing.swipe(Layout.path("morning"),fallback:"m")
 if text == "Food morning " && typing.options.first == "Good morning" {
     typing.choose("Good morning")
     precondition(text == "Good morning ")
@@ -188,6 +199,9 @@ let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.
 for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
     expect(expanded.recognizes(term),"recognized modern term "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"modern swipe "+term)
+}
+for word in ["observatory","astrophysics","cardiovascular","intercontinental","sustainability"] {
+    expect(expanded.swipe(Layout.path(word)).first == word,"distinctive long path "+word)
 }
 expect(expanded.swipe(Layout.path("of"),after:"turn").first == "off","turn off with no double trace")
 expect(expanded.swipe(Layout.path("of"),after:"out").first == "of","out of")
@@ -792,6 +806,11 @@ for word in ["bookkeeper","mississippi","qazwsxedc","allllll","keyboard","succes
 expect(!SwipeSensitivity.balanced.accepts(drift,duration:0.085,midWord:false),"ignore displaced lift")
 expect(!SwipeSensitivity.balanced.accepts(adjacent,duration:0.04,midWord:false),"ignore fast flick")
 expect(SwipeSensitivity.balanced.accepts(adjacent,duration:0.125,midWord:false),"deliberate adjacent swipe")
+let smallSweep = (0...10).map { Point(1.65+Double($0)*0.07,0.5) }
+expect(SwipeSensitivity.balanced.accepts(smallSweep,duration:0.19,midWord:false),"slow adjacent sweep")
+expect(!SwipeSensitivity.balanced.accepts(smallSweep,duration:0.19,midWord:false,rollover:true),"two thumb overlap is a tap")
+expect(!SwipeSensitivity.balanced.accepts(smallSweep,duration:0.1,midWord:false),"fast small slide is a tap")
+expect(!SwipeSensitivity.balanced.accepts(Array(repeating:Point(1.65,0.5),count:10)+[Point(2.35,0.5)],duration:0.2,midWord:false),"last frame slip is a tap")
 expect(!SwipeSensitivity.balanced.accepts(adjacent,duration:0.125,midWord:true),"protect tapped word")
 expect(!SwipeSensitivity.low.accepts(adjacent,duration:0.125,midWord:false),"lower sensitivity")
 expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal swipe retained")
@@ -872,6 +891,60 @@ expect(SentenceReview.checked("idk world",source:"idk wrold",dictionary:[]) == "
 expect(SentenceReview.checked("if world",source:"ig world",dictionary:[]) == nil,"no shorthand edit")
 expect(SentenceReview.checked("Ask NAZA",source:"Ask NASA",dictionary:[]) == nil,"no acronym edit")
 expect(SentenceReview.checked("world",source:"wrold",dictionary:["wrold"]) == nil,"no personal edit")
+expect(expanded.continuation(after:"as soon ") == "as possible","short phrase completion")
+expect(expanded.continuation(after:"as. soon ") == nil,"completion respects sentence breaks")
+expect(expanded.continuation(after:"let me ") == nil,"avoid ambiguous phrase completion")
+expect(!expanded.swipe([Point(6.06,1.69),Point(7.85,0.33)]).contains("BOGO"),"no unrelated acronym")
+text = "as soon "
+typing.endSession()
+typing.field = .normal
+typing.predictions = true
+typing.refresh()
+expect(typing.options.first == "as possible","offer phrase without editing")
+typing.choose("as possible")
+expect(text == "as soon as possible " && typing.undoLast() && text == "as soon ","accept and undo completion")
+var extras = Preferences()
+expect(extras.trailWidth == 6 && extras.trailColor == .blue && extras.snippets.isEmpty,"defaults on upgrade")
+extras.trailWidth = 40
+extras.trailColor = .mint
+expect(extras.saveSnippet("Hello 👋") && !extras.saveSnippet(" Hello 👋 "),"save snippet once")
+expect(extras.saveSnippet("Bye!",replacing:"Hello 👋"),"edit snippet")
+expect(!extras.saveSnippet(String(repeating:"a",count:1025)),"snippet size bound")
+let loadedExtras = try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(extras))
+expect(loadedExtras.trailColor == .mint && loadedExtras.trailWidth == 10 && loadedExtras.snippets == ["Bye!"],"preferences round trip")
+extras.removeSnippet("Bye!")
+expect(extras.snippets.isEmpty,"delete snippet")
+text = ""
+typing.endSession()
+typing.field = .normal
+typing.insertVerbatim("ig IDK 👋\nhttps://example.org")
+expect(text == "ig IDK 👋\nhttps://example.org","paste verbatim")
+typing.field = .credential
+typing.predictions = false
+typing.refresh()
+typing.insertVerbatim("SECRET")
+expect(!text.contains("SECRET") && typing.options.isEmpty && !typing.canReview,"no custom tools on credentials")
+typing.field = .number
+typing.insertVerbatim("OTP")
+expect(!text.contains("OTP"),"numeric fields decline snippets and paste")
+typing.field = .normal
+typing.predictions = true
+text = ""
+typing.endSession()
+typing.refresh()
+typing.swipe(Layout.path("hi"),fallback:"h")
+let beforeConfirm = text
+var editsOnConfirm = 0
+typing.insert = { text += $0; editsOnConfirm += 1 }
+typing.erase = { if !text.isEmpty { text.removeLast() }; editsOnConfirm += 1 }
+typing.choose(typing.options.first ?? "")
+expect(editsOnConfirm == 0 && text == beforeConfirm,"confirming winner leaves host text alone")
+text = "Hi how are you"
+typing.refresh()
+typing.proofread(useSystemModel:false)
+text = "Another field"
+typing.acceptReview()
+expect(text == "Another field" && typing.review == nil,"do not apply stale review")
 prefs.removePersistentDomain(forName:suite)
 print("P0–P2 checks, including",Predictor.shorthand.count,"texting terms. Failures:",failed)
 exit(failed == 0 ? 0 : 1)

@@ -1,10 +1,27 @@
 import SwiftUI
 
+extension SwipeInk {
+    var color: Color {
+        switch self {
+        case .blue: .blue
+        case .mint: .mint
+        case .purple: .purple
+        case .orange: .orange
+        case .graphite: .primary
+        case .hidden: .clear
+        }
+    }
+}
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
     var selectionFeedback: () -> Void = {}
     var systemBackdrop = false
+    var allowPaste = false
+    var nextKeyboard: (() -> Void)?
+    @State private var showSnippets = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     var registerGrid: (UIView) -> Void = { _ in }
     #endif
@@ -36,7 +53,6 @@ struct Board: View {
     @State private var repeating: Task<Void,Never>?
     @GestureState private var spaceDown = false
     @GestureState private var deleteDown = false
-    @State private var supportsReview = false
     private struct Bubble {
         let label: String
         let center: CGPoint
@@ -132,7 +148,15 @@ struct Board: View {
                 }
             }
         }
+        #if os(iOS)
+        // UIKit keeps all samples for recognition. SwiftUI only needs the
+        // current key and preview, not a copy of every point every frame.
+        if trail.isEmpty || trail.last.map({ letter(at:$0,width:w,height:h) }) != letter(at:end,width:w,height:h) {
+            trail = [end]
+        }
+        #else
         trail = path
+        #endif
         if choices.isEmpty {
             if hypot(start.x-end.x,start.y-end.y) > 0.43*w {
                 holding?.cancel()
@@ -247,11 +271,13 @@ struct Board: View {
                         .accessibilityAction { if !calibrating { typing.tap(s) } }
                 }
             }
+            #if !os(iOS)
             if typing.preferences.swipeSensitivity != .off && trail.count > 3 && bubble == nil && choices.isEmpty && !typing.symbols && !typing.field.literal && !calibrating {
                 Path { path in path.addLines(Array(trail.suffix(55))) }
-                    .stroke(accent.opacity(0.6),style:StrokeStyle(lineWidth:6,lineCap:.round,lineJoin:.round))
+                    .stroke(typing.preferences.trailColor.color.opacity(0.72),style:StrokeStyle(lineWidth:CGFloat(typing.preferences.trailWidth),lineCap:.round,lineJoin:.round))
                     .allowsHitTesting(false)
             }
+            #endif
         }
         .frame(width:10*w,height:3*h)
         .contentShape(Rectangle())
@@ -278,6 +304,9 @@ struct Board: View {
             ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating && typing.preferences.haptics,
                            origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
                            highlightMargins:systemBackdrop && marginGuideVisible,
+                           ink:calibrating || typing.symbols || typing.field.literal || !choices.isEmpty ||
+                               typing.preferences.swipeSensitivity == .off ? .hidden : typing.preferences.trailColor,
+                           width:CGFloat(typing.preferences.trailWidth),reduceMotion:reduceMotion,
                            show:{ contact($0,w,h) },commit:{ commit($0,w,h,$1,$2,rollover:$3) })
                 .frame(width:10*w+2*outerInset,height:3*h+topSlop)
         }
@@ -360,18 +389,40 @@ struct Board: View {
     }
     private func suggestionButtons(_ words:[String]) -> some View {
         ForEach(Array(words.enumerated()),id:\.offset) { i,word in
+            let best = word == typing.options.first && (words.count > 1 || word != typing.literal)
             Button { typing.choose(word) } label: {
                 Text(word == typing.literal ? "“"+word+"”" : word)
-                    .font(.system(size:18,weight:.regular))
+                    .font(.system(size:18,weight:best ? .semibold : .regular))
                     .lineLimit(1).fixedSize(horizontal:true,vertical:false)
                     .padding(.horizontal,8)
                     .frame(minWidth:SuggestionBar.minimumWidth,maxWidth:.infinity,maxHeight:.infinity)
                     .contentShape(Rectangle())
             }
+            .background {
+                if best {
+                    RoundedRectangle(cornerRadius:9,style:.continuous)
+                        .fill(accent.opacity(dark ? 0.3 : 0.16)).padding(.horizontal,4).padding(.vertical,3)
+                }
+            }
+            .accessibilityAddTraits(best ? .isSelected : [])
             .overlay(alignment:.leading) {
                 if i > 0 {
                     Rectangle().fill(.secondary.opacity(0.32))
                         .frame(width:1,height:21).allowsHitTesting(false)
+                }
+            }
+        }
+    }
+    private var snippets: some View {
+        HStack(spacing:6) {
+            ForEach(typing.preferences.snippets,id:\.self) { snippet in
+                Button {
+                    showSnippets = false
+                    typing.insertVerbatim(snippet)
+                } label: {
+                    Text(verbatim:snippet).lineLimit(1).padding(.horizontal,12)
+                        .frame(maxWidth:220,minHeight:36)
+                        .background(.quaternary,in:Capsule())
                 }
             }
         }
@@ -397,6 +448,23 @@ struct Board: View {
                 Button { typing.cancelReview() } label: {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Cancel review")
+            } else if typing.field == .credential {
+                if let nextKeyboard {
+                    Button(action:nextKeyboard) {
+                        Label("Switch keyboard for AutoFill",systemImage:"key.fill").frame(maxWidth:.infinity,minHeight:40)
+                    }.accessibilityHint("Switch to the next keyboard. iOS handles AutoFill and your password manager.")
+                }
+            } else if showSnippets && !typing.preferences.snippets.isEmpty {
+                ViewThatFits(in:.horizontal) {
+                    snippets.fixedSize(horizontal:true,vertical:false)
+                    ScrollView(.horizontal,showsIndicators:false) { snippets }
+                        .scrollEdgeEffectHidden()
+                }
+                .padding(.leading,6)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                Button { showSnippets = false } label: {
+                    Image(systemName:"xmark").frame(width:44,height:40)
+                }.accessibilityLabel("Close snippets")
             } else if let pending {
                 Button {
                     if let fresh = Transfer.read(), fresh.id == pending.id {
@@ -416,6 +484,20 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Dismiss dictation")
             } else {
+                #if os(iOS)
+                if allowPaste && !typing.field.numeric {
+                    PasteButton(payloadType:String.self) { values in
+                        if let first = values.first { typing.insertVerbatim(first) }
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).frame(width:40,height:40)
+                    .accessibilityLabel("Paste text")
+                }
+                #endif
+                if !typing.preferences.snippets.isEmpty && !typing.field.numeric {
+                    Button { showSnippets = true } label: {
+                        Image(systemName:"text.badge.plus").frame(width:40,height:40)
+                    }.accessibilityLabel("Saved snippets")
+                }
                 if typing.canUndo {
                     Button { typing.undoLast() } label: {
                         Image(systemName:"arrow.uturn.backward").frame(width:40,height:44)
@@ -429,6 +511,7 @@ struct Board: View {
                         ScrollView(.horizontal,showsIndicators:false) {
                             HStack(spacing:0) { suggestionButtons(words) }
                         }
+                        .scrollEdgeEffectHidden()
                         .id(words)
                     }
                 }
@@ -439,7 +522,7 @@ struct Board: View {
                             .frame(width:46,height:44).contentShape(Rectangle())
                     }.accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
                 }
-                if supportsReview && typing.canReview {
+                if typing.canReview {
                     Button { typing.proofread() } label: {
                         Image(systemName:"wand.and.stars").frame(width:40,height:44)
                     }.accessibilityLabel("Proofread last sentence on device")
@@ -477,7 +560,7 @@ struct Board: View {
                 }
             }
             spaceKey
-            if typing.field.literal {
+            if typing.field == .url || typing.field == .email {
                 let shortcut = typing.field == .email ? "@" : "/"
                 Button { typing.tap(shortcut) } label: { tile(shortcut) }.frame(width:w)
                 Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
@@ -547,7 +630,6 @@ struct Board: View {
                                    dark:dark,systemBackdrop:systemBackdrop))
         .task {
             guard !calibrating else { return }
-            supportsReview = SentenceReview.available
             #if os(iOS)
             while !Task.isCancelled {
                 if let item = Transfer.read(),
@@ -558,7 +640,8 @@ struct Board: View {
             }
             #endif
         }
-        .onChange(of:typing.field) { _,_ in emoji = false; stopGestures() }
+        .onChange(of:typing.field) { _,_ in emoji = false; showSnippets = false; stopGestures() }
+        .onChange(of:typing.options) { _,_ in showSnippets = false }
         .onDisappear { showMargins = false; stopGestures() }
     }
     private func stopGestures() {
@@ -590,6 +673,9 @@ private struct ContactSurface: UIViewRepresentable {
     let grid: TapGrid
     let register: (UIView) -> Void
     let highlightMargins: Bool
+    let ink: SwipeInk
+    let width: CGFloat
+    let reduceMotion: Bool
     let show: ([CGPoint]) -> Void
     let commit: ([CGPoint],Double,Double,Bool) -> Void
     func makeUIView(context: Context) -> Contacts {
@@ -602,6 +688,7 @@ private struct ContactSurface: UIViewRepresentable {
         v.origin = origin
         v.grid = grid
         v.updateTargets(highlight:highlightMargins)
+        v.configureTrail(ink,width:width,reduce:reduceMotion)
         v.isCalibration = isCalibration
         v.calibrationFeedback = calibrationFeedback
         v.show = show
@@ -632,6 +719,56 @@ private struct ContactSurface: UIViewRepresentable {
     }
 
     final class Contacts: UIView, GridTouchFiltering {
+        private let line = CAShapeLayer()
+        private var trailInk = SwipeInk.hidden
+        private var reduced = false
+        private var canDraw = false
+        func configureTrail(_ ink:SwipeInk, width:CGFloat, reduce:Bool) {
+            reduced = reduce
+            guard ink != trailInk || width != line.lineWidth else { return }
+            trailInk = ink
+            if line.superlayer == nil {
+                line.fillColor = nil
+                line.lineJoin = .round
+                line.lineCap = .round
+                line.zPosition = 1
+                line.actions = ["path":NSNull(),"opacity":NSNull(),"strokeColor":NSNull(),"lineWidth":NSNull()]
+                layer.addSublayer(line)
+            }
+            line.lineWidth = width
+            line.strokeColor = UIColor(ink.color).withAlphaComponent(0.74).cgColor
+            if ink == .hidden { line.path = nil }
+        }
+        private func drawTrace() {
+            guard canDraw, trailInk != .hidden, path.count > 3, let first = path.first,
+                  let end = path.last, let grid else { return }
+            if line.path == nil && hypot(first.x-end.x,first.y-end.y) < 0.6*grid.width { return }
+            // Smooth only the visual path. Use a bounded tail, independent
+            // of total swipe duration, and keep the finger endpoint exact.
+            let trace = CGMutablePath()
+            var previous = path[max(0,path.count-48)]
+            trace.move(to:previous)
+            for point in path.suffix(47) {
+                trace.addQuadCurve(to:CGPoint(x:(point.x+previous.x)/2,y:(point.y+previous.y)/2),control:previous)
+                previous = point
+            }
+            trace.addLine(to:end)
+            line.position = origin
+            line.opacity = 1
+            line.path = trace
+        }
+        private func endTrace() {
+            guard line.path != nil else { return }
+            if !reduced {
+                let fade = CABasicAnimation(keyPath:"opacity")
+                fade.fromValue = 1
+                fade.toValue = 0
+                fade.duration = 0.115
+                line.add(fade,forKey:"lift")
+            }
+            line.opacity = 0
+        }
+
         private lazy var margins = (0..<4).map { _ in makePad() }
         private lazy var letters = (0..<26).map { _ in makePad() }
         private func makePad() -> GridPad {
@@ -696,6 +833,7 @@ private struct ContactSurface: UIViewRepresentable {
         private var overlapped = false
         func finish(at end:Double, rollover:Bool = false) {
             guard active != nil else { return }
+            endTrace()
             let samples = path
             path.removeAll()
             active = nil
@@ -729,6 +867,9 @@ private struct ContactSurface: UIViewRepresentable {
                 overlapped = rolling || quickPair
                 active = touch
                 began = touch.timestamp
+                canDraw = letter
+                line.removeAnimation(forKey:"lift")
+                line.path = nil
                 path = [p]
                 show?(path)
                 if quickPair && !isCalibration {
@@ -744,6 +885,7 @@ private struct ContactSurface: UIViewRepresentable {
                 if let last = path.last, hypot(point.x-last.x,point.y-last.y) < 1 { continue }
                 if path.count < 512 { path.append(point) }
             }
+            drawTrace()
             show?(path)
         }
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -754,6 +896,7 @@ private struct ContactSurface: UIViewRepresentable {
         }
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
             for touch in touches where roll.lift(ObjectIdentifier(touch)) {
+                endTrace()
                 path = []
                 active = nil
                 roll.committed()

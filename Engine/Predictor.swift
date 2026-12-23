@@ -69,6 +69,7 @@ final class Predictor {
         gas gay gel gif gon gps gym hat hit hot hug ice ios job joy kid lab leg lil lip
         low mac mad map max mix mom net new omg owe pay pen pet pic pin pop pro put
         raw red run sad sat say see set sit sky sum sun tap tax tea tip top try ugh
+        tab tabs url pdf cpu gpu ram usb sim vpn bot bots sync blog repo emoji menu link
         van vid wet win wow yay yea yep yes yet yum zip
         i'm i'd i'll i've he's she's it's that's what's how's who's let's we're we'll we've
         they're they'll they've you're you'll you've there's here's where's when's why's
@@ -133,6 +134,7 @@ final class Predictor {
     private(set) var known = Set<String>()
     private var recognized = Set<String>()
     private var common = Set<String>()
+    private var preferredDoubles = Set<String>()
     private var terms = [String:String]()
     init(_ data: String, directory: URL? = nil) {
         if let directory {
@@ -152,7 +154,14 @@ final class Predictor {
                 case 5: limit = 6000
                 default: limit = 12000
                 }
-                if rank < limit { common.insert(word) }
+                if rank < limit {
+                    if (4...6).contains(word.utf8.count) {
+                        var simple = ""
+                        for letter in word where simple.last != letter { simple.append(letter) }
+                        if simple != word && !common.contains(simple) { preferredDoubles.insert(word) }
+                    }
+                    common.insert(word)
+                }
             }
             for word in read("terms.txt").split(whereSeparator: { $0.isWhitespace }) {
                 terms[word.lowercased()] = String(word)
@@ -257,14 +266,22 @@ final class Predictor {
         if personal[word] != nil { return 0.32 }
         if Self.shorthand.contains(word) { return 0.23 }
         if common.contains(word) { return 0.24 }
-        if word.utf8.count >= 4 && terms[word] != nil { return 0.15 }
+        if word.utf8.count >= 4, let term = terms[word] {
+            // Unfamiliar acronyms make poor suggestions for short paths.
+            if word.utf8.count == 4 && term.allSatisfy({ $0.isUppercase }) { return 0 }
+            return 0.15
+        }
         return 0
     }
 
     // Back off from two words of conversational context to one. A row's
     // contribution is capped so even a strong association can lose to shape.
-    private static let chat: [String:[String:Double]] = {
-        let corpus = """
+    private static let corpus = """
+        i'll be there soon. i'll be there in five. i'm on my way. i'm running late
+        i don't know. let me know. thanks for letting me know. hope you feel better
+        what time works for you. would you mind. do you have a minute. let's catch up
+        as soon as possible. looking forward to it. have a great day. keep me posted
+        please let me know. give me a call. how's it going. take care of yourself
         are you free today. how are you doing. how do you know. how was your day
         can we talk. can we go. if we can. do we have time. are we there yet
         i think we should go. when can we meet. let's meet for lunch. nice to meet you
@@ -294,6 +311,7 @@ final class Predictor {
         machine learning. deep learning. test flight. git commit. git push
         rage bait. aura farming. brain rot. doom scrolling. group chat. low key
         """
+    private static let chat: [String:[String:Double]] = {
         var counts = [String:[String:Double]]()
         for sentence in corpus.split(whereSeparator:{ $0 == "." || $0.isNewline }) {
             let words = sentence.split(separator:" ").map(String.init)
@@ -309,6 +327,33 @@ final class Predictor {
             return row.mapValues { min(1,0.42+0.58*sqrt($0/total)) }
         }
     }()
+    // A completion must actually occur after both prefix words in the
+    // same sentence. Abstain when the corpus gives competing endings.
+    private static let completions: [String:String] = {
+        var endings = [String:Set<String>]()
+        for sentence in corpus.split(whereSeparator:{ $0 == "." || $0.isNewline }) {
+            let words = sentence.split(separator:" ")
+            for i in words.indices.dropFirst(2) {
+                let key = words[(i-2)..<i].joined(separator:" ")
+                let phrase = words[i...].prefix(3).map { $0 == "i" ? "I" : String($0) }.joined(separator:" ")
+                endings[key,default:[]].insert(phrase)
+            }
+        }
+        return endings.compactMapValues { choices in
+            guard choices.count == 1, let phrase = choices.first, phrase.contains(" ") else { return nil }
+            return phrase
+        }
+    }()
+    func continuation(after text:String) -> String? {
+        guard text.last == " " else { return nil }
+        let tail = text.suffix(64).reversed().prefix { $0.isLetter || $0 == "'" || $0 == "’" || $0 == " " }
+        let key = String(tail.reversed()).lowercased().replacingOccurrences(of:"’",with:"'")
+            .split(separator:" ").suffix(2).joined(separator:" ")
+        guard let result = Self.completions[key],
+              !result.split(separator:" ").contains(where:{ personal[$0.lowercased()] != nil }) else { return nil }
+        return result
+    }
+
     private func conversation(_ previous:String, prefix:[String]) -> [String:Double] {
         var result = Self.chat[previous] ?? [:]
         if prefix.count >= 2, let row = Self.chat[prefix.suffix(2).joined(separator:" ").lowercased()] {
@@ -318,7 +363,8 @@ final class Predictor {
     }
 
     func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true,
-               habits:TypingHabits? = nil, phrasePrefix:[String] = []) -> [String] {
+               habits:TypingHabits? = nil, phrasePrefix:[String] = [],
+               closeMatches: ((Int)->Void)? = nil) -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
         let context = pairs[previous.lowercased()]
@@ -480,11 +526,11 @@ final class Predictor {
                 }
             }
             let prior = chat[word,default:0] * (0.9-0.55*detail)
-            let repeatBias = keys.count >= 4 && zip(keys,keys.dropFirst()).contains(where: { $0 == $1 })
-                && a.distance(keys[0]) < 0.55 ? 0.115 * min(1,fit*2) : 0
+            let repeatBias = preferredDoubles.contains(word) && a.distance(keys[0]) < 0.55
+                ? 0.115 * min(1,fit*2) : 0
             best[i].score = cost - frequency - evidence - informal - everyday - learned
             let commonBoost = keys.count <= 2 ? best[i].prior*0.037*uncertainty : max(0,best[i].prior-7)*0.08*uncertainty
-            boosts.append(prior + (previous.isEmpty && keys.count > 2 ? 0 : commonBoost) + (previous.isEmpty ? 0 : repeatBias))
+            boosts.append(prior + (previous.isEmpty && keys.count > 2 ? 0 : commonBoost) + repeatBias)
         }
         if !exact {
             for i in best.indices { best[i].score -= boosts[i] }
@@ -505,10 +551,49 @@ final class Predictor {
             }
             best.sort(by:ordered)
         }
+        if let lead = best.first {
+            closeMatches?(best.prefix(3).prefix { $0.score-lead.score <= 0.74 }.count)
+        }
         return best.prefix(3).map {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
         }
     }
+    // Revisit a bounded set of close alternatives after later words arrive.
+    // Keep the literal reading in every round, and only offer a preview.
+    func readings(_ choices:[[String]]) -> [(text:String, gain:Double)] {
+        guard (2...6).contains(choices.count), choices.allSatisfy({ !$0.isEmpty }) else { return [] }
+        struct Reading {
+            var words: [String] = []
+            var score = 0.0
+            var edits = 0
+        }
+        var beam = [Reading()]
+        for row in choices {
+            var next = [Reading]()
+            for partial in beam {
+                let previous = partial.words.last?.lowercased() ?? ""
+                let chat = conversation(previous,prefix:partial.words)
+                for (rank,word) in row.prefix(3).enumerated() {
+                    if rank > 0 && partial.edits >= 2 { continue }
+                    let key = word.lowercased()
+                    let weight = min(1.4,(pairs[previous]?[key] ?? 0)*0.26) + chat[key,default:0]
+                    let penalty = rank == 0 ? 0.0 : 0.65+0.16*Double(rank)
+                    next.append(Reading(words:partial.words+[word],score:partial.score+weight-penalty,
+                                        edits:partial.edits+(rank == 0 ? 0 : 1)))
+                }
+            }
+            next.sort { $0.score > $1.score }
+            beam = Array(next.prefix(5))
+            if !beam.contains(where:{ $0.edits == 0 }), let literal = next.first(where:{ $0.edits == 0 }) {
+                beam.append(literal)
+            }
+        }
+        guard let original = beam.first(where:{ $0.edits == 0 }) else { return [] }
+        return beam.filter { $0.edits > 0 }.prefix(3).map {
+            ($0.words.joined(separator:" "),$0.score-original.score)
+        }
+    }
+
     // Keep both gestures in the decision. A frequent phrase alone cannot
     // override a clearly better first path.
     func reconsider(_ path: [Point], alternatives: [String], next: String) -> String? {

@@ -54,7 +54,7 @@ enum ThumbReplay {
         },duration)
     }
 
-    static func run(_ model:Predictor, personalized: Bool = false) {
+    static func run(_ model:Predictor, personalized: Bool = false, unseen:Bool = false) {
         var history = TypingHabits(nil)
         for _ in 0..<3 {
             for phrase in ["catch the train", "can we talk", "share your screen"] {
@@ -68,7 +68,17 @@ enum ThumbReplay {
             "see you next week", "pick up groceries", "charge my phone",
             "that sounds great", "happy new year", "good night", "we should meet"
         ]
-        let corpus = personalized ? additional : phrases
+        let fresh = [
+            "bring your headphones", "that was hilarious", "lets grab lunch", "im stuck in traffic",
+            "call the doctor", "need a charger", "read the comments", "fix the bug",
+            "change my address", "i love this song", "open a new tab", "lost my keys",
+            "take a picture", "send your location", "play some music", "just woke up",
+            "book a table", "where did it go", "give me five minutes", "look at this",
+            "i feel better", "ready for the weekend", "what happened here", "have you eaten"
+        ]
+        let corpus = unseen ? fresh : personalized ? additional : phrases
+        if unseen { print("Fresh phrases") }
+        else if personalized { print("With history and additional phrases") }
         var errors = [String:Int]()
         var times = [Double](), top = 0, three = 0, full = 0, rejected = 0
         var misses = [String:Int](), sub = 0, subCount = 0
@@ -100,8 +110,7 @@ enum ThumbReplay {
         }
         times.sort()
         print("Replay first",top,"top 3",three,"of",times.count,"rejected",rejected,"whole phrases",full,"of",32*corpus.count)
-        if personalized { print("With history and additional phrases") }
-        else { print("Subagent",sub,"of",subCount) }
+        if subCount > 0 { print("Subagent",sub,"of",subCount) }
         print("Replay median and p95 ms",times[times.count/2],times[times.count*95/100])
         print("Frequent errors",errors.filter{$0.value >= 4}.map{$0.key+"="+String($0.value)}.sorted())
         print("Replay misses",misses.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { $0.key+"="+String($0.value) }.joined(separator:" "))
