@@ -6,23 +6,37 @@ import shutil
 import subprocess
 import tempfile
 import time
+import webbrowser
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = shutil.which("revyl") or str(Path.home() / ".revyl/bin/revyl")
 APP = "com.yajasmalhotra.ducking"
 
 
-def device(*args, session=None):
-    command = [CLI, "--intent", "Prepare the iOS keyboard in a cloud simulator", "device", *args]
-    if session:
-        command += ["--session-id", session]
-    result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE)
+def revyl(*args):
+    command = [CLI, "--intent", "Prepare the iOS keyboard in a cloud simulator", *args]
+    result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+    if result.stderr and (result.returncode or "Agents:" in result.stderr):
+        print(result.stderr, flush=True)
     if result.returncode:
         # Include the original refusal or failure notice for the operator.
         if result.stdout:
             print(result.stdout, flush=True)
         result.check_returncode()
     return result.stdout
+
+
+def device(*args, session=None):
+    return revyl("device", *args, *(["--session-id", session] if session else []))
+
+
+def preview_app():
+    config = json.loads(revyl("config", "show", "--json"))["configuration"]
+    app = config["build"]["profiles"]["preview"]["ios"]["app_id"]
+    if not app:
+        raise RuntimeError("Configure an iOS app for the Revyl preview build first")
+    return app
 
 
 def flatten(nodes):
@@ -79,6 +93,8 @@ class Simulator:
         self.action("tap", "--x", target[0], "--y", target[1])
 
     def setup(self):
+        # Fail early if a supplied simulator doesn't have the extension's host.
+        self.action("launch", APP)
         print("Checking the keyboard list in Settings", flush=True)
         self.action("launch", "com.apple.Preferences")
         time.sleep(2)
@@ -117,7 +133,8 @@ class Simulator:
             self.open_row("Ducking")
             time.sleep(2)
         result = json.loads(device("validation", "The Ducking app shows Practice and a QWERTY keyboard "
-                                  "with a word suggestion bar, a blank spacebar and no menu covering it.",
+                                  "with a four-square tools icon on the left of the suggestion bar, "
+                                  "a blank spacebar and no menu covering it.",
                                   "--json", session=self.session))
         if not result.get("success") or result.get("step_output", {}).get("validation_result") is not True:
             raise RuntimeError("Could not confirm the keyboard in Practice")
@@ -131,23 +148,45 @@ def main():
     parser.add_argument("--os-version")
     parser.add_argument("--build-version-id")
     parser.add_argument("--appearance", choices=["light", "dark"])
+    parser.add_argument("--interactive", action="store_true",
+                        help="Open the viewer once ready and release the new simulator on Return")
     args = parser.parse_args()
+    if args.interactive and args.session_id:
+        parser.error("--interactive only manages a new simulator")
     session = args.session_id
     if not session:
         flags = ["--platform", "ios", "--json", "--open=false"]
+        print("Starting a Revyl iPhone simulator", flush=True)
+        # A bare device start can return an empty iPhone even with a preview profile.
+        if not args.build_version_id:
+            flags.extend(["--app-id", preview_app()])
         for name, value in vars(args).items():
-            if value:
+            if name != "interactive" and value:
                 flags.extend(["--" + name.replace("_", "-"), value])
         started = json.loads(device("start", *flags))
+        for notice in ("billing_notice", "queue_notice"):
+            if started.get(notice):
+                print(started[notice], flush=True)
         session = started["session_id"]
-        print(started["viewer_url"], flush=True)
         print("Stop with revyl device stop -s " + session, flush=True)
+    release = not args.session_id
     try:
-        Simulator(session).setup()
-    except BaseException:
         if not args.session_id:
-            print(device("stop", session=session))
-        raise
+            print(started["viewer_url"], flush=True)
+        Simulator(session).setup()
+        if args.interactive:
+            viewer = started["viewer_url"]
+            url = urlsplit(viewer)
+            if url.scheme == "https" and url.hostname in ("app.revyl.ai", "app.revyl.com"):
+                webbrowser.open(viewer)
+            input("Press Return here to stop the Revyl iPhone when finished. ")
+        else:
+            release = False  # Noninteractive callers manage the ready session.
+    finally:
+        if release:
+            print("Releasing the Revyl iPhone", flush=True)
+            result = json.loads(device("stop", "--wait", "--json", session=session))
+            print("Simulator stopped" if result.get("stopped") else result)
 
 
 if __name__ == "__main__":

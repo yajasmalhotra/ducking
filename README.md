@@ -91,7 +91,9 @@ Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand
 
 ## Revyl iPhone setup
 
-With the Revyl CLI signed in and an iOS simulator build configured, run `python3 scripts/revyl-ready.py` to start an English-language cloud simulator. Pass `--build-version-id` to pin a build or `--session-id` to prepare a fresh simulator you already started. The helper enables Ducking in Settings without granting Full Access, skips calibration so tests start without invented touch data, focuses Practice, selects Ducking by name and checks for the keyboard. It prints the viewer link and the command to release the simulator. Stop it when finished to conserve minutes.
+On a Mac with the Revyl CLI signed in and an iOS simulator build configured, double-click [Open Ducking on Revyl.command](scripts/Open%20Ducking%20on%20Revyl.command). The launcher starts a fresh iPhone, enables the real keyboard through Settings, and opens the viewer when Ducking is selected in Practice. Sign in to Revyl in your browser if prompted. Return to Terminal and press Return to stop the simulator. Setup and testing use Revyl minutes.
+
+For automation, run `python3 scripts/revyl-ready.py` to start an English-language cloud simulator. Pass `--build-version-id` to pin a build or `--session-id` to prepare a fresh simulator you already started. The helper enables Ducking in Settings without granting Full Access, skips calibration so tests start without invented touch data, focuses Practice, selects Ducking by name and checks for the keyboard. It prints the viewer link and the command to release the simulator. Stop it when finished to conserve minutes.
 
 The helper runs after iOS boots. Starting a bare Revyl session directly skips it. Use real key taps and drags to test keyboard behavior. Direct text injection can bypass the extension’s text context.
 
