@@ -1867,6 +1867,35 @@ expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal s
 expect(!SwipeSensitivity.off.accepts(swipe,duration:0.29,midWord:false),"disable swipe")
 expect(SwipeSensitivity.high.accepts(drift,duration:0.04,midWord:false),"legacy sensitivity")
 do {
+    // A clipped W to E in 90 ms is too short for the distance check alone.
+    let we = [1.675,1.740,1.8375,2.065,2.286,2.325].map { Point($0,0.5) }
+    let times = [0.010,0.030,0.050,0.070]
+    func contact(_ path:[Point],_ samples:[Double], mode:SwipeSensitivity = .balanced,
+                 midWord:Bool = false, overlap:Bool = false, timed:Bool = true) -> Bool {
+        var motion = SwipeMotion()
+        for (point,t) in zip(path.dropFirst().dropLast(),samples) {
+            motion.observe(start:path[0],point:point,at:t)
+        }
+        return mode.accepts(path,duration:0.090,midWord:midWord,rollover:overlap,
+                            movingFor:motion.movingTime(until:0.090),times:timed ? motion.times : [])
+    }
+    expect(contact(we,times) && !contact(we,times,timed:false),"recover a short braking swipe using sample times")
+    expect(expanded.swipe(we).first == "we","clipped W to E decodes to we")
+    expect(!contact(we,times,midWord:true) && !contact(we,times,overlap:true),"keep tap protections during typing")
+    expect(!contact(we,times,mode:.low) && !contact(we,times,mode:.off),"only Balanced rescues a short stroke")
+    let slip = [1.5,1.56,1.5,1.9,2.3,2.7,3.1,3.5].map { Point($0,0.5) }
+    let late = [0.030,0.040,0.050,0.060,0.070,0.080]
+    expect(!contact(slip,late) && contact(slip,late,timed:false),"a W that slides to R at lift stays W")
+    expect(contact(slip,late,mode:.high),"high sensitivity keeps its original threshold")
+    for invalid in [[0.01,0.03], [0.01,0.03,0.03,0.07], [0.01,0.03,0.02,0.07],
+                    [0.01,0.03,0.05,0.09], [0.01,0.03,Double.nan,0.07]] {
+        expect(SwipeIntent.phases(we,times:invalid,duration:0.09) == nil,"ignore invalid sample times")
+    }
+    var bounded = SwipeMotion()
+    for i in 1...500 { bounded.observe(start:we[0],point:we[2],at:Double(i)/1000) }
+    expect(bounded.times.count == 40,"bound timing storage on long gestures")
+}
+do {
     // Same H and I, same 50 ms contact, different motion at lift.
     let sweep = [0.0,0.08,0.32,0.68,0.92,1.0].map { Point(6+1.5*$0,1.5-$0) }
     let slip = [0.0,0.02,0.04,0.10,0.40,1.0].map { Point(6+1.5*$0,1.5-$0) }
@@ -1877,7 +1906,7 @@ do {
             motion.observe(start:path[0],point:path[i],at:duration*Double(i)/Double(path.count-1))
         }
         return mode.accepts(path,duration:duration,midWord:midWord,rollover:overlap,
-                            movingFor:motion.movingTime(until:duration))
+                            movingFor:motion.movingTime(until:duration),times:motion.times)
     }
     expect(fast(sweep),"braking at I can complete a fast swipe")
     expect(expanded.swipe(sweep,after:"say",phrasePrefix:["say"]).first == "hi","fast H to I after say")
@@ -1901,7 +1930,7 @@ do {
             let t = delay+(0.18-delay)*Double(i)/Double(path.count-1)
             motion.observe(start:path[0],point:path[i],at:t)
         }
-        return mode.accepts(path,duration:0.18,midWord:false,movingFor:motion.movingTime(until:0.18))
+        return mode.accepts(path,duration:0.18,midWord:false,movingFor:motion.movingTime(until:0.18),times:motion.times)
     }
     // The OS may withhold stationary samples before a release slip.
     // Moving for 48 ms cleared the legacy cutoff even after a long hold.

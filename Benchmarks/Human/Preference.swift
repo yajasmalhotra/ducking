@@ -49,7 +49,7 @@ import Foundation
                 path.append(p)
             }
             let ok = SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:false,
-                movingFor:motion.movingTime(until:duration))
+                movingFor:motion.movingTime(until:duration),times:motion.times)
             let start = DispatchTime.now().uptimeNanoseconds
             let choices = ok ? model.swipe(path,after:prefix.last ?? "",habits:history,phrasePrefix:prefix) : []
             if ok { times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6) }

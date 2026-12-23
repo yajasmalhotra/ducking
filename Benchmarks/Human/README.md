@@ -985,3 +985,42 @@ done
 ```
 
 For the development versions of the paired and reverse sets remove `--check`. For the balanced development set substitute `short.py dev` for `short.py check`. Compare columns two and four of corresponding gesture rows for first choices and use field five for alternatives.
+
+## Timing within a swipe
+
+Build 43 uses up to 40 interior timestamps per contact. After the same one-point filter as the keyboard, the model measures progress at seven intervals and how the thumb accelerates and brakes. Only Balanced uses the score. Incomplete or non-increasing timestamps fall back to the earlier checks. The weights train on simulated motion. Use NumPy and an absolute temporary directory from the repository root.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+d=$(mktemp -d)
+swiftc -O -D DUCKING_TRAIN_PHASE Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/features"
+python3 Training/phase.py --simulate | "$d/features" | python3 Training/phase.py > "$d/weights.swift"
+grep -A10 'private static let phaseBias' Engine/Personal.swift | diff - "$d/weights.swift"
+```
+
+Compile historical comparisons with the replay sources from the same revision as each engine. Build 42 predates the timestamp array. Both versions use the same language resources.
+
+```sh
+mkdir -p "$d/build42"
+git archive 17ce951 Engine Benchmarks/Human | tar -x -C "$d/build42"
+for name in Intent ActivationTiming; do
+    swiftc -O "$d"/build42/Engine/*.swift "$d/build42/Benchmarks/Human/$name.swift" -o "$d/old-$name"
+    swiftc -O Engine/*.swift "Benchmarks/Human/$name.swift" -o "$d/new-$name"
+done
+python3 Benchmarks/Human/fast.py --seed 729691 > "$d/fast.tsv"
+python3 Benchmarks/Human/fast.py --seed 729691 --still > "$d/still.tsv"
+python3 Benchmarks/Human/release.py --seed 133157 > "$d/pairs.tsv"
+python3 Benchmarks/Human/fast.py --seed 805393 > "$d/last.tsv"
+python3 Benchmarks/Human/modern.py > "$d/modern.tsv"
+python3 Benchmarks/Human/pair_context.py > "$d/context.tsv"
+python3 Benchmarks/Human/pair_context.py --seed 5340490 > "$d/repeat.tsv"
+for version in old new; do
+    for set in fast still pairs last modern context repeat; do
+        "$d/$version-Intent" --rows --top-three < "$d/$set.tsv" > "$d/$version-$set.log"
+        grep ' total ' "$d/$version-$set.log"
+    done
+    "$d/$version-ActivationTiming" < "$d/last.tsv"
+done
+```
+
+Use the default fast seed and release seeds 665210 and 324842 to repeat development checks. The still variant reuses the intended gestures and drops motion before the slip. Count its negative cases separately. The timing harness uses unfiltered events for both engines. For the four public motion files in [Reading key sequences](#reading-key-sequences), use `awk -F '\t' '$3 >= 0.040 && $3 <= 0.270'` on each input and replay each filtered file with both Intent binaries. Check for changes in the accepted flag and top prediction on corresponding rows. Public traces informed the final thresholds and cannot serve as a blind test.

@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 43 · Fast swipes and slips at lift
+
+Balanced now checks whether your thumb moved early and slowed near the next key. A short W to E can register as “we” even when the stroke covers less than one key. When the finger barely moves initially and accelerates just before lift, a tap can stay a tap. The eight-unit model uses up to 40 timestamps from the current contact, which are cleared at lift or cancellation. It trained on 71,429 synthetic contacts, including 37,667 deliberate swipes. Low, High, Off, overlapping thumbs and taps inside a word keep their earlier behavior.
+
+[Replay instructions](Human/README.md#timing-within-a-swipe) compare 17ce951 with Build 43. Each trial pairs a prompted swipe with a tap that slips to the same endpoint in the same time. The first column of counts includes gestures missed entirely. Fewer accidental swipes is better. The last column removes the early jitter from the slips.
+
+| Simulation | Pairs | Correct first words, 42 → 43 | Accidental swipes, 42 → 43 | Accidental swipes without jitter |
+| --- | ---: | ---: | ---: | ---: |
+| Fast, development | 3,200 | 2,779 → 2,898 | 441 → 410 | 803 → 779 |
+| Fast, seed 805393 | 3,200 | 2,802 → 2,915 | 485 → 447 | 839 → 816 |
+| Fast, fresh seed 729691 | 3,200 | 2,804 → 2,918 | 473 → 449 | 817 → 789 |
+| Longer, development | 2,000 | 1,973 → 1,999 | 66 → 20 | 84 → 82 |
+| Longer, seed 324842 | 2,000 | 1,972 → 1,996 | 67 → 16 | 86 → 79 |
+| Longer, fresh seed 133157 | 2,000 | 1,972 → 1,992 | 55 → 19 | — |
+
+The fresh seeds were generated after tuning. They use familiar generators. On the fresh fast set, “we” improved from 140 to 176 out of 200, “as” from 149 to 175 and “ok” from 158 to 185. “ig” stayed at 192. Missing early events still make a fast slip difficult to identify. The modern vocabulary set gained two first choices (4,661 → 4,663 of 5,376). The two context runs gained 12 and seven (3,470 → 3,482 and 3,455 → 3,462 of 3,840 each).
+
+The public FUTO comparison includes all contacts lasting 40–270 ms from the four replay files. All outputs matched Build 42 across 12,188 word gestures and 1,039 single-letter prompts. An earlier candidate lost 25 correct development swipes. A later version missed “as” in the test file. Both informed the final limits. These replays demonstrate preservation on known inputs. They provide no evidence of an accuracy gain for real users.
+
+Two runs of the isolated motion tracker and activation decision on the Mac took 147–162 ns per contact in Build 42 and 526–583 ns in Build 43 (medians, with builds running). This excludes word ranking, the UI and haptic latency.
+
+Swift editing, regression and audio checks passed. Both iOS Release builds and the Mac preview passed signature verification. A clone of the configured iPhone simulator passed all 24 expected text comparisons in the host UI test. The original simulator opened Practice with Ducking selected after updating. No physical iPhone measurements were taken.
+
 ## Build 42 · Context for two-letter swipes
 
 One ambiguous stroke now gives “what if” at the start of a sentence, “I know what it” in the middle, and “yeah ig” in a reply. A ten-unit on-device model combines the motion score, the two preceding words and counts for common two-letter continuations. It distinguishes openings from longer phrases. When the words share the same last key, the starting position has to be close for context to change the answer. Saved two-letter words get priority on a close, same-start swipe that lands clearly nearer the saved last letter. Tests repeat the stroke with different contexts, punctuation and a personal “IG”, then check a direct swipe for “if”.

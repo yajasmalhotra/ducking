@@ -30,7 +30,11 @@ import Foundation
                 }
                 path.append(point)
             }
-            #if DUCKING_TRAIN_FAST
+            #if DUCKING_TRAIN_PHASE
+            if let x = SwipeIntent.phases(path,times:motion.times,duration:duration) {
+                print(kind,x.map { String($0) }.joined(separator:" "))
+            }
+            #elseif DUCKING_TRAIN_FAST
             let moving = motion.movingTime(until:duration)
             if path.count >= 4, duration > 0, moving > 0,
                let a = path.first, let b = path.last, a.distance(b) >= 0.50 {
@@ -51,7 +55,7 @@ import Foundation
                 rollover:kind == "overlap")
             #else
             let ok = SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:kind == "midword",
-                rollover:kind == "overlap",movingFor:motion.movingTime(until:duration))
+                rollover:kind == "overlap",movingFor:motion.movingTime(until:duration),times:motion.times)
             #endif
             let isSwipe = kind == "gesture" || kind == "short" || kind == "turn" || kind == "phrase"
             var guess = "_"

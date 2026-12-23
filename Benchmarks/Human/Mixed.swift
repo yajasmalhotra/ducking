@@ -41,7 +41,7 @@ import Foundation
             }
             total += 1
             guard SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:false,
-                  movingFor:motion.movingTime(until:duration)) else { rejected += 1; continue }
+                  movingFor:motion.movingTime(until:duration),times:motion.times) else { rejected += 1; continue }
             editor.endSession()
             text = prefix.isEmpty ? "" : prefix+" "
             editor.refresh(external:true)

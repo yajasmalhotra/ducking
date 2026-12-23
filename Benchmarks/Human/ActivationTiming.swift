@@ -22,7 +22,7 @@ import Foundation
                     for i in 1..<(path.count-1) {
                         motion.observe(start:path[0],point:path[i],at:times[i])
                     }
-                    let ok = SwipeSensitivity.balanced.accepts(path,duration:d,midWord:mid,rollover:roll,movingFor:motion.movingTime(until:d))
+                    let ok = SwipeSensitivity.balanced.accepts(path,duration:d,midWord:mid,rollover:roll,movingFor:motion.movingTime(until:d),times:motion.times)
                     if ok {checksum += 1}
                 }
             }
