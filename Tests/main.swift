@@ -542,6 +542,41 @@ expect(expanded.swipe(ambiguous,after:"very").first == "good","context resolves 
 expect(expanded.swipe(Layout.path("food"),after:"very").first == "food","precise swipe beats context")
 expect(expanded.swipe(Layout.path("finna")).first == "finna","swipe slang")
 expect(expanded.swipe(Layout.path("github")).first == "GitHub","swipe tech term")
+// A phrase makes an initialism eligible. It still needs the right motion.
+do {
+    func readings(_ phrase:String,_ word:String) -> [String] {
+        let cue = phrase.split(separator:" ").map(String.init)
+        let path = Predictor.sample(VisitRanker.path(word))
+        return expanded.swipe(path,after:cue.last ?? "",phrasePrefix:cue)
+    }
+    for (cue,term) in [("configure","MCP"),("install the","SDK"),("write a","SQL"),
+                       ("parse the","JSON"),("local","LLM"),("merge the","PR"),
+                       ("open your","IDE"),("redesign the","UI"),("scan a","QR")] {
+        let choices = readings(cue,term.lowercased())
+        expect(choices.contains(term),"offer \(term) after \(cue): \(choices)")
+    }
+    for (cue,word) in [("generative","so"),("merge the","changes"),("open your","eyes"),
+                       ("a new","hi"),("local","news"),("scan the","room"),
+                       ("configure","map"),("write a","book"),("parse the","file")] {
+        let choices = readings(cue,word)
+        expect(choices.first == word,"keep \(word) after \(cue): \(choices)")
+    }
+    expect(readings("","mcp").first != "MCP","no technical preference without a cue")
+    expect(readings("an","mcp").first != "MCP","an article alone cannot force MCP")
+    expect(expanded.suggest("",after:"the",phrasePrefix:["merge","the"]).contains("PR"),
+           "predict canonical PR from two words")
+    expect(!expanded.suggest("",after:"the",phrasePrefix:["the"]).contains("PR"),
+           "do not suggest PR after an article alone")
+    expect(expanded.suggest("mc",after:"configure").contains("MCP"),"complete an initialism")
+    expect(expanded.suggest("ig",after:"configure") == ["ig"],"preserve literal texting shortcuts")
+    expect(expanded.suggest("MCP",after:"configure") == ["MCP"],"leave explicit casing intact")
+    for term in ["worldschooling","runcation","chatfishing","dogfishing","sideloading","searchless",
+                 "bragawatts","dusking","slopper","VLM","GRPO","vLLM","RAMageddon"] {
+        expect(expanded.recognizes(term),"recognize \(term)")
+        expect(expanded.correction(term,after:"the",taps:[],profile:TouchProfile()) == nil,
+               "no automatic replacement of \(term)")
+    }
+}
 let suite = "DuckingTests."+UUID().uuidString
 let prefs = UserDefaults(suiteName:suite)!
 func fresh() -> Typing {
@@ -555,6 +590,27 @@ func fresh() -> Typing {
     let until = Date().addingTimeInterval(5)
     while t.options.isEmpty && Date() < until { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
     return t
+}
+do {
+    let editor = fresh()
+    for key in "write a sq" { editor.tap(String(key)) }
+    expect(editor.displayedOptions.contains("SQL") && text == "write a sq","offer a two-word technical completion")
+    editor.choose("SQL")
+    expect(text == "write a SQL ","keep selected capitalization")
+    editor.endSession()
+    text = "configure. "
+    editor.refresh(external:true)
+    editor.swipe(Predictor.sample(Layout.path("mcp")),fallback:"m")
+    expect(text != "configure. MCP ","do not reach across sentence boundaries")
+    editor.endSession()
+    text = "merge the "
+    editor.refresh(external:true)
+    var saved = Preferences()
+    saved.add("Pr")
+    editor.apply(saved)
+    editor.swipe(Predictor.sample(Layout.path("pr")),fallback:"p")
+    expect(!editor.options.contains("PR"),"keep the personal dictionary spelling")
+    editor.resetPreferences()
 }
 let learner = fresh()
 let grid = TapGrid(width:40,height:51)

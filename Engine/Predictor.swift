@@ -438,7 +438,9 @@ final class Predictor {
         if common.contains(word) { return 0.24 }
         if word.utf8.count >= 4, let term = terms[word] {
             // Unfamiliar acronyms make poor suggestions for short paths.
-            if word.utf8.count == 4 && term.allSatisfy({ $0.isUppercase }) { return 0 }
+            // A lowercase vendor prefix (e.g. vLLM) still precedes an
+            // initialism. Keep plural forms such as APIs available.
+            if word.utf8.count == 4 && term.dropFirst().allSatisfy({ $0.isUppercase }) { return 0 }
             return 0.15
         }
         return 0
@@ -488,6 +490,9 @@ final class Predictor {
         hydration break. hydration breaks. ghost job. ghost jobs. scroll fatigue
         clipping economy. dead internet theory. weather whiplash. engagement pod
         ultraprocessed time. global weirding. postliterate society. friendslop games
+        agentic commerce. predictive shopping. searchless retail. annoyance economy
+        tool sprawl. shadow ai. vibe revenue. clip farming. nuisance streamer
+        burnout blocking. functional freeze. competence hangover. bedtime stacking
         agentic workflows. coding agent. model context protocol. large language model
         context compaction. context window. tool calling. reasoning model
         try vibe coding. agent orchestration. evaluation harness
@@ -573,6 +578,54 @@ final class Predictor {
         guard let result = Self.completions[key],
               !result.split(separator:" ").contains(where:{ personal[$0.lowercased()] != nil }) else { return nil }
         return result
+    }
+
+    // These are retrieval cues, not replacements. Even a strong cue needs
+    // a matching stroke. Broad cues can expose an alternative only.
+    private static let acronymCues: [String:[String]] = [
+        "generative":["ai"], "responsible":["ai"], "applied":["ai","ml"],
+        "frontier":["ai"], "multimodal":["ai","llm"], "openai":["api","sdk","cli"],
+        "anthropic":["api","sdk"], "claude":["api","cli"], "codex":["cli","sdk"],
+        "local":["llm","ai"], "hosted":["llm"], "smaller":["llm"],
+        "train an":["llm"], "run an":["llm"], "running an":["llm"],
+        "query an":["llm","api"], "call an":["api","llm"], "call the":["api"],
+        "open an":["api","ide"], "public":["api"], "rest":["api"], "graphql":["api"],
+        "external":["api","gpu"], "private":["api"], "internal":["api"],
+        "install the":["sdk","cli"], "installing the":["sdk","cli"],
+        "update the":["sdk","cli","ui"], "configure":["mcp","dns","ssh","sso"],
+        "add an":["mcp","api"], "use an":["mcp","llm","api","ide","sdk"],
+        "set up":["mcp","dns","ssh","sso"], "enable":["mcp","ssh","sso","mfa"],
+        "merge":["pr"], "merge the":["pr"], "merge my":["pr"], "merged the":["pr"],
+        "review the":["pr","ui"], "review my":["pr"], "open a":["pr","pdf"],
+        "create a":["pr","pdf"], "submit a":["pr"],
+        "dedicated":["gpu"], "integrated":["gpu"], "nvidia":["gpu"],
+        "amd":["gpu","cpu"], "intel":["cpu","gpu"], "apple silicon":["gpu","cpu"],
+        "redesign the":["ui","ux"], "improve the":["ux","ui"],
+        "design the":["ui"], "new":["ui","gpu"], "better":["ux","ui"],
+        "scan the":["qr"], "scan a":["qr"], "scanning a":["qr"],
+        "copy the":["url"], "paste the":["url","json"], "shorten the":["url"],
+        "as a":["pdf","png","csv"], "as an":["svg"], "save a":["pdf"],
+        "export to":["pdf","csv","json"], "convert to":["pdf","json","csv"],
+        "attach a":["pdf"], "connect to":["vpn"], "using a":["vpn","gpu"],
+        "write a":["sql"], "run the":["sql","cli"], "execute a":["sql"],
+        "valid":["json","html","url"], "parse":["json","html","csv"],
+        "parse the":["json","html","csv"], "raw":["json","html"], "nested":["json"],
+        "open your":["ide"], "in my":["ide"], "in your":["ide"],
+        "ios":["sdk","ui","api"], "android":["sdk","ui"], "using":["ai","ml"],
+        "vector":["db"], "an existing":["pr","api","mcp"]
+    ]
+    private static let weakCues: [String:[String]] = [
+        "an":["llm","mcp","ide","api","sdk"], "your":["ide","vpn"],
+        "the":["ui","api","cpu","gpu"], "a":["qr","vpn","pr"],
+        "on":["ios"], "for":["ios"]
+    ]
+    private static func initialisms(after prev:String,prefix:[String]) -> (words:[String], weak:Bool)? {
+        if prefix.count >= 2, let matches = acronymCues[prefix.suffix(2).joined(separator:" ").lowercased()] {
+            return (matches,false)
+        }
+        if let matches = acronymCues[prev] { return (matches,false) }
+        if let matches = weakCues[prev] { return (matches,true) }
+        return nil
     }
 
     private func conversation(_ previous:String, prefix:[String]) -> [String:Double] {
@@ -1663,6 +1716,56 @@ final class Predictor {
             }
         }
         #endif
+        // Compare the candidate with the actual decoder winner before
+        // personal corrections. Keep nonmatching terms out of the search.
+        if preferCommon, let lead = best.first, points.count >= 2, length <= 23,
+           personal[lead.text] == nil, learned.isEmpty,
+           let cue = Self.initialisms(after:prev,prefix:phrasePrefix) {
+            var winner: (word:String,score:Double,promote:Bool)?
+            lazy var original = VisitRanker.path(lead.text)
+            func shapeEvidence(_ keys:[Point]) -> [Double] {
+                let fit = Self.flexibleFit(trail,keys:keys)
+                let values = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
+                return values+[GestureRanker.score(values)]
+            }
+            lazy var incumbent = shapeEvidence(original)
+            for word in cue.words where lead.text != word && terms[word] != nil && personal[word] == nil {
+                guard let start = word.first, let end = word.last,
+                      let first = Layout.centers[start], let last = Layout.centers[end],
+                      a.distance(first) <= 1.3, b.distance(last) <= 1.35 else { continue }
+                let path = VisitRanker.path(word)
+                guard path.count >= 2, original.count >= 2, original != path else { continue }
+                let x = shapeEvidence(path) + incumbent + [Double(min(60,points.count)),deviation]
+                #if DUCKING_TRAIN_INITIALS
+                print("initial",word,lead.text,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                guard let confidence = language?.initials?.score(x) else { continue }
+                // A straight two-key stroke may run through another letter
+                // on the same row, e.g. P to R also passes O in "poor".
+                let direct = path.count == 2 && straight > 0.8 &&
+                    max(a.distance(first),b.distance(last)) < 0.44
+                let score = direct ? max(2,confidence) : confidence
+                guard score > (winner?.score ?? (cue.weak ? 1.0 : -0.8)) else { continue }
+                // Do not promote a technical initialism over a short word
+                // at a shared edge without a clear lift on the intended key.
+                let uncertain = path.count == 2 && original.count == 2 &&
+                    start == lead.text.first && b.distance(last) >= 0.5
+                let protected = common.contains(word) || habits?.frequent(lead.text) == true
+                let threshold = protected || (exact && !direct) ? 3.5 :
+                    (Self.shorthand.contains(lead.text) ? 2.5 : 1.55)
+                winner = (word,score,!cue.weak && !uncertain && score > threshold)
+                #endif
+            }
+            if let winner {
+                let promote = winner.promote
+                if promote || !best.prefix(3).contains(where: { $0.text == winner.word }) {
+                    best.removeAll { $0.text == winner.word }
+                    let gap = best.count > 1 ? min(0.55,(best[1].score-lead.score)/2) : 0.55
+                    let hit = (winner.word,lead.score + (promote ? -0.1 : gap),log(12.0))
+                    best.insert(hit,at:promote ? 0 : 1)
+                }
+            }
+        }
         // Personal usage only settles close calls. Keep explicit corrections
         // stronger and never promote a word with a distant gesture.
         if let habits, habits.hasHistory, let lead = best.first {
@@ -1745,7 +1848,8 @@ final class Predictor {
                 guard hit.score-lead.score > 0.74, hit.text.utf8.count <= 4,
                       personal[hit.text] == nil, !Self.shorthand.contains(hit.text),
                       !known.contains(hit.text), let term = terms[hit.text],
-                      term.allSatisfy({ $0.isUppercase }) else { return false }
+                      (term.count == 4 || term.first?.isUppercase == true),
+                      term.dropFirst().allSatisfy({ $0.isUppercase }) else { return false }
                 return (habits?.bonus(hit.text,after:phrasePrefix) ?? 0) == 0 &&
                        match(hit.text) == nil
             }
@@ -2074,7 +2178,17 @@ final class Predictor {
         }
         for (word,prior) in language.candidates { offer(word,prior:prior) }
         for word in chat.keys where language.candidates[word] == nil { offer(word,prior:-6.8) }
-        return best.map { known.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text }
+        var words = best.map { known.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text }
+        // Use one slot at most, and only for an explicit cue. A general
+        // article or verb by itself should not advertise technical terms.
+        if let cue = Self.initialisms(after:prev,prefix:prefix), !cue.weak,
+           let first = cue.words.first, personal[first] == nil,
+           let term = terms[first], !words.contains(term),
+           (prefix.count >= 2 && Self.acronymCues[prefix.suffix(2).joined(separator:" ").lowercased()] != nil)
+               || ["generative","codex","configure","multimodal","rest"].contains(prev) {
+            words = Array(words.prefix(2))+[term]
+        }
+        return words
     }
 
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = []) -> [String] {
@@ -2105,6 +2219,12 @@ final class Predictor {
         }
         suggestions = suggestions.map { known.contains($0) ? $0 : terms[$0] ?? $0 }
         if exact && !suggestions.contains(s) { suggestions.insert(input,at:0) }
+        if (2...3).contains(chars.count), let cue = Self.initialisms(after:previous.lowercased(),prefix:phrasePrefix),
+           !cue.weak, let key = cue.words.first(where:{ $0 != s && $0.hasPrefix(s) && personal[$0] == nil }),
+           let term = terms[key] {
+            suggestions.removeAll { $0 == term }
+            suggestions.insert(term,at:exact ? min(1,suggestions.count) : 0)
+        }
         if let canonical = terms[s], canonical != input, !suggestions.contains(canonical) {
             suggestions.insert(canonical,at:min(1,suggestions.count))
         }
@@ -2859,7 +2979,7 @@ private final class SwipeLanguage {
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
-        let recovery, phrasing, detail, preference, diagonal: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2871,7 +2991,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
-    let recovery, phrasing, detail, preference, diagonal: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2904,6 +3024,7 @@ private final class SwipeLanguage {
         detail = p.detail
         preference = p.preference
         diagonal = p.diagonal
+        initials = p.initials
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }

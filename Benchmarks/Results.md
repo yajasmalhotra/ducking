@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 35 · Initialisms in context
+
+After “merge the”, a P → R swipe passes over O. Ducking now compares “PR” with ordinary words that fit that motion. A specific phrase and a matching stroke can put the initialism first. A broad cue like “an” can only add an alternative. The 12-unit network adds 18,208 bytes to the bundled context file. Training used 10,679 comparisons from 17,400 simulated gestures, with 3,747 positive examples.
+
+| [Paired replay](Human/README.md#contextual-initialisms) | Trials | First, 34 → 35 | Top three, 34 → 35 |
+| --- | ---: | ---: | ---: |
+| Initialisms with cues, development | 2,000 | 878 → 1,609 | 929 → 1,925 |
+| Initialisms with cues, second seed | 2,000 | 879 → 1,593 | 920 → 1,923 |
+| Everyday completions, second seed | 2,000 | 1,916 → 1,916 | 1,984 → 1,984 |
+| Similar paths, second seed | 2,000 | 1,667 → 1,666 | 1,867 → 1,867 |
+| Same initialisms without cues, second seed | 2,000 | 880 → 880 | 924 → 924 |
+| After four uses of a phrase, second seed | 2,000 | 1,829 → 1,829 | 1,877 → 1,877 |
+| Recorded development gestures after cues | 5,947 | 5,072 → 5,072 | 5,342 → 5,342 |
+| Recorded test gestures after cues | 5,517 | 4,656 → 4,656 | 4,936 → 4,935 |
+| Vocabulary additions | 640 | 72 → 577 | 79 → 590 |
+| Ordinary spelling controls | 640 | 490 → 543 | 537 → 602 |
+
+The second seed changes motion across the same 40 prompts. One “us” became “UX” after “improve the”. Development controls also lost three top-three hits for similar paths. The public FUTO rows measure side effects on ordinary words. The vocabulary sample covers 16 selected phrases and helped tune the 47 dictionary additions. Neither simulation measures accuracy on a person's own acronym swipes.
+
+Four alternating optimized Mac replays per build on the 8,000 second-seed gestures gave median p50/p95 times of 0.268/0.887 ms for Build 34 and 0.266/0.878 ms for Build 35. Median peak process footprint was 20.4 and 20.1 MB respectively. Earlier runs during simulator startup varied substantially. These are decoder timings and whole replay process footprints on this Mac. Phone latency and extension memory need separate measurement.
+
+The signed iOS build and simulator build passed. A separate host app on the simulator checked taps, drags, uppercase “PR” insertion, “yeah ig”, “what if” and the “go too far” repair. The two-letter suite still got 1,483 of 1,500 first choices and all 1,500 in the top three.
+
 ## Build 34 · When two spellings trace the same keys
 
 The next word can distinguish **to/too**, **feel/fell**, **meet/met**, **of/off** and **good/god**. The first choice is unchanged. A matching suggestion takes one tap to apply. The 160 earlier simulated “go too far” inputs all initially read “go to far”. Build 34 offered “too far” before and after Space in all 160. Replay accepted each one after Space and verified the resulting text. In 160 “go to work” controls, both builds got 158 right with no incorrect offers. The other two swipes produced “gl”.

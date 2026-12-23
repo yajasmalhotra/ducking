@@ -74,6 +74,16 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(before,"go to far")
         point(216,634).tap() // Highlighted suggestion before Space
         check("go too far")
+        // P → R runs through O. "Merge the" supplies the missing
+        // context, and the inserted initialism must keep its casing.
+        for (x,y) in [(350.0,797.0),(111,684),(155,684),(220,740),(111,684),(222,852),
+                      (198,684),(263,740),(111,684),(222,852)] {
+            point(x,y).tap()
+        }
+        drag(418,684,155,684,1250)
+        let result = (field.value as? String ?? "").trimmingCharacters(in:.whitespaces)
+        XCTAssertTrue(result.hasSuffix(" PR"), "Expected uppercase PR, received "+result)
+        check("merge the pr")
         // Off-center starts and lifts near the M/N and F/G boundaries.
         // At this width N and M are centered on 307 and 350. Release
         // on opposite sides of the shared boundary around x = 328.

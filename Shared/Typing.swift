@@ -292,8 +292,15 @@ final class Typing: ObservableObject {
             }
         }
         if Predictor.protectedCase(partial) { options = [partial]; return }
-        let prefix = partial.isEmpty ? Self.swipeContext(text) : []
-        options = model?.suggest(partial,after:partial.isEmpty ? prefix.last ?? "" : prev,phrasePrefix:prefix).map {
+        // Two tapped cue words can disambiguate a short completion.
+        // Honor sentence boundaries even when the host supplies text.
+        let prefix: [String]
+        if partial.isEmpty { prefix = Self.swipeContext(text) }
+        else if (2...3).contains(partial.utf8.count) {
+            prefix = Self.swipeContext(String(text.suffix(96).dropLast(partial.count)))
+        } else { prefix = [] }
+        let cue = partial.isEmpty || (2...3).contains(partial.utf8.count) ? prefix.last ?? "" : prev
+        options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
         if partial.isEmpty, !capsLock, let completion = model?.continuation(after:text) {

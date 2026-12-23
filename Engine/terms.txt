@@ -1,5 +1,6 @@
 'bout
 1Password
+A2A
 aaj
 abhi
 accessibility
@@ -51,6 +52,7 @@ ARR
 articles
 ASAP
 ASI
+ASR
 assistant
 assistants
 Astra
@@ -140,6 +142,8 @@ bots
 botslop
 bout
 boutta
+BPE
+bragawatts
 brain
 brainrot
 brainrots
@@ -191,6 +195,7 @@ channels
 chargers
 chatbot
 chatbots
+chatfishing
 ChatGPT
 chats
 checkpointing
@@ -198,6 +203,7 @@ cheers
 chile
 chillin
 chopped
+choremancing
 CIA
 CIO
 CISO
@@ -275,6 +281,7 @@ dal
 datacenter
 datacenters
 dawg
+DB
 deadass
 deadline
 deadlines
@@ -330,6 +337,7 @@ DNS
 Docker
 docs
 doesn't
+dogfishing
 doin
 DOM
 don't
@@ -354,12 +362,17 @@ drafts
 drip
 drivers
 DTC
+duanju
 duck
 Ducking
 dude
 dudes
+dune
+dunes
 dunno
+dusking
 dw
+E2E
 earbuds
 EarPods
 EDT
@@ -440,6 +453,7 @@ fleek
 flex
 flights
 fo
+FOBO
 followers
 FOMO
 fonts
@@ -523,6 +537,7 @@ groceries
 Grok
 groupchat
 groupchats
+GRPO
 GST
 GT
 gtfo
@@ -681,11 +696,13 @@ KPI
 KPIs
 Kubernetes
 kuch
+KV
 kya
 kyun
 l8r
 LA
 labubu
+Labubus
 lagging
 laggy
 LangGraph
@@ -737,6 +754,7 @@ lotta
 low-key
 lowkey
 LSAT
+LSP
 LTE
 LTV
 Lyft
@@ -767,6 +785,7 @@ merged
 meri
 messages
 Meta
+meteorosensitive
 mewing
 MFA
 mhm
@@ -787,6 +806,7 @@ mmhm
 MMS
 mod
 mods
+MoE
 mog
 mogged
 mogger
@@ -809,6 +829,7 @@ mujhe
 multiagent
 multimodal
 multimodality
+multimodally
 multimodel
 Mumbai
 mustn't
@@ -988,6 +1009,7 @@ PyTorch
 QA
 QR
 quantization
+quantized
 RAG
 ragebait
 ragebaited
@@ -998,6 +1020,7 @@ raha
 rahe
 rahi
 RAM
+RAMageddon
 ratio
 ratioed
 Raycast
@@ -1051,6 +1074,7 @@ rizz
 rizzler
 rizzlers
 RLHF
+RLVR
 RN
 RNA
 roadmap
@@ -1064,10 +1088,13 @@ romantasy
 roommates
 rot
 roti
+RPC
 RPE
 RSVP
 runbook
 runbooks
+runcation
+runcations
 runnin
 runtime
 Rust
@@ -1098,6 +1125,7 @@ scrolling
 scrolls
 SDK
 SDKs
+searchless
 Seattle
 selfie
 selfies
@@ -1123,6 +1151,9 @@ shouldn't
 shukriya
 sick
 sideeye
+sideload
+sideloaded
+sideloading
 sidequest
 sidequests
 signups
@@ -1137,12 +1168,16 @@ Slack
 slay
 slayed
 sleepmaxxing
+slipper
+slippers
 SLM
 slop
 slopaganda
 slopcore
 slopfest
 slopification
+slopper
+sloppers
 sloppost
 slopposting
 slopposts
@@ -1163,6 +1198,7 @@ socialmaxxing
 sooo
 soooo
 sorta
+SOTA
 soundbar
 soundbars
 soundbite
@@ -1197,6 +1233,7 @@ stores
 streamer
 streaming
 Stripe
+STT
 stuff
 subagent
 subagents
@@ -1213,15 +1250,18 @@ sumthing
 sup
 Supabase
 superintelligence
+supper
 sus
 SVG
 SVP
+SWE
 swicy
 SwiftUI
 swipe
 swipes
 swiping
 sycophancy
+sycophantic
 sync
 synced
 syncing
@@ -1304,6 +1344,7 @@ transformer
 transformers
 tryin
 tryna
+TTS
 TTYL
 ttyt
 tum
@@ -1383,6 +1424,9 @@ vid
 videos
 vids
 visionOS
+vLLM
+VLM
+VLMs
 voicemails
 voiceovers
 VoIP
@@ -1398,6 +1442,8 @@ wasn't
 wassup
 watchin
 watchOS
+watt
+watts
 Waymo
 wbu
 wdym
@@ -1429,6 +1475,7 @@ workslop
 workspaces
 worktree
 worktrees
+worldschooling
 would've
 woulda
 wouldn't

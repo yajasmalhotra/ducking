@@ -673,3 +673,30 @@ done | awk -F '\t' '$2 == "go" && ($1 == "to" || $1 == "too")' | "$d/mixed"
 ```
 
 Use the `--intent` files prepared above. For the Build 33 comparison extract `git archive 4dfdd44 Engine Shared | tar -x -C "$d/previous"` into an empty directory and compile the same runners against those files. Run both older binaries with that directory as the working directory to load its original resources. Each recorded comparison uses all qualifying adjacent pairs within that source. An optional `--rows` on the runner prints the actual predictions.
+
+## Contextual initialisms
+
+Use the temporary directory and motion files from “Tap and swipe intent” above. Python needs NumPy. The training set consists of simulated swipes for initialisms and their closest ordinary competitors. The Swift training flag reports the input features just before the learned comparison. The generator labels the comparison using the intended word. Training replaces only the initials network in the context file.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+swiftc -O -D DUCKING_TRAIN_INITIALS Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/train-initials"
+python3 Training/initials.py --simulate > "$d/initials.tsv"
+"$d/train-initials" --cold --rows < "$d/initials.tsv" > "$d/initials.log"
+python3 Training/initials.py --log "$d/initials.log" --context Engine/context.txt --output "$d/check-initials.txt"
+cmp Engine/context.txt "$d/check-initials.txt"
+
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/initials"
+python3 Benchmarks/Human/initials.py | "$d/initials" --cold
+python3 Benchmarks/Human/initials.py --check > "$d/initials-check.tsv"
+"$d/initials" --cold < "$d/initials-check.tsv"
+python3 Benchmarks/Human/initials.py --personal --check | "$d/initials"
+python3 Benchmarks/Human/initials.py --current | "$d/initials" --cold
+for set in dev-motion test-motion; do
+    python3 Benchmarks/Human/initials.py --recorded "$d/$set.tsv" | "$d/initials" --cold
+done
+```
+
+For Build 34, extract `git archive 9dde93f Engine` into an empty directory. Compile the same Preference.swift against that Engine and run the binary from the extracted directory so it loads the original resources. Use identical inputs generated with Build 35 for both runs. Add `--rows` to the replay command to compare individual predictions. Scoring ignores case. The host UI test checks uppercase insertion separately.
+
+The two seed sets vary motion for the same 40 prompts. The controls use everyday completions, words with similar paths and the identical initialism without a prefix. The personal run replaces the prefix with “testing my” and records four simulated uses per target before replay. The recorded subset keeps all public gesture rows whose prefix matches a cue, including broad cues. It measures unintended effects on ordinary typing.
