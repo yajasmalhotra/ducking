@@ -131,6 +131,7 @@ final class Typing: ObservableObject {
         cancelReview()
         lastSpace = -.infinity
         capsLock = false
+        shiftTime = -.infinity
         previousTime = -.infinity
         snapshot = nil
         options = []
@@ -169,7 +170,7 @@ final class Typing: ObservableObject {
     }
     func refresh(external: Bool = false) {
         let current = context()
-        if external && snapshot == current && predictions == lastPredictions { return }
+        if external && current != nil && snapshot == current && predictions == lastPredictions { return }
         lastPredictions = predictions
         cancelReview()
         if external { resetWord(); lastSpace = -.infinity }
@@ -178,13 +179,21 @@ final class Typing: ObservableObject {
         committed = false
         repair = nil
         lastPath.removeAll()
-        let text = current ?? ""
+        // A selection hides the editable prefix. Only a real empty string
+        // means the caret is at the beginning of an empty paragraph.
+        guard let text = current else {
+            if !shiftTime.isFinite { shift = capsLock }
+            replacing = ""
+            options = []
+            return
+        }
+        if external { shiftTime = -.infinity }
         let trimmed = text.trimmingCharacters(in:.whitespaces)
         shift = capsLock || capitalize && (trimmed.isEmpty || text.last == "\n" ||
             (text.last == " " && ".!?".contains(trimmed.last ?? " ")))
         let (prev,partial) = tokens(text)
         replacing = partial
-        guard predictions, current != nil else { options = []; return }
+        guard predictions else { options = []; return }
         if !personal.isEmpty {
             let token = String(text.reversed().prefix { $0.isLetter || $0.isNumber || "'’".contains($0) }.reversed())
             let prefix = Self.normalized(token)

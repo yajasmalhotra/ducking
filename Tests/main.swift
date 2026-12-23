@@ -68,6 +68,41 @@ print("Phrase checks complete. Failures:",failed)
 func expect(_ condition: Bool, _ note: String) {
     if !condition { failed += 1; print("FAIL",note) }
 }
+// The iOS proxy returns nil while a word is selected, including at
+// the start of the document. An empty prefix means an actual caret.
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var prefix:String? = ""
+    editor.context = { prefix }
+    editor.insert = { prefix = (prefix ?? "") + $0 }
+    for before in ["", "some ", "Done. "] {
+        prefix = before
+        editor.refresh()
+        expect(editor.shift == (before != "some "),"caret capitalization")
+        prefix = nil
+        editor.refresh(external:true)
+        expect(!editor.shift && editor.options.isEmpty,"word selection stays lowercase")
+        editor.tap("a")
+        expect(prefix == "a","lowercase replacement")
+    }
+    prefix = nil
+    editor.refresh(external:true)
+    editor.toggleShift(now:1)
+    editor.refresh(external:true)
+    editor.tap("a")
+    expect(prefix == "A" && !editor.shift,"manual shift works on a selection")
+    editor.toggleShift(now:2)
+    editor.toggleShift(now:2.1)
+    prefix = nil
+    editor.refresh(external:true)
+    expect(editor.capsLock && editor.shift,"selection preserves caps lock")
+    editor.endSession()
+    editor.refresh(external:true)
+    expect(!editor.shift,"new session with a selection")
+    prefix = "Next. "
+    editor.refresh(external:true)
+    expect(editor.shift,"restores sentence capitalization after deselection")
+}
 typing.capitalize = false
 func typeLine(_ raw: String, prefix: String = "") -> String {
     typing.endSession()
