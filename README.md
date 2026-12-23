@@ -47,3 +47,11 @@ Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War 
 ## Product test
 
 Compare Ducking, Apple QuickPath and SwiftKey on the same phone. Randomize order and use fresh messages absent from training, with a mix of casual phrases and names. Record elapsed time to correct final text, manual corrections per 100 words and remaining errors. Separately count false repair suggestions. Only pursue the feature if correction effort falls without slowing typing or increasing final errors.
+
+## Internal TestFlight
+
+The GitHub iOS release check builds an unsigned archive. It does not upload anything to Apple.
+
+For an internal beta, sign in to Xcode with an Apple Developer Program team, register both identifiers and the shared App Group, and create the Ducking record in App Store Connect. On the signing Mac, set TEAM_ID and BUILD_NUMBER to the team identifier and next unused build number, then run `bash scripts/testflight.sh`. This runs the local tests and uploads an internal-only build with automatic signing. It does not invite testers or submit for public release.
+
+Test the keyboard in Notes and Messages with Full Access off. Check swipe alternatives, quick typing, acronym preservation, delete-to-undo, and dictation from the system microphone. Verify the optional voice draft handoff and expiration separately.
