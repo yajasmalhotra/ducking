@@ -40,6 +40,20 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 - Start a swipe just to the F side of the F/G boundary, continue through O to D, then swipe morning. If Food wins narrowly and Good is an alternative, look for Good morning in the first suggestion slot. Tap to accept both words. Clear gestures should outweigh the phrase prior.
 - Swipes and suggestions append a space. Tap Delete to remove the space or drag Delete left one step to remove the word too.
 
+## Keyboard colors and tools
+
+Under **Personalize keyboard → Keyboard colors**, choose a suggestion highlight, key tint and action key color independently. The two samples preview light and dark modes. **Restore default colors** leaves swipe trail settings, saved words and calibration alone. Reopen Ducking’s keyboard after changing the settings.
+
+The four-square button opens Keyboard tools. The plain keyboard icon returns to typing. The pin chooses a shortcut. The best suggestion keeps its full touch target even where the colored glass is inset from the top corner.
+
+### Online GIFs on iPhone
+
+1. Create an iOS **API** key in the [GIPHY dashboard](https://developers.giphy.com/dashboard/). Enter it in **Ducking → Personalize keyboard → GIFs**. You can replace or remove the key there. The app saves the key in its file-protected shared preferences on this device. Keep it out of source control.
+2. Enable **Allow Full Access** for Ducking in iOS Keyboard settings. Reopen the keyboard and tap **Tools → GIF** to load trending GIFs. Tap the search box to enter a query, then tap Search. The editor is separate from the message.
+3. Tap a result to copy it. Touch and hold the destination field and choose Paste. The app must support GIF paste. The clipboard item stays on this device and expires after two minutes.
+
+The picker requests PG-rated results directly from GIPHY in pages of 12, in provider order. It sends the API key, submitted search terms and requests for GIF media. It does not send the message, typed history or personal dictionary. It uses an ephemeral network session without a disk cache, local GIF library or analytics SDK. The official attribution marks come from [GIPHY’s API documentation](https://developers.giphy.com/docs/api/).
+
 ## Editing and personalization
 
 - Hold Space until the key labels fade, then slide horizontally to move the insertion point. Drag Delete left for whole words and tap the undo arrow to restore the drag. Delete removes one character on touch-down. At the default delay it repeats after 200 ms, then every 90 ms. After 12 repeats and a short pause it removes one word about every 360 ms, then two words per step about four seconds into the hold. Each step requests one haptic when enabled. Number, decimal, URL and email fields keep repeating single characters. The undo arrow can restore a hold in ordinary text fields. Double-tap Space after a word for a period.
@@ -49,7 +63,7 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 - Hold a letter for accents, numbers and punctuation. Slide over the menu to select an alternate and release. Email and URL fields have dedicated shortcuts and suppress automatic edits. Number and decimal pads use a separate layout when the host permits an extension.
 - Open **Personalize keyboard** in Ducking, or **Options → Personalize keyboard** in the Mac preview. Toggle previews, double-space periods and iPhone haptics. Add a personal word to protect it from automatic changes. Tap a suggestion to use its saved casing. Swipe indexing supports words of two or more English letters.
 - Tap **Calibrate touch** and type the highlighted letters without spaces. Cancel to keep the old profile or apply to replace it. The keyboard reads the new profile on its next appearance, once per calibration, so subsequent learning survives reopening. Clearing calibration also resets the adaptive profile.
-- Saved words and the initial calibration are stored locally in the shared App Group. The extension reads those settings without Full Access. Full Access is optional and can be tried if the system suppresses haptic feedback. It also grants network and shared-container write capabilities, as described in [Apple’s keyboard documentation](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard). Ducking has no network client.
+- Saved words and the initial calibration are stored locally in the shared App Group. The extension reads those settings without Full Access. Full Access is optional and can be tried if the system suppresses haptic feedback. It also grants network and shared-container write capabilities, as described in [Apple’s keyboard documentation](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard). Ordinary typing, suggestions and swipe recognition run on the device. The GIF picker uses the network only when you open it with a configured key and Full Access.
 - Try “good mon” and “save mon”. The middle suggestion should highlight **morning** after “good” and **money** after “save”. The quoted text stays on the left. Tap the middle word to accept it. Try “catch a tri” and “take a tri” for **train** and **trip**.
 - Type “vibe cdoi” or “parallel suabge”. Ducking can keep **coding** or **subagents** in the bar after a swapped pair, a repeated key, a nearby tap or a missed letter. Tap the suggestion to finish that word. The quoted text stays available. Space does not accept an unfinished completion.
 - Try swiping “vibe” and tapping C. Look for **coding** beside the quoted C. After “let me k”, you can choose **know** or press Space to keep “k”. The keyboard uses its on-device word model and the last two words in the same sentence as you type. One-letter prefixes favor common words. With more letters, it can offer more specific words from the swipe vocabulary. This changes suggestions only.

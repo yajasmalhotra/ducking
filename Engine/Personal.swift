@@ -4,7 +4,29 @@ enum SwipeInk: String, Codable, CaseIterable {
     case blue, mint, purple, orange, graphite, hidden
 }
 
+// Persist sRGB components only. Text and outlines adapt to appearance.
+struct KeyboardColors: Codable, Equatable {
+    struct Tint: Codable, Equatable {
+        let red, green, blue: UInt8
+        var darkText: Bool {
+            func linear(_ component:UInt8) -> Double {
+                let s = Double(component)/255
+                return s <= 0.04045 ? s/12.92 : pow((s+0.055)/1.055,2.4)
+            }
+            let luminance = 0.2126*linear(red)+0.7152*linear(green)+0.0722*linear(blue)
+            return luminance > 0.179
+        }
+    }
+    var suggestion, keys, action: Tint?
+}
+
 struct Preferences: Codable {
+    var giphyKey: String?
+    private var palette: KeyboardColors?
+    var colors: KeyboardColors {
+        get { palette ?? KeyboardColors() }
+        set { palette = newValue == KeyboardColors() ? nil : newValue }
+    }
     private var ink: SwipeInk?
     private var thickness: Int?
     private var saved: [String]?

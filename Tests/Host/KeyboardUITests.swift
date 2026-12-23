@@ -3,6 +3,86 @@ import XCTest
 // Use a disposable simulator with Ducking already enabled and selected.
 // The coordinates are measured on a 440 × 956 point portrait iPhone.
 final class KeyboardUITests: XCTestCase {
+    func testToolsHeader() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else {
+            throw XCTSkip("Requires a 440 × 956 point portrait iPhone")
+        }
+        let field = app.textFields["sample"]
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        func capture(_ name:String) {
+            let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        // The keyboard runs in a separate process. The test host can
+        // report idle before the new glass panel has finished animating.
+        func header(_ x:Double) {
+            tap(x,631)
+            RunLoop.current.run(until:Date().addingTimeInterval(0.45))
+        }
+        tap(220,740) // G
+        header(418)
+        capture("Tools header")
+        header(390) // 16 pt left of the pin glyph
+        capture("Pin a shortcut")
+        header(50)  // Back
+        capture("Returned to tools")
+        header(406) // Pin
+        capture("Pin again")
+        header(390) // Cancel
+        capture("After cancel")
+        header(50)  // 16 pt right of the keyboard glyph
+        capture("Returned to keyboard")
+        tap(373,684)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"go")
+    }
+
+    // Use the clean test profile without a provider key or saved searches.
+    func testGIFSetup() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+            RunLoop.current.run(until:Date().addingTimeInterval(0.4))
+        }
+        tap(220,740)
+        tap(418,633)
+        tap(356,631)
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "GIF setup"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(32,631)
+        tap(34,631)
+        tap(373,684)
+        XCTAssertEqual((app.textFields["sample"].value as? String)?.lowercased(),"go")
+    }
+
+    func testColors() throws {
+        let keyboard = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        keyboard.launch()
+        let personalize = keyboard.buttons["Personalize keyboard"]
+        XCTAssertTrue(personalize.waitForExistence(timeout:8))
+        personalize.tap()
+        let colors = keyboard.buttons["Keyboard colors"]
+        XCTAssertTrue(colors.waitForExistence(timeout:5))
+        colors.tap()
+        XCTAssertTrue(keyboard.navigationBars["Keyboard colors"].waitForExistence(timeout:5))
+        RunLoop.current.run(until:Date().addingTimeInterval(0.5))
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Keyboard colors panel"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testTyping() throws {
         let app = XCUIApplication()
         app.launch()

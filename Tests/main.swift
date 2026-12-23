@@ -2507,6 +2507,16 @@ expect(typing.options.first == "as possible","offer phrase without editing")
 typing.choose("as possible")
 expect(text == "as soon as possible " && typing.undoLast() && text == "as soon ","accept and undo completion")
 var extras = Preferences()
+expect(legacy.colors == KeyboardColors() && legacy.giphyKey == nil,"old preferences retain default colors and no provider")
+var palette = legacy
+palette.colors.suggestion = .init(red:204,green:21,blue:55)
+palette.colors.keys = .init(red:65,green:22,blue:113)
+palette.colors.action = .init(red:255,green:255,blue:51)
+let colorCopy = try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(palette))
+expect(colorCopy.colors == palette.colors && colorCopy.trailColor == legacy.trailColor,"three independent keyboard colors survive save")
+expect(colorCopy.colors.action?.darkText == true && colorCopy.colors.keys?.darkText == false,"choose legible label colors")
+palette.colors = KeyboardColors()
+expect(palette.colors == legacy.colors && palette.words == legacy.words,"reset palette preserves words")
 expect(extras.trailWidth == 6 && extras.trailColor == .blue && extras.snippets.isEmpty,"defaults on upgrade")
 extras.trailWidth = 40
 extras.trailColor = .mint

@@ -13,6 +13,63 @@ extension SwipeInk {
     }
 }
 
+extension KeyboardColors.Tint {
+    var color:Color {
+        Color(.sRGB,red:Double(red)/255,green:Double(green)/255,blue:Double(blue)/255)
+    }
+}
+
+extension KeyboardColors {
+    var actionFill: Color { action?.color ?? .blue }
+    var actionText: Color { action?.darkText == true ? .black : .white }
+    var highlight: Color { suggestion?.color ?? .blue }
+    func keyTint(dark:Bool,contrast:Bool) -> Color {
+        let base = dark ? Color(white:0.31) : Color.white
+        guard let keys else { return base }
+        return base.mix(with:keys.color,by:contrast ? 0.10 : (dark ? 0.22 : 0.18))
+    }
+}
+
+// Keep the glass and its rim away from the curved top-left corner.
+// The button's entire column remains tappable, including the inset.
+struct SuggestionHighlight: View {
+    let colors: KeyboardColors
+    let leadingEdge: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body:some View {
+        let shape = RoundedRectangle(cornerRadius:13,style:.continuous)
+        let dark = scheme == .dark
+        let tint = colors.highlight.opacity(dark ? 0.19 : 0.12)
+        Group {
+            if opaque || contrast == .increased {
+                shape.fill((dark ? Color(white:0.21) : Color.white).mix(with:colors.highlight,by:0.22))
+                    .overlay(shape.strokeBorder(.primary.opacity(0.45),lineWidth:1))
+            } else {
+                Color.clear.glassEffect(.regular.tint(tint),in:shape)
+            }
+        }
+        .frame(height:30)
+        .padding(.leading,leadingEdge ? 13 : 5)
+        .padding(.trailing,5)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct HeaderIcon: View {
+    let symbol:String
+    let label:String
+    let action:()->Void
+    var body:some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:17))
+                .frame(width:44,height:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
@@ -21,6 +78,8 @@ struct Board: View {
     var allowPaste = false
     var nextKeyboard: (() -> Void)?
     @State private var toolsOpen = false
+    @State private var showingGIFs = false
+    var searchHeader: AnyView? = nil
     @State private var choosingShortcut = false
     @State private var toolsHint: String?
     @AppStorage("ducking.shortcut") private var shortcut: SuggestionBar.Shortcut = .automatic
@@ -64,7 +123,9 @@ struct Board: View {
     private var calibrating: Bool { calibrationTap != nil }
     private var dark: Bool { scheme == .dark }
     private var ink: Color { dark ? .white : .black }
-    private var accent: Color { Color.blue }
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var colors: KeyboardColors { typing.preferences.colors }
+    private var accent: Color { colors.actionFill }
     private var key: Color { dark ? Color(white:0.31) : .white }
     private var control: Color { key }
     private let stripHeight = SuggestionBar.height
@@ -79,6 +140,10 @@ struct Board: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
     private var keyFill: Color {
+        if colors.keys != nil {
+            let base = colors.keyTint(dark:dark,contrast:contrast == .increased)
+            return reduceTransparency || contrast == .increased ? base : base.opacity(0.91)
+        }
         if reduceTransparency { return key }
         if dark && systemBackdrop { return .white.opacity(0.20) }
         return key.opacity(dark ? 0.85 : 0.88)
@@ -196,7 +261,7 @@ struct Board: View {
                     ForEach(choices.indices,id:\.self) { i in
                         let index = reverse ? choices.count-1-i : i
                         Text(choices[index]).font(.title2).frame(width:w,height:height-8)
-                            .foregroundStyle(index == choice ? Color.white : ink)
+                            .foregroundStyle(index == choice ? colors.actionText : ink)
                             .background(index == choice ? accent : .clear,in:RoundedRectangle(cornerRadius:8))
                     }
                 }.padding(4).background(key,in:RoundedRectangle(cornerRadius:12))
@@ -282,7 +347,7 @@ struct Board: View {
                     let pressed = pressedKey == s
                     let highlighted = target == row[x] || (pressed && bubble == nil)
                     tile(trackpad ? "" : (typing.shift ? s.uppercased() : s),fill:highlighted ? accent : key)
-                        .foregroundStyle(highlighted ? Color.white : ink)
+                        .foregroundStyle(highlighted ? colors.actionText : ink)
                         .frame(width:w,height:h)
                         .position(x:(Double(x)+(11-Double(row.count))/2)*w,y:(Double(y)+0.5)*h)
                         .accessibilityAddTraits(.isButton)
@@ -405,25 +470,23 @@ struct Board: View {
         trackpad = false
         offset = 0
     }
-    private func suggestionButtons(_ words:[String]) -> some View {
+    private func suggestionButtons(_ words:[String],atEdge:Bool) -> some View {
         let highlighted = typing.highlightedOption
         return ForEach(Array(words.enumerated()),id:\.offset) { i,word in
             let best = word == highlighted
+            let edge = i == 0 && atEdge
             Button { typing.choose(word) } label: {
                 Text(word == typing.literal ? "“"+word+"”" : word)
                     .font(.system(size:18,weight:best ? .medium : .regular))
                     .foregroundStyle(ink.opacity(best ? 1 : (dark ? 0.75 : 0.88)))
                     .lineLimit(1).fixedSize(horizontal:true,vertical:false)
-                    .padding(.horizontal,8)
+                    .padding(.leading,edge ? 17 : 9).padding(.trailing,9)
                     .frame(minWidth:SuggestionBar.minimumWidth,maxWidth:.infinity,maxHeight:.infinity)
                     .contentShape(Rectangle())
             }
             .background {
                 if best {
-                    Color.clear.frame(height:32)
-                        .glassEffect(.regular.tint(accent.opacity(dark ? 0.16 : 0.08)),
-                                     in:RoundedRectangle(cornerRadius:10,style:.continuous))
-                        .padding(.horizontal,4).allowsHitTesting(false)
+                    SuggestionHighlight(colors:colors,leadingEdge:edge)
                 }
             }
             .accessibilityAddTraits(best ? .isSelected : [])
@@ -506,17 +569,18 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Dismiss dictation")
             } else {
-                if let action = shortcut.visible(pasteEnabled:allowPaste,
-                        hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo) {
+                let action = shortcut.visible(pasteEnabled:allowPaste,
+                        hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo)
+                if let action {
                     shortcutButton(action)
                 }
                 if typing.options.isEmpty { Color.clear }
                 else {
                     let words = typing.displayedOptions
                     ViewThatFits(in:.horizontal) {
-                        SuggestionColumns { suggestionButtons(words) }
+                        SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
                         ScrollView(.horizontal,showsIndicators:false) {
-                            HStack(spacing:0) { suggestionButtons(words) }
+                            HStack(spacing:0) { suggestionButtons(words,atEdge:action == nil) }
                         }
                         .scrollEdgeEffectHidden()
                         .id(words)
@@ -592,25 +656,35 @@ struct Board: View {
     private var toolsPanel: some View {
         VStack(spacing:10) {
             HStack(spacing:6) {
-                Button {
+                HeaderIcon(symbol:choosingShortcut ? "chevron.left" : "keyboard",
+                           label:choosingShortcut ? "Back to tools" : "Back to keyboard") {
                     if choosingShortcut { choosingShortcut = false } else { toolsOpen = false }
-                } label: {
-                    Image(systemName:choosingShortcut ? "chevron.left" : "keyboard")
-                        .frame(width:30,height:30)
-                }.buttonStyle(.glass).buttonBorderShape(.circle)
-                    .accessibilityLabel(choosingShortcut ? "Back to tools" : "Back to keyboard")
+                }
+                #if os(iOS)
+                if !choosingShortcut && !typing.field.literal && toolsHint == nil {
+                    Color.clear.frame(width:44,height:1).allowsHitTesting(false)
+                }
+                #endif
                 Text(choosingShortcut ? "Pin a shortcut" : (toolsHint ?? "Keyboard tools"))
                     .font(.system(size:toolsHint == nil ? 16 : 14,weight:.medium))
-                    .multilineTextAlignment(.center).frame(maxWidth:.infinity)
-                Button {
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                    .frame(maxWidth:.infinity)
+                #if os(iOS)
+                if !choosingShortcut && !typing.field.literal {
+                    Button { showingGIFs = true } label: {
+                        Text("GIF").font(.system(size:15,weight:.semibold))
+                            .frame(width:44,height:44).contentShape(Rectangle())
+                    }.accessibilityLabel("Search GIFs")
+                }
+                #endif
+                HeaderIcon(symbol:choosingShortcut ? "xmark" : "pin",
+                           label:choosingShortcut ? "Cancel" : "Choose shortcut") {
                     toolsHint = nil
                     choosingShortcut.toggle()
-                } label: {
-                    Image(systemName:choosingShortcut ? "xmark" : "pin")
-                        .frame(width:30,height:30)
-                }.buttonStyle(.glass).buttonBorderShape(.circle)
-                    .accessibilityLabel(choosingShortcut ? "Cancel" : "Choose shortcut")
-            }.frame(height:44)
+                }
+            }
+            .buttonStyle(.plain)
+            .frame(height:44)
             GlassEffectContainer(spacing:6) {
                 if choosingShortcut {
                     HStack(spacing:10) {
@@ -681,7 +755,7 @@ struct Board: View {
                 Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
             }
             if let switcher { switcher.frame(width:w*1.12) }
-            if !typing.field.literal {
+            if !typing.field.literal && searchHeader == nil {
                 if emoji {
                     deleteKey.frame(width:1.25*w)
                 } else {
@@ -699,7 +773,7 @@ struct Board: View {
             Button { typing.tap("\n") } label: {
                 let plain = typing.returnLabel == "return"
                 tile(typing.returnLabel,icon:plain,fill:plain ? control : accent)
-                    .foregroundStyle(plain ? ink : Color.white).accessibilityLabel(typing.returnLabel)
+                    .foregroundStyle(plain ? ink : colors.actionText).accessibilityLabel(typing.returnLabel)
                     .padding(.trailing,outerInset).contentShape(Rectangle())
             }.frame(width:w*2.5+outerInset)
         }.frame(height:h).disabled(calibrating)
@@ -739,9 +813,18 @@ struct Board: View {
                     }.frame(height:reserve)
                     numbers(h)
                 } else if toolsOpen && !calibrating && typing.field != .credential {
+                    #if os(iOS)
+                    if showingGIFs && !typing.field.literal {
+                        GIFPanel(key:typing.preferences.giphyKey,fullAccess:allowPaste,
+                                 settings:typing.preferences) { showingGIFs = false }
+                    } else { toolsPanel }
+                    #else
                     toolsPanel
+                    #endif
                 } else {
-                    strip.frame(height:reserve)
+                    Group {
+                        if let searchHeader { searchHeader } else { strip }
+                    }.frame(height:reserve)
                         .padding(.bottom,emoji && !typing.field.literal ? 0 : -topSlop)
                     if emoji && !typing.field.literal {
                         ScrollView(.horizontal,showsIndicators:false) {
@@ -764,7 +847,7 @@ struct Board: View {
         .modifier(KeyboardMaterial(opaque:reduceTransparency || (calibrating && !dark),
                                    dark:dark,systemBackdrop:systemBackdrop))
         .task {
-            guard !calibrating else { return }
+            guard !calibrating, searchHeader == nil else { return }
             #if os(iOS)
             while !Task.isCancelled {
                 if let item = Transfer.read(),
@@ -775,9 +858,9 @@ struct Board: View {
             }
             #endif
         }
-        .onChange(of:typing.field) { _,_ in toolsOpen = false; emoji = false; showSnippets = false; stopGestures() }
+        .onChange(of:typing.field) { _,_ in toolsOpen = false; showingGIFs = false; emoji = false; showSnippets = false; stopGestures() }
         .onChange(of:typing.options) { _,_ in showSnippets = false }
-        .onDisappear { toolsOpen = false; showMargins = false; stopGestures() }
+        .onDisappear { toolsOpen = false; showingGIFs = false; showMargins = false; stopGestures() }
     }
     private func stopGestures() {
         stopDelete()
@@ -1098,7 +1181,10 @@ private struct KeyboardMaterial: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius:26,style:.continuous)
         if systemBackdrop {
-            content
+            // The remote keyboard host can drop taps over fully transparent
+            // pixels before UIKit hit testing. Use a uniform wash so the
+            // entire button frames work without drawing individual badges.
+            content.background(Color.primary.opacity(0.02))
         } else if opaque {
             content.background(dark ? Color(white:0.15) : Color(white:0.87),in:shape)
         } else {

@@ -69,6 +69,18 @@ struct Personalization: View {
                 }
                 Section {
                     NavigationLink {
+                        KeyboardColorSettings(colors:binding(\.colors))
+                    } label: {
+                        Label("Keyboard colors",systemImage:"paintpalette")
+                    }
+                    #if os(iOS)
+                    NavigationLink {
+                        GIFSettings(key:binding(\.giphyKey))
+                    } label: {
+                        Label("GIFs",systemImage:"photo.on.rectangle")
+                    }
+                    #endif
+                    NavigationLink {
                         SnippetList(settings:settings,save:{ next in update { $0 = next } })
                     } label: {
                         Label("Saved snippets",systemImage:"text.badge.plus")
@@ -206,6 +218,132 @@ struct Personalization: View {
         #if os(macOS)
         .frame(width:450,height:600)
         #endif
+    }
+}
+
+#if os(iOS)
+private struct GIFSettings:View {
+    @Binding var key:String?
+    @State private var entry = ""
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        Form {
+            Section {
+                SecureField(key == nil ? "GIPHY API key" : "Replace GIPHY API key",text:$entry)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save key") {
+                    key = entry.trimmingCharacters(in:.whitespacesAndNewlines)
+                    entry = ""
+                    dismiss()
+                }.disabled(entry.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                if key != nil {
+                    Button("Remove key",role:.destructive) { key = nil; entry = "" }
+                }
+            } footer: {
+                Text("Use a GIPHY API key for iOS. Ducking stores it on this device and shares it with the keyboard.")
+            }
+            Section {
+                Link("GIPHY developer dashboard",destination:URL(string:"https://developers.giphy.com/dashboard/")!)
+            } footer: {
+                Text("Turn on Allow Full Access for Ducking, then reopen the keyboard and tap Tools → GIF. Opening GIFs loads trending results. GIPHY receives submitted GIF searches and requests for results. Your message stays in the app where you’re typing.")
+            }
+        }.navigationTitle("GIFs")
+    }
+}
+#endif
+
+private struct KeyboardColorSettings: View {
+    @Binding var saved: KeyboardColors
+    @State private var colors: KeyboardColors
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.colorScheme) private var scheme
+
+    init(colors: Binding<KeyboardColors>) {
+        _saved = colors
+        _colors = State(initialValue:colors.wrappedValue)
+    }
+
+    private func picker(_ title:String,_ path:WritableKeyPath<KeyboardColors,KeyboardColors.Tint?>,
+                        fallback:Color) -> some View {
+        ColorPicker(title,selection:Binding(get:{
+            colors[keyPath:path]?.color ?? fallback
+        },set:{ color in
+            let value = color.resolve(in:EnvironmentValues())
+            func byte(_ value:Float) -> UInt8 { UInt8((min(1,max(0,value))*255).rounded()) }
+            colors[keyPath:path] = .init(red:byte(value.red),green:byte(value.green),blue:byte(value.blue))
+        }),supportsOpacity:false)
+        .frame(minHeight:44)
+    }
+
+    private func save() {
+        if saved != colors { saved = colors }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach([ColorScheme.light,.dark],id:\.self) { mode in
+                    ColorSample(colors:colors)
+                        .environment(\.colorScheme,mode)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0))
+                        .listRowSeparator(.hidden)
+                        .accessibilityHidden(true)
+                }
+            }
+            Section {
+                picker("Best suggestion",\.suggestion,fallback:.blue)
+                picker("Key tint",\.keys,fallback:scheme == .dark ? Color(white:0.31) : .white)
+                picker("Action keys",\.action,fallback:.blue)
+            } footer: {
+                Text("Key tints adapt to light and dark mode. Reopen the keyboard to see your changes.")
+                    .foregroundStyle(Color.duckingDetail)
+            }
+            Button("Restore default colors") { colors = KeyboardColors() }
+                .disabled(colors == KeyboardColors())
+        }
+        .navigationTitle("Keyboard colors")
+        .task(id:colors) {
+            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+            save()
+        }
+        .onChange(of:scene) { _,phase in if phase != .active { save() } }
+        .onDisappear { save() }
+    }
+}
+
+private struct ColorSample: View {
+    let colors:KeyboardColors
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = scheme == .dark
+        VStack(spacing:3) {
+            HStack(spacing:0) {
+                Text("Hello").fontWeight(.medium).padding(.leading,8)
+                    .frame(maxWidth:.infinity,minHeight:44)
+                    .background { SuggestionHighlight(colors:colors,leadingEdge:true) }
+                Divider().frame(height:24)
+                Text("Hey").frame(maxWidth:.infinity)
+                Divider().frame(height:24)
+                Text("Hi").frame(maxWidth:.infinity)
+                Image(systemName:"square.grid.2x2.fill").frame(width:44)
+            }
+            .font(.system(size:18))
+            HStack(spacing:6) {
+                ForEach(["A","S","D","F"],id:\.self) { letter in
+                    Text(letter).font(.system(size:21)).frame(maxWidth:.infinity,minHeight:41)
+                        .background(colors.keyTint(dark:dark,contrast:contrast == .increased),
+                                    in:RoundedRectangle(cornerRadius:7.5))
+                }
+                Text("Send").font(.system(size:17)).frame(minWidth:72,minHeight:41)
+                    .foregroundStyle(colors.actionText)
+                    .background(colors.actionFill,in:RoundedRectangle(cornerRadius:7.5))
+            }.padding(.horizontal,9).padding(.bottom,9)
+        }
+        .foregroundStyle(dark ? Color.white : .black)
+        .background(Color(white:dark ? 0.14 : 0.87),in:RoundedRectangle(cornerRadius:23))
     }
 }
 
