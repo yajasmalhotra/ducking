@@ -18,6 +18,7 @@ struct Demo: View {
                 Spacer()
                 Menu("Options") {
                     Button("Reset touch learning") { typing.resetTouchLearning() }
+                    Button("Reset correction memory") { typing.resetPreferences() }
                 }.fixedSize()
                 Button("Clear") { speech.cancel(); speech.text = ""; typing.endSession(); typing.refresh() }
             }.padding(20)

@@ -12,10 +12,13 @@ The extension uses UIKit’s keyboard-style input view, translucent keycaps, Swi
 
 ## Touch learning and corrections
 
-- Ducking learns from recognized words followed by a separator and equal-length suggestions you choose. It stores aggregate offsets and counts by key, side and speed in local preferences. Tap paths and typed text are not saved. Offsets are capped at 24% of a key unit. Hold 123 to reset learning, or use Options in the Mac preview. The two profiles are separate.
+- Ducking learns from recognized words, equal-length suggestions you choose and same-length corrections you continue typing after. It stores aggregate tap offsets and counts by key, side, speed and movement direction. Adjustments are capped at 24% of a key unit. Tap coordinates are transient. The keyboard estimates keyboard side from coordinates and cannot identify the physical thumb.
+- Undo a correction to block that replacement on subsequent attempts. You can also choose a preferred spelling for a shared swipe path such as “ima” and “imma.” Ducking stores up to 128 local keyed fingerprints of preferences, without a plaintext edit history. The key lives in the same local preferences and this is not designed to protect against someone with access to that store. Hold 123 to reset correction memory or touch learning independently. The Mac preview has its own profile under Options.
+- Try “onbmybway” for a missed-space repair. If a correction would change earlier words, Ducking offers it for review. For example, type “i lobe you” and a space, then tap “i love you.” Delete immediately to undo the entire change. Phrase suggestions consider up to six contiguous words typed in the current field. External edits and deletions clear the window.
+- The texting vocabulary in Engine/Predictor.swift protects 255 informal spellings and initialisms. Short forms like “ig” and “idk” stay literal. The decoder indexes approximately 48,100 swipe candidates by first and last key and compares both sharp and rounded paths.
 - Try typing “going gome ” and “was gome ”. The previous word changes the ranking. Ambiguous corrections are withheld. Tap the quoted suggestion to keep the original, or immediately press Delete after a correction to restore it. The extension also consults the system spellchecker to protect words it knows. This can make results differ from macOS.
 - English is the primary language. The keyboard preserves uppercase and mixed-case terms regardless of vocabulary. Engine/terms.txt adds technical terms, conversational English, texting slang, examples of AAVE and some Hinglish. These entries support recognition and many can be swiped. Coverage is partial. No grammar rewriting or dialect detection is performed.
-- Engine/recognized.txt is a recognition-only adaptation of [Hermit Dave’s FrequencyWords English 2018 list](https://github.com/hermitdave/FrequencyWords/blob/master/content/2018/en/en_50k.txt), based on OpenSubtitles. It is filtered, sorted and deduplicated with counts removed and distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Recognition does not guarantee a suggestion.
+- Engine/recognized.txt is an adaptation of [Hermit Dave’s FrequencyWords English 2018 list](https://github.com/hermitdave/FrequencyWords/blob/master/content/2018/en/en_50k.txt), based on OpenSubtitles. It is filtered, sorted and deduplicated with counts removed and distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). These entries can be recognized and swiped. Listing a word here alone never promotes it to an automatic replacement.
 
 ## Dictate without opening Ducking
 
@@ -43,6 +46,10 @@ Open Ducking.xcodeproj with Xcode 26 or newer. Enable the same App Group for bot
 Run `bash test.sh` on macOS for synthetic paths, completion, editing and contextual repair tests. Run `bash build-preview.sh` with a macOS 26 SDK or later and open Ducking Preview.app on macOS 26 or later. The iOS build requires Xcode and an iOS SDK. This is an unsigned development project, without distribution assets.
 
 Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War and Peace in [Peter Norvig’s big.txt](https://norvig.com/big.txt), plus heavily weighted sample phrases in training.txt. Rebuild with `python3 train.py /path/to/big.txt`. The model uses word counts, adjacent word counts, edit distance and sampled gesture geometry. It has no generative model or network service. The demo phrase is in training data. The tests are regression checks, not an accuracy estimate. Expect gaps with names, slang, fast overlapping taps, unusual punctuation, and languages other than English.
+
+## Reproducible checks
+
+Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand, sentence repair, undo and touch benchmarks. See [the benchmark report](Benchmarks/Results.md) for baseline reproduction, interpretation and limitations.
 
 ## Product test
 

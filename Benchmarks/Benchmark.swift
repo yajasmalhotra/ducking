@@ -1,0 +1,120 @@
+import Foundation
+
+@main struct Benchmark {
+    static func gesture(_ w:String,_ j:Int,_ noisy:Bool) -> [Point] {
+        let path=Layout.path(w)
+        var trail=[Point]()
+        for i in path.indices {
+            let a=path[max(0,i-1)],b=path[i],c=path[min(i+1,path.count-1)]
+            let t=Double(i)*2.17+Double(j)*3.744
+            let weight=(i==0 || i==path.count-1) ? 0.0 : 0.075
+            let x=b.x+weight*(a.x+c.x-2*b.x)+0.23*sin(t)
+            let y=b.y+weight*(a.y+c.y-2*b.y)+0.21*cos(t+2)
+            trail.append(noisy ? Point(x,y) : b)
+        }
+        return trail
+    }
+    static func swipes(_ sets: [String], _ p: Predictor, label: String, noisy: Bool) {
+        let words=sets.flatMap{$0.split(separator:" ").map(String.init)}
+        precondition(Set(words).count==100 && words.count==100)
+        var top=0, any=0, misses=[String](), times=[Double]()
+        for (j,w) in words.enumerated() {
+            let trail = gesture(w,j,noisy)
+            let start=DispatchTime.now().uptimeNanoseconds
+            let r=p.swipe(trail).map{$0.lowercased()}
+            times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
+            if r.first==w { top+=1 } else { misses.append(w+"→"+(r.first ?? "_")) }
+            if r.contains(w){ any+=1 }
+        }
+        print(label,noisy ? "noisy" : "perfect","top 1",top,"top 3",any,"median ms",times.sorted()[50],"p95",times.sorted()[94])
+        print("Misses:",misses.joined(separator:" "))
+    }
+
+    static func main() throws {
+        let url = URL(fileURLWithPath:"Engine/model.tsv")
+        let p = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
+        swipes(sets,p,label:"Original",noisy:false)
+        swipes(sets,p,label:"Original",noisy:true)
+        swipes(extra,p,label:"Additional",noisy:true)
+        let t = Typing(url:url,defaults:nil)
+        var text = ""
+        t.capitalize = false
+        t.context = { text }
+        t.insert = { text += $0 }
+        t.erase = { if !text.isEmpty { text.removeLast() } }
+        let deadline = Date().addingTimeInterval(8)
+        while t.options.isEmpty && Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
+        precondition(!t.options.isEmpty)
+        func type(_ s:String) {
+            t.endSession()
+            text = ""
+            t.refresh()
+            for c in s+" " { t.tap(String(c),at:Layout.centers[c]) }
+        }
+        var correct=0, offered=0
+        for (s,target) in repairs {
+            type(s)
+            if text == target+" " { correct+=1; continue }
+            let original=text
+            let choices=t.displayedOptions
+            var hit=false
+            for choice in choices {
+                type(s)
+                t.choose(choice)
+                if text == target+" " { hit=true; break }
+            }
+            if hit { offered+=1 }
+            print(hit ? "One tap" : "Miss",s,"→",original)
+        }
+        print("Repair automatic",correct,"automatic or one tap",correct+offered,"of",repairs.count)
+        let changed=preserve.filter { s in type(s);return text != s+" " }
+        print("Unwanted changes",changed.count,"of",preserve.count,changed)
+        precondition(Set(shorthandCases).count == 50)
+        let altered = shorthandCases.filter { s in type("well "+s); return text != "well "+s+" " }
+        let missed = shorthandCases.filter { s in p.swipe(Layout.path(s)).first != s }
+        print("Shorthand typed unchanged",50-altered.count,"of 50",altered)
+        print("Shorthand exact swipe including case",50-missed.count,"of 50",missed)
+        let noisyShorthand = shorthandCases.enumerated().filter { j,w in p.swipe(gesture(w,j,true)).first != w }
+        print("Shorthand noisy swipe including case",50-noisyShorthand.count,"of 50",noisyShorthand.map { $0.element })
+        for w in ["ig","idk","if","ilk"] {
+            let scores = (0..<50).map { j in p.swipe(gesture(w,j,true),after:"even").first ?? "" }
+            print(w,"first after even",scores.filter { $0==w }.count,"of 50. Misses",Set(scores.filter { $0 != w }))
+        }
+        var repeated=0
+        for raw in ["teh","wrold","tomorow","thnaks","keybaord","goinf","wqs","tomorroe"] {
+            type(raw)
+            precondition(text != raw+" ")
+            t.backspace()
+            precondition(text == raw)
+            type(raw)
+            if text != raw+" " { repeated+=1 }
+        }
+        print("Repeated after undo",repeated,"of 8")
+        // Same keys, opposite biases for fast and slow taps. Evaluate held-out border contacts.
+        var profile=TouchProfile()
+        let keys=Array("wertyuio")
+        for _ in 0..<18 {
+            for fast in [true,false] {
+                let samples=keys.map { c -> TouchProfile.Tap in
+                    let p=Layout.centers[c]!
+                    return .init(point:Point(p.x+(fast ? 0.24 : -0.24),p.y),fast:fast)
+                }
+                profile.learn(samples,word:String(keys))
+            }
+        }
+        var hits=0, total=0
+        for fast in [true,false] {
+            for c in keys {
+                let q=Layout.centers[c]!
+                for step in 0..<20 {
+                    let x=q.x+(fast ? 1 : -1)*(0.40+Double(step)*0.015)
+                    let raw=Array(Layout.rows[0])[Int(x)]
+                    let result=profile.key(raw,tap:.init(point:Point(x,q.y),fast:fast))
+                    if result==c { hits+=1 }
+                    total+=1
+                }
+            }
+        }
+        print("Speed-dependent border taps",hits,"of",total)
+    }
+}

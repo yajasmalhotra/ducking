@@ -25,11 +25,51 @@ final class Predictor {
         let text: String
         let letters: [Character]
         let prior: Double
-        let shape: [Point]
     }
     private var words = [Word]()
-    private var pairs = [String:[String:Double]]()
-    private var known = Set<String>()
+    // These are intentional spellings, including short informal words.
+    // The same policy applies before touch remapping, in phrase search,
+    // and when an otherwise plausible swipe is biased by context.
+    static let shorthand: Set<String> = Set("""
+        ig idk ik idc ikr iktr iykyk idrk idrc idek idts idgaf
+        idgaff idm ikyk ikywim ily ilysm ilyt ly lysm imy imysm jk
+        jkjk jsyk lmk hmu hml wyd wya wydm wdym wym wbu wsg
+        wtw wtv wyll hru hyd hby hbu sup nm nmu nvm nbd
+        nty gtg ttyl ttyt cya brb afk bbl bbs omw otw eta
+        asap dm dms pm pms gc fyi fwiw imo imho iirc afaik
+        afaict tbh tbf tbr tbt tbqh ngl icl lowkey highkey lowk fr
+        frfr rn irl btw bff bffs bs bffr smh smfh istg ong
+        omm tldr tlc tmi pov fomo ootd grwm ama til icymi aita
+        tysm ty tyvm yw yvw tyty thx thnx np dw mb sry
+        myb pls plz lol lmao lmfao rofl lmaoo ijbol omg omfg wtf
+        wth tf af stfu gtfo ofc obv obvi fs fsfs fsho fasho
+        fosho js bc bcs cuz cos abt rly prob probs prolly ppl
+        pplz msg msgs tmr tmrw tn yday bday smth sumn sth tdy
+        tho thru otp ft nvr ye yo nah yup yep ok kk
+        k u ur urs r y yall finna tryna imma ima ion
+        iont bet bruh bro fam deadass boutta gotta wanna kinda sorta lemme
+        gimme dunno nahh yessir dawg sis bruv aight ight ayo wassup jus
+        wit ain vibin chillin bussin fwm srs srsly obvs def lit sus
+        mid slay cap gg ggs gl glhf wp ez fps npc op
+        pog alt tgif wfh pto ooo eod eow cob tbd tba wip
+        rsvp mkay lolol
+        """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+    // Keyed by first and last letter. Extra entries stay out of tap autocorrection.
+    private struct Stroke {
+        let text: String
+        let prior: Double
+    }
+    private var strokes = Array(repeating:[Stroke](),count:26*26)
+    private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+    private static let keys = alphabet.map { Layout.centers[$0]! }
+    private func index(_ text: String, prior: Double) {
+        guard let a = text.utf8.first, let b = text.utf8.last,
+              (97...122).contains(a), (97...122).contains(b), text.utf8.count > 1 else { return }
+        let bucket = Int(a-97)*26+Int(b-97)
+        strokes[bucket].append(Stroke(text:text,prior:prior))
+    }
+    private(set) var pairs = [String:[String:Double]]()
+    private(set) var known = Set<String>()
     private var recognized = Set<String>()
     private var terms = [String:String]()
     init(_ data: String, directory: URL? = nil) {
@@ -42,6 +82,7 @@ final class Predictor {
                 terms[word.lowercased()] = String(word)
             }
         }
+        for token in Self.shorthand where terms[token] == nil { terms[token] = token }
         for line in data.split(separator:"\n") {
             let f = line.split(separator:"\t")
             guard let last = f.last, let n = Double(last) else { continue }
@@ -50,13 +91,17 @@ final class Predictor {
                 pairs[w,default:[:]][String(f[1])] = log1p(n)
             } else if f.count == 2 {
                 known.insert(w)
-                words.append(Word(text:w,letters:Array(w),prior:log1p(n),shape:Self.sample(Layout.path(w))))
+                words.append(Word(text:w,letters:Array(w),prior:log1p(n)))
             }
         }
         // Supplemental entries can be swiped and suggested, but never
         // become automatic replacements solely because they are listed.
-        for term in terms.keys.sorted() where !known.contains(term) && term.count >= 3 && term.allSatisfy({ $0.isLetter }) {
-            words.append(Word(text:term,letters:Array(term),prior:log(12.0),shape:Self.sample(Layout.path(term))))
+        for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
+            words.append(Word(text:term,letters:Array(term),prior:log(12.0)))
+        }
+        for w in words { index(w.text,prior:w.prior) }
+        for w in recognized.sorted() where (3...18).contains(w.utf8.count) && !known.contains(w) && terms[w] == nil {
+            index(w,prior:-3)
         }
     }
     static func sample(_ points: [Point]) -> [Point] {
@@ -89,14 +134,61 @@ final class Predictor {
     func swipe(_ points: [Point], after previous: String = "") -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
-        return rank(previous) { word in
-            guard word.letters.count > 1, let start = word.shape.first, let end = word.shape.last else { return nil }
-            let d = start.distance(a), e = end.distance(b)
-            guard d < 1.55 && e < 1.55 else { return nil }
-            var error = 0.0
-            for i in trail.indices { error += trail[i].distance(word.shape[i]) }
-            return error/6 + (d+e)*0.85
-        }.map { known.contains($0) ? $0 : terms[$0] ?? $0 }
+        let context = pairs[previous.lowercased()]
+        var best = [(text:String,score:Double)]()
+        var path = [Point](), lengths = [Double](), template = [Point]()
+        // Compare both the straight polyline and a path with rounded turns.
+        // Short paths and repeated letters retain their actual endpoints.
+        func error(_ rounded: Bool, cutoff: Double) -> Double {
+            lengths.removeAll(keepingCapacity:true)
+            lengths.append(0)
+            template.removeAll(keepingCapacity:true)
+            template.append(path[0])
+            for i in 1..<path.count {
+                var q = path[i]
+                if rounded && i+1 < path.count {
+                    let before = path[i-1], after = path[i+1]
+                    q = Point(q.x*0.8+(before.x+after.x)*0.1,q.y*0.8+(before.y+after.y)*0.1)
+                }
+                lengths.append(lengths[i-1]+template[i-1].distance(q))
+                template.append(q)
+            }
+            var j = 1, total = 0.0
+            let step = lengths.last!/Double(trail.count-1)
+            for i in 1..<(trail.count-1) {
+                let target = step*Double(i)
+                while j < lengths.count-1 && lengths[j] <= target { j += 1 }
+                let t = (target-lengths[j-1])/max(0.000001,lengths[j]-lengths[j-1])
+                let u = template[j-1], v = template[j]
+                let dx = u.x+(v.x-u.x)*t-trail[i].x, dy = u.y+(v.y-u.y)*t-trail[i].y
+                total += (dx*dx+dy*dy).squareRoot()
+                if total >= cutoff*5 { break }
+            }
+            return total/5
+        }
+        for (i,start) in Self.keys.enumerated() where start.distance(a) < 1.45 {
+            for (j,end) in Self.keys.enumerated() where end.distance(b) < 1.45 {
+                let endpoints = (start.distance(a)+end.distance(b))*0.94
+                for stroke in strokes[i*26+j] {
+                    let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
+                    let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language
+                    let limit = best.count < 3 ? Double.infinity : best[2].score-bias
+                    guard limit > 0 else { continue }
+                    path.removeAll(keepingCapacity:true)
+                    for byte in stroke.text.utf8 where (97...122).contains(byte) {
+                        path.append(Self.keys[Int(byte-97)])
+                    }
+                    let direct = error(false,cutoff:limit)
+                    let softened = path.count > 2 ? error(true,cutoff:min(limit,direct))+0.07 : direct
+                    let score = bias + min(direct,softened)
+                    if best.count == 3 && score >= best[2].score { continue }
+                    best.append((stroke.text,score))
+                    best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+                    if best.count > 3 { best.removeLast() }
+                }
+            }
+        }
+        return best.map { known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text }
     }
     // Keep both gestures in the decision. A frequent phrase alone cannot
     // override a clearly better first path.
@@ -111,6 +203,7 @@ final class Predictor {
             let evidence = pairs[word.lowercased()]?[next.lowercased()] ?? 0
             return evidence*0.34 - error/6 - ends*0.85
         }
+        guard !Self.shorthand.contains(original.lowercased()) else { return nil }
         let baseline = score(original)
         return alternatives.dropFirst().filter {
             (pairs[$0.lowercased()]?[next.lowercased()] ?? 0) >= log(10.0) && score($0) > baseline + 0.45
@@ -120,6 +213,7 @@ final class Predictor {
         let s = input.lowercased(), chars = Array(s)
         guard chars.count <= 24 else { return [] }
         if Self.protectedCase(input) { return [input] }
+        if Self.shorthand.contains(s) { return [input] }
         if let canonical = terms[s], !known.contains(s) {
             return canonical == input ? [input] : [input,canonical]
         }
@@ -167,6 +261,12 @@ struct TouchProfile: Codable {
     struct Tap {
         let point: Point
         let fast: Bool
+        let origin: Point?
+        init(point:Point, fast:Bool, origin:Point? = nil) {
+            self.point = point
+            self.fast = fast
+            self.origin = origin
+        }
     }
     private struct Mean: Codable {
         var x = 0.0, y = 0.0, count = 0.0
@@ -177,24 +277,33 @@ struct TouchProfile: Codable {
         }
     }
     private var offsets = [String:Mean]()
-    private func buckets(_ letter: Character, _ center: Point, _ fast: Bool) -> [String] {
+    private func buckets(_ letter: Character, _ center: Point, _ fast: Bool, _ origin: Point?) -> [String] {
         let side = center.x < 5 ? "left" : "right"
-        return [side,side+(fast ? ".fast" : ".slow"),String(letter)]
+        let pace = fast ? ".fast" : ".slow"
+        var ids = [side,String(letter),side+pace,String(letter)+pace]
+        if let origin, fast {
+            let dx = center.x-origin.x, dy = center.y-origin.y
+            if abs(dx) + abs(dy) > 0.75 {
+                let direction = abs(dx) >= abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up")
+                ids.append(side+".fromMotion."+direction)
+            }
+        }
+        return ids
     }
     mutating func learn(_ taps: [Tap], word: String) {
         let letters = word.lowercased()
         guard taps.count == letters.count, !taps.isEmpty else { return }
         for (c,t) in zip(letters,taps) {
             guard let center = Layout.centers[c], t.point.distance(center) < 0.80 else { continue }
-            for id in buckets(c,center,t.fast) {
+            for id in buckets(c,center,t.fast,t.origin) {
                 offsets[id,default:Mean()].add(t.point.x-center.x,t.point.y-center.y)
             }
         }
     }
-    func center(_ c: Character, fast: Bool) -> Point? {
+    func center(_ c: Character, fast: Bool, origin: Point? = nil) -> Point? {
         guard let base = Layout.centers[c] else { return nil }
         var x = 0.0, y = 0.0
-        for id in buckets(c,base,fast) {
+        for id in buckets(c,base,fast,origin) {
             guard let m = offsets[id] else { continue }
             let weight = m.count/(m.count+10)
             x += (m.x-x)*weight
@@ -203,12 +312,26 @@ struct TouchProfile: Codable {
         let scale = 1/max(1,hypot(x,y)/0.24)
         return Point(base.x+x*scale,base.y+y*scale)
     }
+    // Use the learned offset at the endpoints only. Interior swipe samples
+    // need not be aimed at keys and must never be used as training labels.
+    func normalizeSwipe(_ path: [Point]) -> [Point] {
+        guard path.count > 1, !offsets.isEmpty else { return path }
+        var copy = path
+        for i in [0,path.count-1] {
+            let point = path[i]
+            if let (letter,base) = Layout.centers.min(by:{ $0.value.distance(point) < $1.value.distance(point) }),
+               let corrected = center(letter,fast:true) {
+                copy[i] = Point(point.x-(corrected.x-base.x)*0.5,point.y-(corrected.y-base.y)*0.5)
+            }
+        }
+        return copy
+    }
     func key(_ raw: Character, tap: Tap) -> Character {
         guard let original = Layout.centers[raw], original.distance(tap.point) > 0.30,
-              let adjusted = center(raw,fast:tap.fast) else { return raw }
+              let adjusted = center(raw,fast:tap.fast,origin:tap.origin) else { return raw }
         var result = raw, best = adjusted.distance(tap.point)-0.035
         for (c,base) in Layout.centers where c != raw && base.distance(tap.point) < 0.78 {
-            guard let target = center(c,fast:tap.fast) else { continue }
+            guard let target = center(c,fast:tap.fast,origin:tap.origin) else { continue }
             let distance = target.distance(tap.point)
             if distance < best { result = c; best = distance }
         }
@@ -220,6 +343,7 @@ extension Predictor {
     static func protectedCase(_ s: String) -> Bool {
         s.dropFirst().contains(where: { $0.isUppercase }) || s.contains { !$0.isLetter && $0 != "'" }
     }
+    func isTerm(_ s:String) -> Bool { terms[s] != nil }
     func recognizes(_ s: String) -> Bool {
         let w = s.lowercased()
         if w.count >= 5, w.hasSuffix("in"), recognized.contains(w+"g") || known.contains(w+"g") { return true }
@@ -234,13 +358,6 @@ extension Predictor {
             if chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
         }
         let context = pairs[previous.lowercased()] ?? [:]
-        // An accidental bottom-row tap in place of the space bar.
-        if chars.count >= 6 {
-            for i in 2..<(chars.count-2) where "bnm".contains(chars[i]) {
-                let a = String(chars[..<i]), b = String(chars[(i+1)...])
-                if (pairs[a]?[b] ?? 0) >= log(25.0) { return a+" "+b }
-            }
-        }
         var best = -Double.infinity, runner = best, result: String?
         for word in words where abs(word.letters.count-chars.count) <= 1 {
             let w = word.letters
@@ -254,7 +371,7 @@ extension Predictor {
                 else if let i = diff.first, let a = Layout.centers[chars[i]], let b = Layout.centers[w[i]] {
                     guard a.distance(b) <= 1.35 else { continue }
                     score += 0.82
-                    if taps.count == chars.count, let center = profile.center(w[i],fast:taps[i].fast) {
+                    if taps.count == chars.count, let center = profile.center(w[i],fast:taps[i].fast,origin:taps[i].origin) {
                         score += max(-0.6,min(0.9,(0.87-center.distance(taps[i].point))*2))
                     }
                 } else { continue }

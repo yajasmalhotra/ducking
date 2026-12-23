@@ -170,6 +170,7 @@ struct Board: View {
                     }.frame(width:w*1.32)
                     .contextMenu {
                         Button("Reset touch learning",role:.destructive) { typing.resetTouchLearning() }
+                        Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
                     }
                     if let switcher { switcher.frame(width:w*1.12) }
                     Button { if emoji { typing.backspace() } else { emoji = true } } label: {

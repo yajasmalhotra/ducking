@@ -20,7 +20,7 @@ for _ in 0..<100 { _ = p.suggest("hellp") }
 print("Mean ms per suggestion:",-start.timeIntervalSinceNow*10)
 
 var text = ""
-let typing = Typing(url:URL(fileURLWithPath:"Engine/model.tsv"))
+let typing = Typing(url:URL(fileURLWithPath:"Engine/model.tsv"),defaults:nil)
 typing.context = { text }
 typing.insert = { text += $0 }
 typing.erase = { if !text.isEmpty { text.removeLast() } }
@@ -151,6 +151,7 @@ print("Touch, context, undo, vocabulary and casing checks complete. Failures:",f
 for original in ["fuck","fucking","Fucking","FUCKING","ducking","Ducking"] {
     expect(typeLine(original+" ") == original+" ","preserve "+original)
 }
+typing.resetPreferences()
 // System Dictation updates the host text without tapping Ducking's keys.
 _ = typeLine("wrold ")
 text += "API"
@@ -173,4 +174,110 @@ try Data([0]).write(to:file)
 expect(Transfer.read(from:file) == nil,"ignore invalid handoff")
 try FileManager.default.removeItem(at:file)
 print("Ducking regression failures:",failed)
+
+// An ordinary word or another language model's preferred continuation must
+// never silently displace slang. Exercise the entire protected vocabulary.
+typing.resetPreferences()
+typing.capitalize = false
+for token in Predictor.shorthand.sorted() {
+    expect(typeLine("well "+token+" ") == "well "+token+" ", "keep "+token)
+    expect(expanded.suggest(token,after:"even") == [token], "literal first: "+token)
+}
+for token in ["ig","idk","wym","ikr","hbu","rn","ngl","tbh","frfr","lowkey","tryna","finna","bruh"] {
+    expect(expanded.swipe(Layout.path(token)).first == token,"swipe "+token)
+}
+for context in ["even","only","what","as","but","of","their","so","yeah"] {
+    for token in ["ig","idk"] {
+        let result = expanded.swipe(Layout.path(token),after:context)
+        expect(result.first == token,"preserve swipe after "+context+" "+token+" got "+result.joined(separator:"/"))
+    }
+}
+for s in ["ig","idk","IG","Idk","if","ilk","idk if","ngl idk","he said ig","what if","what ilk"] {
+    for separator in [" ",",",".","!","?","\n"] {
+        expect(typeLine(s+separator) == s+separator,"punctuation after "+s)
+    }
+}
+// A strong rightward bias moves a raw g toward f. Similarly, a leftward
+// bias can move k toward l. Raw slang must survive either profile.
+for (word,dx) in [("ig",0.23),("idk",-0.23)] {
+    var biased = TouchProfile()
+    for _ in 0..<60 {
+        let alphabet = "asdfghjklqwertyuiop"
+        biased.learn(Layout.path(alphabet).map { .init(point:Point($0.x+dx,$0.y),fast:true) },word:alphabet)
+    }
+    prefs.set(try JSONEncoder().encode(biased),forKey:"ducking.touch.v1")
+    let writer = fresh()
+    for (i,c) in word.enumerated() {
+        let key = Layout.centers[c]!
+        let point = Point(key.x-(i == 0 ? 0 : dx*2),key.y)
+        writer.tap(String(c),at:point,now:1+Double(i)*0.10)
+    }
+    writer.tap(" ")
+    expect(text == word+" ","personalized border preserved "+word+" got "+text)
+}
+prefs.removePersistentDomain(forName:suite)
+
+for (input,target) in [("onbmybway","on my way"),("youbsoon","you soon"),("iloveyou","i love you"),("letmeknow","let me know")] {
+    expect(typeLine(input+" ") == target+" ","multiword "+input)
+    typing.backspace()
+    expect(text == input,"multiword undo "+input)
+    expect(typeLine(input+" ") == input+" ","remember refused split "+input)
+}
+for (input,target) in [("i lobe you","i love you"),("i eamt ti gi hone","i want to go home"),("ill be there in 5","I'll be there in 5"),("cant wait","can't wait")] {
+    expect(typeLine(input+" ") == input+" ","no silent rewrite "+input)
+    expect(typing.displayedOptions.contains(target),"offer "+target)
+    typing.choose(target)
+    expect(text == target+" ","accept "+target)
+    typing.backspace()
+    expect(text == input+" ","undo "+target)
+    _ = typeLine(input+" ")
+    expect(!typing.displayedOptions.contains(target),"phrase rejection "+target)
+}
+_ = typeLine("i lobe you ")
+typing.resetPreferences()
+_ = typeLine("i lobe you ")
+text = "another document"
+typing.choose("i love you")
+expect(text == "another document","refuse stale phrase edit")
+_ = typeLine("they were going ")
+expect(!typing.displayedOptions.contains("we're going"),"do not offer an incorrect contraction")
+_ = typeLine("they ")
+text += "i lobe "
+typing.refresh(external:true)
+for key in "you " { typing.tap(String(key)) }
+expect(!typing.displayedOptions.contains("i love you"),"external text not in phrase window")
+
+_ = typeLine("ill be there!")
+expect(typing.displayedOptions.contains("I'll be there"),"end punctuation offers phrase correction")
+typing.choose("I'll be there")
+expect(text == "I'll be there!","phrase preserves punctuation")
+typing.backspace()
+expect(text == "ill be there!","restore exact phrase punctuation")
+let original = fresh()
+for key in "wrold " { original.tap(String(key)) }
+expect(text == "world ","initial autocorrect")
+original.backspace()
+let next = fresh()
+for key in "wrold " { next.tap(String(key)) }
+expect(text == "wrold ","remember rejected correction after relaunch")
+next.resetPreferences()
+let reset = fresh()
+for key in "wrold " { reset.tap(String(key)) }
+expect(text == "world ","reset persisted correction memory")
+text = ""
+reset.refresh(external:true)
+reset.swipe(Layout.path("imma"),fallback:"i")
+let alt = text == "ima " ? "imma" : "ima"
+expect(reset.options.contains(alt),"swipe offers identical path alternate")
+reset.choose(alt)
+let samePath = fresh()
+samePath.swipe(Layout.path("imma"),fallback:"i")
+expect(text == alt+" ","retain preferred spelling for identical gestures")
+let opposite = alt == "ima" ? "imma" : "ima"
+samePath.choose(opposite)
+let changedMind = fresh()
+changedMind.swipe(Layout.path("imma"),fallback:"i")
+expect(text == opposite+" ","new swipe preference takes priority")
+prefs.removePersistentDomain(forName:suite)
+print("P0 checks, including",Predictor.shorthand.count,"texting terms. Failures:",failed)
 exit(failed == 0 ? 0 : 1)

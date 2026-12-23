@@ -1,0 +1,172 @@
+import Foundation
+import CryptoKit
+
+// Bounded local preferences, keyed by the exact edit. Never store the text of
+// either side of a correction. This is a local preference, not a security boundary.
+struct EditMemory {
+    private let store: UserDefaults?
+    private let key: SymmetricKey
+    private var edits: [Data]
+    private static let list = "ducking.preferences.v1"
+    private static let seed = "ducking.preferences.seed"
+    init(_ store: UserDefaults?) {
+        self.store = store
+        if let data = store?.data(forKey:Self.seed) {
+            key = SymmetricKey(data:data)
+        } else {
+            key = SymmetricKey(size:.bits256)
+        }
+        edits = store?.array(forKey:Self.list) as? [Data] ?? []
+    }
+    private func tag(_ from:String,_ to:String) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for:Data((from.lowercased()+"\0"+to.lowercased()).utf8),using:key))
+    }
+    func contains(_ from:String,_ to:String) -> Bool {
+        !edits.isEmpty && edits.contains(tag(from,to))
+    }
+    func preferredSwipe(_ winner:String, among choices:[String]) -> Int? {
+        guard !edits.isEmpty else { return nil }
+        let tags = choices.map { tag("swipe:"+winner,$0) }
+        for id in edits.reversed() {
+            if let index = tags.firstIndex(of:id) { return index }
+        }
+        return nil
+    }
+    mutating func remember(_ from:String,_ to:String) {
+        let id = tag(from,to)
+        edits.removeAll { $0 == id }
+        edits = Array(edits.suffix(127)) + [id]
+        store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
+        store?.set(edits,forKey:Self.list)
+    }
+    mutating func clear() {
+        store?.removeObject(forKey:Self.list)
+        store?.removeObject(forKey:Self.seed)
+        self = EditMemory(store)
+    }
+}
+
+extension Predictor {
+    // Short, high-frequency chains only. A b/n/m can stand for a missed space.
+    // Common intact words and slang win over any proposed segmentation.
+    func splitRun(_ word:String) -> String? {
+        let input = word.lowercased()
+        guard (5...26).contains(input.count), !Self.protectedCase(word),
+              !known.contains(input), !isTerm(input), input.allSatisfy({ $0.isASCII && $0.isLetter })
+        else { return nil }
+        let chars = Array(input)
+        var results = [String:Double]()
+        func walk(_ pos:Int, _ parts:[String], _ score:Double) {
+            if pos == chars.count {
+                if parts.count > 1 { results[parts.joined(separator:" ")] = score }
+                return
+            }
+            guard parts.count < 4 else { return }
+            for end in (pos+1)...min(chars.count,pos+14) {
+                let part = String(chars[pos..<end])
+                guard known.contains(part), part.count > 1 || part == "i" || part == "a" else { continue }
+                var next = score
+                if let last = parts.last {
+                    guard let support = pairs[last]?[part], support >= log(31.0) else { continue }
+                    next += support - 4.2
+                }
+                let chain = parts+[part]
+                // Prefer leaving the remainder intact when two parses have
+                // comparable support ("soon" versus "so on"). A misplaced
+                // bottom-row tap is separate evidence for another break.
+                let cost = end < chars.count && chain.count > 1 ? 0.9 : 0
+                walk(end,chain,next-cost)
+                if end+1 < chars.count, "bnm".contains(chars[end]) {
+                    walk(end+1,chain,next+0.2)
+                }
+            }
+        }
+        walk(0,[],0)
+        let ranked = results.sorted { $0.value > $1.value }
+        guard let best = ranked.first, best.value >= 0,
+              ranked.count == 1 || best.value-ranked[1].value > 0.5 else { return nil }
+        return best.key
+    }
+
+    private static let contractions = [
+        "ill":"I'll","im":"I'm","ive":"I've","id":"I'd","its":"it's","lets":"let's",
+        "dont":"don't","cant":"can't","wont":"won't","couldnt":"couldn't","wouldnt":"wouldn't",
+        "shouldnt":"shouldn't","didnt":"didn't","doesnt":"doesn't","isnt":"isn't",
+        "arent":"aren't","havent":"haven't","wasnt":"wasn't","youre":"you're",
+        "youll":"you'll","theyre":"they're","were":"we're","thats":"that's","whats":"what's"
+    ]
+    // Only offer ambiguous real words for review. Never silently change earlier text.
+    func phraseSuggestion(_ input:[String]) -> (original:String, replacement:String)? {
+        guard input.count >= 2 else { return nil }
+        // Keep a repair visible as the user finishes the rest of the phrase.
+        for i in (0..<(input.count-1)).reversed() {
+            let raw = input[i], lower = raw.lowercased()
+            let next = input[i+1].lowercased()
+            guard let expanded = Self.contractions[lower],
+                  let support = pairs[expanded.lowercased()]?[next],
+                  support >= log(20.0), support > (pairs[lower]?[next] ?? 0)+1.1,
+                  !(i > 0 && ["were","ill","its","well","id"].contains(lower)) else { continue }
+            let fixed = raw.first?.isUppercase == true ? expanded.prefix(1).uppercased()+expanded.dropFirst() : expanded
+            return (input[i...].joined(separator:" "),([fixed]+input[(i+1)...]).joined(separator:" "))
+        }
+        guard input.allSatisfy({ $0.allSatisfy(\.isLetter) }) else { return nil }
+        if let last = input.last, !known.contains(last.lowercased()), !isTerm(last.lowercased()),
+           let edges = pairs[input[input.count-2].lowercased()] {
+            let candidates = edges.filter { candidate, support in
+                support >= log(45.0) && abs(candidate.count-last.count)==1 && last.count>=5 &&
+                Self.distance(Array(last.lowercased()),Array(candidate)) == 1
+            }
+            if candidates.count == 1,let candidate = candidates.first, last.first?.isLowercase == true {
+                return (last,candidate.key)
+            }
+        }
+        guard input.count >= 3 else { return nil }
+        // Beam search over a short typed suffix. Keep the first word as an
+        // anchor. Nearby substitutions require support from adjacent words.
+        struct Path {
+            var words:[String]
+            var score:Double
+            var changes:Int
+        }
+        let tokens = input.map { $0.lowercased() }
+        var beam = [Path(words:[tokens[0]],score:0,changes:0)]
+        for token in tokens.dropFirst() {
+            var next = [Path]()
+            let letters = Array(token)
+            for path in beam {
+                let edges = pairs[path.words.last!] ?? [:]
+                let literal = edges[token] ?? 0
+                next.append(Path(words:path.words+[token],score:path.score+literal,changes:path.changes))
+                guard token.count>1, !isTerm(token), literal<log(12.0) else { continue }
+                for (candidate,support) in edges where support >= log(8.0) && candidate != token && candidate.count == letters.count {
+                    let other = Array(candidate)
+                    var cost=0.0
+                    for k in letters.indices where letters[k] != other[k] {
+                        guard let a=Layout.centers[letters[k]], let b=Layout.centers[other[k]],
+                              a.distance(b) <= 1.3 else { cost = 10; break }
+                        cost += a.distance(b)
+                        if cost>2.4 { break }
+                    }
+                    guard cost<=2.4 else { continue }
+                    // Several adjacent misses make an additional adjacent-key
+                    // typo more plausible than an isolated real-word edit.
+                    let penalty = (path.changes >= 2 ? 0.0 : 1.0)+cost*1.2+(recognizes(token) ? 0.7 : 0)
+                    next.append(Path(words:path.words+[candidate],score:path.score+support-penalty,changes:path.changes+1))
+                }
+            }
+            beam = Array(next.sorted {
+                if $0.score == $1.score { return $0.words.lexicographicallyPrecedes($1.words) }
+                return $0.score > $1.score
+            }.prefix(6))
+        }
+        guard let best = beam.first, best.changes>0 else { return nil }
+        let originalScore = zip(tokens,tokens.dropFirst()).reduce(0.0) { $0+(pairs[$1.0]?[$1.1] ?? 0) }
+        guard best.score >= originalScore+3.0, best.score > (beam.dropFirst().first?.score ?? -.infinity)+0.4 else { return nil }
+        var revised = input
+        for i in tokens.indices where tokens[i] != best.words[i] {
+            if input[i].first?.isUppercase == true { return nil }
+            revised[i] = best.words[i]
+        }
+        return (input.joined(separator:" "),revised.joined(separator:" "))
+    }
+}

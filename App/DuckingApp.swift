@@ -25,7 +25,7 @@ import SwiftUI
                     } header: {
                         Text("Practice")
                     } footer: {
-                        Text("Double-tap Shift for caps lock. Delete immediately after an automatic correction to restore your spelling. Hold 123 to reset touch learning.")
+                        Text("Double-tap Shift for caps lock. Delete immediately after an automatic correction to restore your spelling. Hold 123 to reset touch learning or correction memory.")
                     }
                     Section {
                         TextField("Speak or type a message",text:$speech.text,axis:.vertical)
@@ -65,7 +65,7 @@ import SwiftUI
                         Text("Use this editor if you want to review a draft before sending it. Speech in this editor stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.")
                     }
                     Section("Privacy") {
-                        Text("The keyboard saves aggregate tap offsets and counts locally. It doesn’t record audio, read the clipboard or request Full Access. Apple handles system dictation.")
+                        Text("The keyboard stores tap statistics and up to 128 fingerprints of your correction preferences locally. It doesn’t save the text of those edits. It never records audio, reads the clipboard or requests Full Access. Apple handles system dictation.")
                         Text("Use the app’s Paste menu for copied text. iOS switches keyboards in secure fields.")
                     }
                     Section("Vocabulary") {

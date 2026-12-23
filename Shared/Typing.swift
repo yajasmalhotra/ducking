@@ -35,13 +35,22 @@ final class Typing: ObservableObject {
     private let storageKey = "ducking.touch.v1"
     private var taps = [TouchProfile.Tap]()
     private var typed = ""
-    private var undo: (original:String, replacement:String)?
+    private var literalKeys = ""
+    private var digitSuffix = ""
+    private var memory: EditMemory
+    private var recent = [String]()
+    private var undo: (original:String, replacement:String, from:String, edit:String)?
+    private var confirmation: (word:String,taps:[TouchProfile.Tap])?
+    private var phrase: (label:String, original:String, separator:String)?
+    private var strokeWinner: String?
+    private var swipeMemoryKey: String?
     private var skipCorrection = false
     var canReplace: () -> Bool = { true }
     var systemRecognizes: (String) -> Bool = { _ in false }
 
     init(url: URL?, defaults: UserDefaults? = .standard) {
         self.defaults = defaults
+        memory = EditMemory(defaults)
         if let data = defaults?.data(forKey:storageKey),
            let stored = try? JSONDecoder().decode(TouchProfile.self,from:data) { profile = stored }
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
@@ -53,7 +62,13 @@ final class Typing: ObservableObject {
             }
         }
     }
+    func resetPreferences() {
+        memory.clear()
+        endSession()
+        refresh()
+    }
     func resetTouchLearning() {
+        confirmation = nil
         profile = TouchProfile()
         defaults?.removeObject(forKey:storageKey)
         taps = []
@@ -66,11 +81,15 @@ final class Typing: ObservableObject {
     private func learn(_ word: String) {
         guard predictions, !taps.isEmpty, taps.count == word.count, typed.count == word.count,
               !Predictor.protectedCase(typed), !skipCorrection else { return }
+        record(taps,word:word)
+    }
+    private func record(_ taps:[TouchProfile.Tap],word:String) {
         profile.learn(taps,word:word)
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
         capsLock = false
+        previousTime = -.infinity
         snapshot = nil
         options = []
         resetWord()
@@ -81,9 +100,16 @@ final class Typing: ObservableObject {
     }
     private func resetWord() {
         typed = ""
+        literalKeys = ""
+        digitSuffix = ""
         taps = []
         undo = nil
         skipCorrection = false
+        confirmation = nil
+        phrase = nil
+        recent = []
+        strokeWinner = nil
+        swipeMemoryKey = nil
     }
     private func tokens(_ text: String) -> (String,String) {
         let suffix = text.reversed().prefix { $0.isLetter || $0 == "'" }
@@ -103,6 +129,7 @@ final class Typing: ObservableObject {
         if external && snapshot == current && predictions == lastPredictions { return }
         lastPredictions = predictions
         if external { resetWord() }
+        phrase = nil
         snapshot = current
         committed = false
         repair = nil
@@ -119,43 +146,98 @@ final class Typing: ObservableObject {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
     }
+    // Multiword edits must be confined to the contiguous input we just
+    // produced. A selection change, deletion or external edit clears the span.
+    private func suggestPhrase(_ history:[String], separator:String, split:String? = nil) {
+        guard let snapshot, let model, !history.isEmpty, predictions, canReplace() else { return }
+        let window = Array(history.suffix(6))
+        guard snapshot.hasSuffix(window.joined(separator:" ")+separator) else { recent=[]; return }
+        recent = separator == " " ? window : []
+        var candidate = model.phraseSuggestion(window)
+        if let split, let raw = window.last { candidate = (raw,split) }
+        guard let candidate, !memory.contains(candidate.original,candidate.replacement) else { return }
+        phrase = (candidate.replacement,candidate.original,separator)
+        options = candidate.replacement.count > 12 ? [candidate.replacement] : [candidate.replacement]+Array(options.prefix(2))
+    }
+    private func proposal(_ word:String, previous:String) -> String? {
+        guard let model, !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        if let split = model.splitRun(word) { return split }
+        return model.correction(word,after:previous,taps:taps,profile:profile)
+    }
     func tap(_ raw: String, at point: Point? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
         shiftTime = -.infinity
         if context() != snapshot { resetWord() }
+        if let confirmation, predictions { record(confirmation.taps,word:confirmation.word) }
+        confirmation = nil
         undo = nil
-        let sample = point.map { TouchProfile.Tap(point:$0,fast:now-previousTime < 0.17) }
+        let sample = point.map { TouchProfile.Tap(point:$0,fast:now-previousTime < 0.17,origin:taps.last?.point) }
         previousTime = now
         var key = raw
         if predictions, !symbols, let sample, let c = raw.first, raw.count == 1, !capsLock {
             key = String(profile.key(c,tap:sample))
         }
+        // A border tap should not turn "ig" into "if" before the spelling
+        // model even sees it. Only repair this session's own verified suffix.
+        if raw.count == 1, raw.first?.isLetter == true, literalKeys.count < 32 {
+            literalKeys += shift && !symbols ? raw.uppercased() : raw
+            if predictions && literalKeys.count > 1 && Predictor.shorthand.contains(literalKeys.lowercased()) {
+                key = raw
+                let prefix = String(literalKeys.dropLast())
+                if typed != prefix, typed.count == prefix.count, let text = context(),
+                   text == snapshot, text.hasSuffix(typed), canReplace(), tokens(text).1 == typed {
+                    for _ in typed { erase() }
+                    insert(prefix)
+                    typed = prefix
+                }
+            }
+        }
         let value = shift && !symbols ? key.uppercased() : key
-        let isLetter = value.count == 1 && value.first?.isLetter == true
-        if isLetter {
+        var history = [String]()
+        var splitOffer: String?
+        if value.count == 1 && value.first?.isLetter == true {
             if typed.count < 32 {
                 typed += value
                 if let sample { taps.append(sample) }
             } else { skipCorrection = true }
+        } else if raw.count == 1 && raw.first?.isNumber == true && !recent.isEmpty && typed.isEmpty && digitSuffix.count < 4 {
+            // Carry an existing contraction suggestion over a short number.
+            // Numbers never contribute candidate words or touch labels.
+            digitSuffix += raw
         } else {
+            if [" ",".",",","!","?",";",":"].contains(key), !digitSuffix.isEmpty, typed.isEmpty, !recent.isEmpty {
+                history = recent+[digitSuffix]
+            }
             if [" ",".",",","!","?",";",":","\n"].contains(key),
                predictions, !skipCorrection, !typed.isEmpty, let model,
                let before = context(), before == snapshot, canReplace() {
                 let (previous,partial) = tokens(before)
                 let prefix = before.dropLast(partial.count)
-                let clean = prefix.last.map { $0.isWhitespace || "(".contains($0) } ?? true
-                if clean && partial == typed {
-                    if model.recognizes(typed) { learn(typed) }
-                    else if let next = model.correction(typed,after:previous,taps:taps,profile:profile),
-                            !systemRecognizes(typed), context() == before {
+                let clean = prefix.last.map { $0.isWhitespace || $0 == "(" } ?? true
+                if clean && partial == typed && !Predictor.protectedCase(typed) {
+                    if key != "\n" { history = recent+[typed] }
+                    let recognized = model.recognizes(typed)
+                    if recognized { learn(typed) }
+                    if let next = proposal(typed,previous:previous),
+                       !memory.contains(typed,next), context() == before {
                         let corrected = format(next,upper:typed.first?.isUppercase == true)
-                        let original = typed
-                        for _ in original { erase() }
-                        insert(corrected+value)
-                        if key == " " || key == "\n" { symbols = false }
-                        resetWord()
-                        refresh()
-                        undo = (original,corrected+value)
-                        return
+                        if recognized || systemRecognizes(typed) {
+                            if next.contains(" ") { splitOffer = corrected }
+                        } else {
+                            let original = typed
+                            let samples = taps
+                            if key != "\n" { history = recent + corrected.split(separator:" ").map(String.init) }
+                            for _ in original { erase() }
+                            insert(corrected+value)
+                            if key == " " || key == "\n" { symbols = false }
+                            resetWord()
+                            refresh()
+                            undo = (original,corrected+value,original,corrected)
+                            if samples.count == corrected.count && !corrected.contains(" ") {
+                                confirmation = (corrected,samples)
+                            }
+                            suggestPhrase(history,separator:value)
+                            return
+                        }
                     }
                 }
             }
@@ -166,9 +248,11 @@ final class Typing: ObservableObject {
         insert(value)
         if key == " " || key == "\n" { symbols = false }
         refresh()
+        if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
     }
     func backspace() {
         if let old = undo, context() == snapshot, snapshot?.hasSuffix(old.replacement) == true, canReplace() {
+            memory.remember(old.from,old.edit)
             for _ in old.replacement { erase() }
             insert(old.original)
             resetWord()
@@ -186,22 +270,41 @@ final class Typing: ObservableObject {
         resetWord()
         let text = context() ?? ""
         let prev = predictions ? tokens(text+" ").0 : ""
-        guard let matches = model?.swipe(points,after:prev), !matches.isEmpty else {
+        let adjusted = predictions ? profile.normalizeSwipe(points) : points
+        guard let matches = model?.swipe(adjusted,after:prev), !matches.isEmpty else {
             tap(fallback)
             return
         }
-        let candidates = matches.map { format($0,upper:shift) }
+        var candidates = matches.map { format($0,upper:shift) }
+        if predictions {
+            let key = matches[0]
+            if let preferred = memory.preferredSwipe(key,among:matches) {
+                candidates.swapAt(0,preferred)
+            }
+            swipeMemoryKey = key
+            strokeWinner = candidates[0]
+        }
         repair = nil
         if predictions, committed, snapshot == text, !lastPath.isEmpty,
            text.hasSuffix(replacing), let old = options.first,
            let better = model?.reconsider(lastPath,alternatives:options,next:candidates[0]) {
             repair = (better+" "+candidates[0],old+" "+candidates[0]+" ")
         }
-        lastPath = Predictor.sample(points)
+        lastPath = Predictor.sample(adjusted)
         if text.last?.isLetter == true { insert(" ") }
         commit(candidates[0])
         options = candidates
         if let repair { options[0] = repair.label }
+    }
+    // Repeated letters and punctuation can yield identical swipe paths.
+    // A correction of an unrelated path should never redirect future swipes.
+    private static func sameGesture(_ a:String,_ b:String) -> Bool {
+        func shape(_ word:String) -> [Point] {
+            Layout.path(word.lowercased()).reduce(into:[Point]()) { path, point in
+                if path.last != point { path.append(point) }
+            }
+        }
+        return shape(a) == shape(b)
     }
     private func commit(_ word: String) {
         replacing = word+" "
@@ -211,12 +314,37 @@ final class Typing: ObservableObject {
         shift = capsLock
     }
     func choose(_ word: String) {
+        if let phrase, phrase.label == word {
+            let suffix = phrase.original+phrase.separator
+            guard let text = context(), text == snapshot, text.hasSuffix(suffix), canReplace() else {
+                resetWord()
+                refresh()
+                return
+            }
+            for _ in suffix { erase() }
+            insert(word+phrase.separator)
+            resetWord()
+            refresh()
+            undo = (suffix,word+phrase.separator,phrase.original,word)
+            return
+        }
         let suffix = repair.flatMap { $0.label == word ? $0.suffix : nil } ?? replacing
         guard let text = context(), text == snapshot, suffix.isEmpty || text.hasSuffix(suffix) else {
             refresh()
             return
         }
-        if suffix == typed && !committed { learn(word) }
+        if committed, let key = swipeMemoryKey, strokeWinner != word,
+           options.contains(word), !word.contains(" "),
+           Self.sameGesture(key,word) {
+            memory.remember("swipe:"+key,word)
+        }
+        if suffix == typed && !committed {
+            if suffix == word, let text = snapshot,
+               let alternative = proposal(typed,previous:tokens(text).0) {
+                memory.remember(typed,alternative)
+            }
+            learn(word)
+        }
         if !committed && word == suffix {
             resetWord()
             insert(" ")
