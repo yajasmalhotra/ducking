@@ -3,7 +3,11 @@ import Foundation
 struct Point: Equatable {
     let x, y: Double
     init(_ x: Double, _ y: Double) { self.x = x; self.y = y }
-    func distance(_ b: Self) -> Double { hypot(x-b.x,y-b.y) }
+    func distance(_ b: Self) -> Double {
+        // Coordinates are measured in key widths and rows.
+        let dx = x-b.x, dy = y-b.y
+        return (dx*dx+dy*dy).squareRoot()
+    }
 }
 
 enum Layout {
@@ -86,6 +90,19 @@ final class Predictor {
         let text: String
         let prior: Double
         let bonus: Double
+        let span: Float
+        init(text:String,prior:Double,bonus:Double) {
+            self.text = text
+            self.prior = prior
+            self.bonus = bonus
+            var last:Point?, length = 0.0
+            for byte in text.utf8 where (97...122).contains(byte) {
+                let here = Predictor.keys[Int(byte-97)]
+                if let last { length += here.distance(last) }
+                last = here
+            }
+            span = Float(length)
+        }
     }
     private var strokes = Array(repeating:[Stroke](),count:26*26)
     private var personal = [String:String]()
@@ -220,8 +237,10 @@ final class Predictor {
                 row[lo-1] = .infinity
                 if hi < n { row[hi+1] = .infinity }
                 for j in lo...hi {
-                    let d = trail[i-1].distance(reference[j-1])
-                    let cost = d < 0.35 ? d*d/0.7 : d-0.175
+                    let dx = trail[i-1].x-reference[j-1].x
+                    let dy = trail[i-1].y-reference[j-1].y
+                    let squared = dx*dx+dy*dy
+                    let cost = squared < 0.1225 ? squared/0.7 : squared.squareRoot()-0.175
                     row[j] = cost + min(prior[j-1],min(prior[j],row[j-1])+0.1)
                 }
                 swap(&row,&prior)
@@ -242,17 +261,88 @@ final class Predictor {
         return 0
     }
 
+    // Back off from two words of conversational context to one. A row's
+    // contribution is capped so even a strong association can lose to shape.
+    private static let chat: [String:[String:Double]] = {
+        let corpus = """
+        are you free today. how are you doing. how do you know. how was your day
+        can we talk. can we go. if we can. do we have time. are we there yet
+        i think we should go. when can we meet. let's meet for lunch. nice to meet you
+        can you help me. could you send it. would you like to. i can do it
+        do you want to come over. how about we go. what's up with you
+        what do you think. let me see. let me check. let us know
+        can you get the door. send the details. get the link. check the calendar
+        in the morning. at the station. on the train. to the store. for the first time
+        i need to go. i have to go. i'll be right there. i'll see you then
+        i miss you. i love you. see you in a bit. call you back
+        thanks so much. thank you so much. have a nice day. have a good one
+        sounds good to me. pretty good so far. very good idea. so good
+        a good time. good luck. good evening. good to know. good to see you
+        turn off my alarm. turn on the tv. switch off your phone. get off the bus
+        log in now. log out of the app. sign in with a passkey. sign up for the beta
+        a cup of coffee. grab coffee with me. order some coffee. buy a coffee
+        i hope so. i guess so. is it ok. it is what it is. if you want
+        idk if i can. ig we could. lmk if you need me. i got you. be right back
+        text me when you get home. in a minute. in an hour. on my phone
+        looks like rain. pick me up. thanks for your help. can i ask you
+        i should be there. how soon can you come. are you on your way
+        be back soon. talk to you soon. as soon as possible. soon as i can
+        meeting at work. open a pull request. check out the repo. run the tests
+        ai agent. ai agents. ai slop. vibe coding. vibe coded. vibe coder
+        prompt engineering. context engineering. harness engineering. agentic coding
+        agentic workflows. coding agent. model context protocol. language model
+        machine learning. deep learning. test flight. git commit. git push
+        rage bait. aura farming. brain rot. doom scrolling. group chat. low key
+        """
+        var counts = [String:[String:Double]]()
+        for sentence in corpus.split(whereSeparator:{ $0 == "." || $0.isNewline }) {
+            let words = sentence.split(separator:" ").map(String.init)
+            for i in words.indices.dropFirst() {
+                for n in 1...min(2,i) {
+                    let prefix = words[(i-n)..<i].joined(separator:" ")
+                    counts[prefix,default:[:]][words[i],default:0] += 1
+                }
+            }
+        }
+        return counts.mapValues { row in
+            let total = row.values.reduce(0,+)
+            return row.mapValues { min(1,0.42+0.58*sqrt($0/total)) }
+        }
+    }()
+    private func conversation(_ previous:String, prefix:[String]) -> [String:Double] {
+        var result = Self.chat[previous] ?? [:]
+        if prefix.count >= 2, let row = Self.chat[prefix.suffix(2).joined(separator:" ").lowercased()] {
+            for (word,strength) in row { result[word] = max(result[word] ?? 0,1.25*strength) }
+        }
+        return result
+    }
+
     func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true,
                habits:TypingHabits? = nil, phrasePrefix:[String] = []) -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
         let context = pairs[previous.lowercased()]
+        let chat = conversation(previous.lowercased(),prefix:phrasePrefix)
+        let length = zip(trail,trail.dropFirst()).reduce(0.0) { $0 + $1.0.distance($1.1) }
+        let detail = min(1,max(0,(length-9)/9))
         let shortlist = 18
         let hasHistory = habits?.hasHistory == true || memory?.hasSwipeExamples == true
         typealias Match = (text:String,score:Double,prior:Double)
         var best = [Match](), restrictedMatches = [Match]()
         func ordered(_ lhs:Match,_ rhs:Match) -> Bool {
             lhs.score == rhs.score ? lhs.text < rhs.text : lhs.score < rhs.score
+        }
+        // Keep two bounded queues, even with a long history or a large
+        // personal dictionary. Avoid sorting an entire bucket on every lift.
+        func offer(_ hit:Match, to queue:inout [Match]) {
+            var lo = 0, hi = queue.count
+            while lo < hi {
+                let mid = (lo+hi)/2
+                if ordered(hit,queue[mid]) { hi = mid } else { lo = mid+1 }
+            }
+            guard lo < shortlist else { return }
+            if queue.count == shortlist { queue.removeLast() }
+            queue.insert(hit,at:lo)
         }
         var path = [Point](), lengths = [Double](), template = [Point]()
         // Compare both the straight polyline and a path with rounded turns.
@@ -291,10 +381,23 @@ final class Predictor {
                 let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
                 for stroke in candidates {
                     let restricted = preferCommon && stroke.bonus == 0 && personal[stroke.text] == nil
-                    if restricted && !hasHistory { continue }
+                    // Long paths with multiple turns can identify specialist
+                    // words. Short gestures keep the conversational filter.
+                    let specific = restricted && detail > 0 && endpoints < 0.96 && stroke.text.utf8.count >= 7
+                    if restricted {
+                        if !hasHistory && !specific { continue }
+                        // A rounded path can be much shorter than its template.
+                        // Discard only implausible spans before the full fit.
+                        if Double(stroke.span)+3 < length || Double(stroke.span) > length*2.6+4 { continue }
+                    }
                     let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
                     let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language - (preferCommon ? stroke.bonus : 0)
-                    let limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
+                    var limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
+                    let shapeLimit = 0.55+0.85*detail
+                    if specific && !hasHistory { limit = min(limit,shapeLimit) }
+                    if restricted && !specific && restrictedMatches.count == shortlist {
+                        limit = min(limit,restrictedMatches[shortlist-1].score-bias)
+                    }
                     guard limit > 0 else { continue }
                     path.removeAll(keepingCapacity:true)
                     for byte in stroke.text.utf8 where (97...122).contains(byte) {
@@ -305,31 +408,29 @@ final class Predictor {
                     let curved = path.count > 2 ? error(0.18,cutoff:min(limit,direct,softened))+0.19 : direct
                     let score = bias + min(direct,softened,curved)
                     if best.count == shortlist && score >= best[shortlist-1].score { continue }
-                    if restricted {
-                        restrictedMatches.append((stroke.text,score,stroke.prior))
+                    if specific && min(direct,softened,curved) < shapeLimit {
+                        offer((stroke.text,score+0.5,stroke.prior),to:&best)
                         continue
                     }
-                    best.append((stroke.text,score,stroke.prior))
-                    best.sort(by:ordered)
-                    if best.count > shortlist { best.removeLast() }
+                    if restricted && hasHistory {
+                        offer((stroke.text,score,stroke.prior),to:&restrictedMatches)
+                        continue
+                    }
+                    if !restricted { offer((stroke.text,score,stroke.prior),to:&best) }
                 }
             }
         }
         // A second shortlist keeps dictionary noise from crowding out
         // everyday words and bounds the number of local history lookups.
         if !restrictedMatches.isEmpty {
-            restrictedMatches.sort(by:ordered)
-            for hit in restrictedMatches.prefix(shortlist) {
+            for hit in restrictedMatches {
                 if best.count == shortlist && hit.score > best[shortlist-1].score { break }
                 if (habits?.bonus(hit.text,after:[]) ?? 0) > 0 || (memory?.swipeBoost(hit.text,trail:trail) ?? 0) > 0 {
-                    best.append(hit)
-                    best.sort(by:ordered)
-                    if best.count > shortlist { best.removeLast() }
+                    offer(hit,to:&best)
                 }
             }
         }
         // Only run the more expensive alignment on plausible candidates.
-        let length = zip(trail,trail.dropFirst()).reduce(0.0) { $0 + $1.0.distance($1.1) }
         // Compare every candidate for this gesture with the same weights.
         // Short gestures have fewer turns, so their endpoints matter more.
         let short = max(0,min(1,(6-length)/3))
@@ -342,11 +443,17 @@ final class Predictor {
             return max(maximum,line.distance(trail[i]))
         }
         let straight = max(0,min(1,(0.60-deviation)/0.25))
+        var boosts = [Double]()
+        var exact = false
         for i in best.indices {
             let keys = Layout.path(best[i].text)
             let fit = Self.flexibleFit(trail,keys:keys)
             let evidence = min(0.65,(context?[best[i].text] ?? 0)*0.1)
+            // Conversational priors help on short, uncertain strokes. Ease off
+            // when landmarks agree or the path supplies its own evidence.
+            let uncertainty = keys.count <= 4 ? min(1,fit/1.4)*(1-detail) : 0
             let frequency = best[i].prior * (0.052-0.027*short)
+            if fit < 0.12 { exact = true }
             let informal = Self.shorthand.contains(best[i].text) ? 0.07 : 0
             let word = best[i].text
             let learned = memory?.swipeBoost(word,trail:trail) ?? 0
@@ -372,7 +479,22 @@ final class Predictor {
                     }
                 }
             }
+            let prior = chat[word,default:0] * (0.9-0.55*detail)
+            let repeatBias = keys.count >= 4 && zip(keys,keys.dropFirst()).contains(where: { $0 == $1 })
+                && a.distance(keys[0]) < 0.55 ? 0.115 * min(1,fit*2) : 0
             best[i].score = cost - frequency - evidence - informal - everyday - learned
+            let commonBoost = keys.count <= 2 ? best[i].prior*0.037*uncertainty : max(0,best[i].prior-7)*0.08*uncertainty
+            boosts.append(prior + (previous.isEmpty && keys.count > 2 ? 0 : commonBoost) + (previous.isEmpty ? 0 : repeatBias))
+        }
+        if !exact {
+            for i in best.indices { best[i].score -= boosts[i] }
+        } else if !chat.isEmpty {
+            // Distinct spellings like "of" and "off" trace the same keys.
+            // Context can break that tie even with an exact gesture.
+            for i in best.indices where chat[best[i].text] != nil {
+                let keys = Layout.path(best[i].text)
+                if Self.sample(keys) == trail { best[i].score -= boosts[i] }
+            }
         }
         best.sort(by:ordered)
         // Personal usage only settles close calls. Keep explicit corrections

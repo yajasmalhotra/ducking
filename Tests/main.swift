@@ -185,6 +185,13 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
+    expect(expanded.recognizes(term),"recognized modern term "+term)
+    expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"modern swipe "+term)
+}
+expect(expanded.swipe(Layout.path("of"),after:"turn").first == "off","turn off with no double trace")
+expect(expanded.swipe(Layout.path("of"),after:"out").first == "of","out of")
+expect(expanded.swipe(Layout.path("met"),after:"we").contains("met"),"keep close alternative")
 expect(expanded.recognizes("cryptic"),"recognition dictionary loads")
 expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
 // Common swipe mode filters both winners and alternatives. A brief
