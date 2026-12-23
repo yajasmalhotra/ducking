@@ -21,7 +21,9 @@ final class KeyboardUITests: XCTestCase {
         shot.name = "New verb offer"
         shot.lifetime = .keepAlways
         add(shot)
-        tap(90,634)
+        // This point used to select the second word in a fixed third.
+        // It now belongs to the longer phrase on the left.
+        tap(150,634)
         XCTAssertEqual((field.value as? String)?.lowercased(),"we'll decide ")
     }
 
@@ -66,6 +68,13 @@ final class KeyboardUITests: XCTestCase {
         shot.name = "Typed name completion"
         shot.lifetime = .keepAlways
         add(shot)
+        tap(408,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot pa")
+        let afterDelete = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        afterDelete.name = "Spacing after delete"
+        afterDelete.lifetime = .keepAlways
+        add(afterDelete)
+        tap(198,684)
         tap(198,634)
         XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot patchpilot ")
     }
@@ -231,7 +240,7 @@ final class KeyboardUITests: XCTestCase {
             preview.name = expected
             preview.lifetime = .keepAlways
             add(preview)
-            // The two-slot strip has its divider near the center.
+            // Tap inside the completion, away from the moving divider.
             point(choiceX,634).tap()
             check(expected)
         }

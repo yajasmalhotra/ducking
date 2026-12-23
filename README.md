@@ -40,7 +40,7 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 
 - Tap the four squares at the right of the suggestions to open **Keyboard tools**. Review lives in this menu. Automatic shows Undo after an edit and otherwise leaves the left side free for words. Use the pin to choose Snippets, Paste (on iOS) or None instead.
 - Tap the emoji beside the suggestions to replace a typed or swiped word like “pizza” with 🍕. Press Space first when typing to keep both. Matching runs locally and you can turn off Emoji suggestions in the app.
-- The suggestion bar gives longer words extra space. Swipe across it to see more when full words exceed the available width.
+- Dividers adjust to the width of each suggestion, leaving equal space around the words where the minimum tap targets allow. Swipe across the bar when full words exceed the available width.
 - Tap hellp and choose Hello. Swipe world and use 123 for punctuation. Double-tap Shift for caps lock.
 - Try typing “we are dinner” with R close to the T edge. Ducking can suggest **ate dinner** once it sees the next word, even when you swipe that word. Tap the phrase to accept, then use Undo to restore your original text. A centered tap doesn't trigger this check.
 - Start a swipe just to the F side of the F/G boundary, continue through O to D, then swipe morning. If Food wins narrowly and Good is an alternative, look for Good morning in the first suggestion slot. Tap to accept both words. Clear gestures should outweigh the phrase prior.

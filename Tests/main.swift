@@ -1519,6 +1519,21 @@ do {
     editor.choose(name)
     enter("pat")
     expect(editor.highlightedOption == name,"complete the confirmed spelling")
+    editor.backspace()
+    expect(text.hasSuffix("pa") && !editor.displayedOptions.contains(name),"refresh after deleting a prefix letter")
+    enter("t")
+    expect(editor.highlightedOption == name && editor.displayedOptions.dropFirst().first == name,
+           "restore the confirmed suggestion after retyping a prefix letter")
+    editor.backspace()
+    text = "another field pa"
+    editor.refresh(external:true)
+    enter("t")
+    expect(!editor.displayedOptions.contains(name),"external edit clears the retained name prefix")
+    start()
+    enter(name)
+    editor.choose(name)
+    enter("pat")
+    expect(editor.highlightedOption == name,"confirmed completion before reset")
     editor.resetTypingHabits()
     expect(!editor.options.contains(name),"reset typing habits clears typed names")
     start()
@@ -2274,13 +2289,21 @@ expect(visibleShortcut(.snippets,snippets:true,undo:true) == .snippets &&
        visibleShortcut(.paste,paste:true) == .paste, "manual shortcuts remain available")
 expect(visibleShortcut(.paste) == nil && visibleShortcut(.snippets) == nil, "unavailable shortcuts stay hidden")
 expect(visibleShortcut(.hidden,paste:true,snippets:true,undo:true) == nil, "hide all shortcuts")
-expect(SuggestionBar.widths(available:390,ideal:[52,65,41]) == [130,130,130],"equal short suggestions")
-let flexible = SuggestionBar.widths(available:360,ideal:[170,95,58])
-expect(flexible[0] == 170 && flexible[1] >= 95 && flexible[2] >= 58,"room for a longer suggestion")
+expect(SuggestionBar.widths(available:390,ideal:[52,65,41]) == [52,65,41].map { $0 + 232.0/3 },
+       "equal space beside each label, including short words")
+expect(SuggestionBar.widths(available:300,ideal:[140,66,34]) == [159,85,56],
+       "reserve the smallest tap target before sharing the remaining space")
+expect(SuggestionBar.widths(available:390,ideal:[42,142]) == [145,245],"size a pair by its rendered widths")
+expect(SuggestionBar.widths(available:250,ideal:[180,110,30]) == [180,110,56],"allow full labels to scroll")
 for width in [240.0,313.0,393.0,852.0] {
-    for ideal in [[400.0,300,42],[80.0,180,25],[280.0,270,260],[200.0],[50.0,220]] {
+    for ideal in [[],[400.0,300,42],[80.0,180,25],[280.0,270,260],[200.0],[50.0,220],[25.0,35,196],[20.0,23,30]] {
         let columns = SuggestionBar.widths(available:width,ideal:ideal)
-        expect(abs(columns.reduce(0,+)-width) < 0.001 && columns.allSatisfy { $0 >= 55.99 },"suggestions fit with controls")
+        let required = SuggestionBar.requiredWidth(ideal:ideal)
+        let expected = ideal.isEmpty ? 0 : max(width,required)
+        expect(abs(columns.reduce(0,+)-expected) < 0.001 &&
+               zip(columns,ideal).allSatisfy { $0 >= max($1,56) },"fit labels and full touch targets")
+        let gaps = zip(columns,ideal).compactMap { $0 > 56 ? ($0-$1)/2 : nil }
+        expect(gaps.allSatisfy { abs($0-gaps[0]) < 0.001 },"match the space on both sides of each divider")
     }
 }
 // Sample the complete surface, including outer margins and row intersections.

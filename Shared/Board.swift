@@ -481,7 +481,7 @@ struct Board: View {
                     .foregroundStyle(ink.opacity(best ? 1 : (dark ? 0.75 : 0.88)))
                     .lineLimit(1).fixedSize(horizontal:true,vertical:false)
                     .padding(.leading,edge ? 17 : 9).padding(.trailing,9)
-                    .frame(minWidth:SuggestionBar.minimumWidth,maxWidth:.infinity,maxHeight:.infinity)
+                    .frame(minWidth:0,maxWidth:.infinity,maxHeight:.infinity)
                     .contentShape(Rectangle())
             }
             .background {
@@ -493,7 +493,7 @@ struct Board: View {
             .overlay(alignment:.leading) {
                 if i > 0 {
                     Rectangle().fill(ink.opacity(dark ? 0.10 : 0.09))
-                        .frame(width:1,height:24).allowsHitTesting(false)
+                        .frame(width:1,height:24).offset(x:-0.5).allowsHitTesting(false)
                 }
             }
         }
@@ -580,7 +580,7 @@ struct Board: View {
                     ViewThatFits(in:.horizontal) {
                         SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
                         ScrollView(.horizontal,showsIndicators:false) {
-                            HStack(spacing:0) { suggestionButtons(words,atEdge:action == nil) }
+                            SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
                         }
                         .scrollEdgeEffectHidden()
                         .id(words)
@@ -1158,8 +1158,8 @@ private struct SuggestionColumns: SwiftUI.Layout {
         if let width = proposal.width, width.isFinite {
             return CGSize(width:width,height:SuggestionBar.height)
         }
-        let ideal = subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width }
-        return CGSize(width:ideal,height:SuggestionBar.height)
+        let ideal = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
+        return CGSize(width:SuggestionBar.requiredWidth(ideal:ideal),height:SuggestionBar.height)
     }
 
     func placeSubviews(in bounds:CGRect, proposal:ProposedViewSize, subviews:Subviews, cache:inout ()) {

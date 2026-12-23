@@ -69,6 +69,9 @@ final class Typing: ObservableObject {
     private var taps = [TouchProfile.Tap]()
     private var typed = ""
     private var literalKeys = ""
+    // Keep only the verified remainder of a typed prefix after Delete.
+    // This is for displaying existing draft names, never learning or editing.
+    private var editedDraftPrefix = ""
     private var digitSuffix = ""
     private var habits: TypingHabits
     private var tappedPrefix = [String]()
@@ -242,6 +245,7 @@ final class Typing: ObservableObject {
         tappedPrefix = []
         typed = ""
         literalKeys = ""
+        editedDraftPrefix = ""
         digitSuffix = ""
         taps = []
         undo = nil
@@ -318,8 +322,8 @@ final class Typing: ObservableObject {
                 return
             }
         }
-        if learnsSwipes, !capsLock, typed == partial, typed == literalKeys,
-           let name = draft.completion(partial) {
+        if learnsSwipes, !draft.isEmpty, !capsLock, typed == literalKeys,
+           editedDraftPrefix + typed == partial, let name = draft.completion(partial) {
             let choice = format(name,upper:partial.first?.isUppercase == true)
             let other = model?.suggest(partial,after:cue,phrasePrefix:prefix) ?? []
             options = [choice]+Array(other.filter { $0.lowercased() != name.lowercased() }.prefix(2))
@@ -621,9 +625,13 @@ final class Typing: ObservableObject {
             retry = SwipeRetry(path:lastPath,rejected:rejected,key:swipeMemoryKey ?? rejected,words:swipePrefix,
                                prefix:String(before.dropLast(replacing.count).suffix(32)),remaining:replacing)
         }
+        let retainPrefix = !draft.isEmpty && learnsSwipes && !committed && before == snapshot &&
+            typed == literalKeys && count < replacing.count && replacing == editedDraftPrefix + typed
+        let remainder = retainPrefix ? String(replacing.dropLast(count)) : ""
         resetWord()
         if feedback && preferences.haptics { deleteFeedback() }
         for _ in removed { erase() }
+        if retainPrefix && context() == expected { editedDraftPrefix = remainder }
         refresh()
         guard let snapshot, snapshot == expected || (!expected.isEmpty && snapshot.hasSuffix(expected)) else { return false }
         if !field.literal { undo = (removed+prior,"","","") }

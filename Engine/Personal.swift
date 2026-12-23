@@ -217,19 +217,24 @@ enum SuggestionBar {
     }
     static let minimumWidth = 56.0
 
-    // Keep equal targets for short predictions. Transfer just enough space
-    // from shorter words to fit a long one, keeping a tappable minimum.
+    // Measure the rendered labels (including their padding) before
+    // applying a tap target minimum. Otherwise “I” measures like “The”.
+    static func requiredWidth(ideal:[Double]) -> Double {
+        ideal.reduce(0) { $0 + max(minimumWidth,$1) }
+    }
+
     static func widths(available:Double, ideal:[Double]) -> [Double] {
-        guard !ideal.isEmpty else { return [] }
-        let equal = max(0,available)/Double(ideal.count)
-        let minimum = min(equal,minimumWidth)
-        let demand = ideal.map { max(0,$0-equal) }
-        let spare = ideal.map { max(0,equal-max(minimum,$0)) }
-        let needed = demand.reduce(0,+)
-        let free = spare.reduce(0,+)
-        guard needed > 0, free > 0 else { return Array(repeating:equal,count:ideal.count) }
-        let transfer = min(needed,free)
-        return ideal.indices.map { equal + transfer*(demand[$0]/needed - spare[$0]/free) }
+        // Equal extra space around every label puts the divider halfway
+        // between its neighbors. A very short word can hit the touch
+        // minimum first. Reserve it and share the rest among the others.
+        var spare = max(0,available - ideal.reduce(0,+))
+        var extra = 0.0
+        for (i, width) in ideal.sorted().enumerated() {
+            extra = spare / Double(ideal.count-i)
+            if width + extra >= minimumWidth { break }
+            spare = max(0,spare - (minimumWidth-width))
+        }
+        return ideal.map { max(minimumWidth,$0+extra) }
     }
 }
 
