@@ -82,7 +82,8 @@ final class Typing: ObservableObject {
         let path:[Point]
         let word:String
         let alternatives:[String]
-        let left:String
+        let prefix:[String]
+        var left:String { prefix.last ?? "" }
         let authored:[String]?
     }
     private var swipeBeforeTaps: PreviousSwipe?
@@ -462,7 +463,7 @@ final class Typing: ObservableObject {
         if let completedSwipe, let word = history.last {
             suggestAfterTaps(completedSwipe,word:word,separator:value)
         } else if let prior = swipeBeforeTaps, typed == literalKeys, !skipCorrection,
-                  (4...24).contains(typed.utf8.count) {
+                  (3...24).contains(typed.utf8.count) {
             suggestAfterTaps(prior,word:typed,separator:"")
         }
     }
@@ -621,11 +622,14 @@ final class Typing: ObservableObject {
         // The top suggestion can be a repair of an earlier phrase.
         // Use the word actually inserted, never that label.
         return PreviousSwipe(path:lastPath,word:old,alternatives:Array(options.dropFirst()),
-                             left:Self.swipeContext(text).dropLast().last ?? "",authored:swipePrefix)
+                             prefix:Self.swipeContext(String(text.suffix(96).dropLast(replacing.count))),
+                             authored:swipePrefix)
     }
     private func repair(_ prior:PreviousSwipe, next:String, separator:String, tapped:Bool = false) -> PhraseEdit? {
         guard let better = model?.reconsider(prior.path,alternatives:[prior.word]+prior.alternatives,
-                                             next:next,previous:prior.left,tapped:tapped) else { return nil }
+                                             next:next,previous:prior.left,
+                                             input:tapped ? (separator.isEmpty ? .typing : .completed) : .swipe,
+                                             before:prior.prefix.dropLast().last ?? "") else { return nil }
         let original = prior.word+" "+next, replacement = better+" "+next
         var lesson: SwipeLesson?
         if learnsSwipes, let prefix = prior.authored, !Self.sameGesture(prior.word,better) {

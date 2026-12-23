@@ -62,6 +62,18 @@ final class KeyboardUITests: XCTestCase {
         }
         drag(198,684,373,684,780)
         check("want to")
+        // The O has no loop. Only the continuation distinguishes "too".
+        point(220,740).tap() // G
+        point(373,684).tap() // O
+        point(222,852).tap()
+        drag(198,684,373,684,780)
+        point(176,740).tap() // F
+        point(46,740).tap()  // A
+        point(155,684).tap() // R
+        let before = (field.value as? String ?? "").lowercased().trimmingCharacters(in:.whitespaces)
+        XCTAssertEqual(before,"go to far")
+        point(216,634).tap() // Highlighted suggestion before Space
+        check("go too far")
         // Off-center starts and lifts near the M/N and F/G boundaries.
         // At this width N and M are centered on 307 and 350. Release
         // on opposite sides of the shared boundary around x = 328.

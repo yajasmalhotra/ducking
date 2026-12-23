@@ -1939,10 +1939,12 @@ final class Predictor {
         return original > 1.5 && original-alternative > 4 && original-alternative-(a-b) > 3.5
     }
 
-    // Keep both gestures in the decision. A frequent phrase alone cannot
-    // override a clearly better first path.
+    enum Continuation { case swipe, typing, completed }
+
+    // Keep the stroke in the decision. A frequent phrase alone cannot
+    // override a clearly better path.
     func reconsider(_ path: [Point], alternatives: [String], next: String, previous:String = "",
-                    tapped:Bool = false) -> String? {
+                    input:Continuation = .swipe, before:String = "") -> String? {
         let trail = path.count == 24 ? path : Self.sample(path)
         guard trail.count == 24, let original = alternatives.first else { return nil }
         let word = original.lowercased(), right = next.lowercased()
@@ -1951,6 +1953,28 @@ final class Predictor {
         }
         guard eligible(word), alternatives.count > 1,
               !original.dropFirst().contains(where:{ $0.isUppercase }) else { return nil }
+        // Repeated letters can have the same path even on a perfect
+        // stroke. A new continuation may distinguish them. Never promote
+        // a spelling over an explicit tense or particle cue.
+        let spelling = language?.spellingChoice(word,previous:previous,right:right)
+        var useOriginalComparison = spelling == nil
+        if let spelling, spelling != word, eligible(spelling),
+           next == right, !Self.protectedCase(next), !Self.shorthand.contains(right), personal[right] == nil {
+            let prefix = before.isEmpty ? [previous] : [before,previous]
+            let fixed = Self.repeatedLetterForm(word,after:previous,prefix:prefix)
+            // A preceding determiner or range often marks two nouns or
+            // adjectives joined by "to" (e.g. "from mild to severe").
+            let range = word == "to" && ["a","an","the","from","through","between"].contains(before)
+            // A particle verb can also be a noun ("sign of life"). Keep
+            // the two-sided comparison when only that one cue is visible.
+            if before.isEmpty && fixed == "off" { useOriginalComparison = true }
+            if !range && fixed != word {
+                return original.first?.isUppercase == true ? spelling.capitalized : spelling
+            }
+        }
+        // Before four letters only offer an alternate spelling of the
+        // same gesture. A short prefix is weak evidence for a different path.
+        if input == .typing && right.utf8.count < 4 { return nil }
         func cost(_ w:String) -> Double {
             let shape = Self.sample(Layout.path(w))
             guard shape.count == 24 else { return .infinity }
@@ -1971,6 +1995,7 @@ final class Predictor {
             let other = candidate.lowercased()
             guard eligible(other), other != word,
                   !candidate.dropFirst().contains(where:{ $0.isUppercase }) else { continue }
+            if !useOriginalComparison, VisitRanker.path(word) == VisitRanker.path(other) { continue }
             let penalty = cost(other)-baseline
             let pair = pairs[other]?[right] ?? 0
             let gain: Double
@@ -1980,14 +2005,14 @@ final class Predictor {
                 guard penalty < 1.8, new > 1.5, new-old > 4.0, new-old-(a-b) > 3.5 else { continue }
                 // A tapped continuation may still be a prefix. Require stronger
                 // evidence to displace a well-established phrase on the left.
-                if tapped, (pairs[previous]?[word] ?? 0) > 6, new-old < 5.5 { continue }
+                if input != .swipe, (pairs[previous]?[word] ?? 0) > 6, new-old < 5.5 { continue }
                 gain = min(2.3,0.32*(new-old))
             } else {
                 // Back off to corpus counts when the network has no score.
                 // A common continuation alone cannot undo a strong prefix.
                 guard pair >= log(10.0), pair > evidence,
                       (pairs[previous]?[word] ?? 0) <= (pairs[previous]?[other] ?? 0) else { continue }
-                if tapped {
+                if input != .swipe {
                     // Without a neural comparison, require independent support
                     // from the left or a strong match at sentence start.
                     let supported = pairs[previous]?[other] != nil || Self.chat[previous]?[other] != nil
@@ -2811,7 +2836,27 @@ private final class SwipeLanguage {
         let data: Data
         var values: [Float] { data.map { Float(Int8(bitPattern:$0))*scale } }
     }
+    // The trained comparison is distilled into a sparse lookup. Both
+    // spellings share one set of scores, with opposite signs.
+    private struct DoubleLetter: Decodable {
+        let other: String
+        let scores: [String:Int]
+        let left: [String:Int]
+    }
+    private let doubles: [String:DoubleLetter]
+    private let single: [String:String]
+
+    func spellingChoice(_ word:String, previous:String, right:String) -> String? {
+        let key = single[word] ?? word
+        guard let pair = doubles[key] else { return nil }
+        let direction = key == word ? 1 : -1
+        if pair.left[previous] == -direction { return word }
+        guard let value = pair.scores[right] else { return nil }
+        return value > 0 ? pair.other : key
+    }
+
     private final class Parameters: Decodable {
+        let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
         let recovery, phrasing, detail, preference, diagonal: SwipeDecision?
@@ -2859,6 +2904,10 @@ private final class SwipeLanguage {
         detail = p.detail
         preference = p.preference
         diagonal = p.diagonal
+        doubles = (p.doubles ?? [:]).filter { key, pair in
+            key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
+        }
+        single = Dictionary(doubles.map { ($0.value.other,$0.key) },uniquingKeysWith:{ a,_ in a })
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

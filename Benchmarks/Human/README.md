@@ -639,3 +639,37 @@ done
 For recorded paths, infer a possible continuation only when the next row's cue matches the current target and available prefix. Sample every fifth qualifying pair. Only the first gesture comes from a human. The editor receives the prefix, swipe and exact taps for the continuation. The intended swipe spelling is reserved for scoring. Learning and auto-capitalization are disabled.
 
 Use `--rows` on the Swift executable for the prefix, target, continuation, swipe result, offers before and after Space, and whether a shorter prefix triggered a preview. Rejected gestures count in the denominator and have no output row. The runner taps each matching offer after Space and checks the full text and Undo availability. Other offers count as errors even if they form a plausible phrase.
+
+## Repeated letters and the next word
+
+Use the CC0 English file and the two frozen networks from the word-context instructions. This optional command regenerates just the spelling comparisons. Build 34 used the December 19 export above.
+
+```sh
+VECLIB_MAXIMUM_THREADS=1 python3 Training/doubles.py "$d/english.txt" Engine/context.txt "$d/context-check.txt"
+cmp Engine/context.txt "$d/context-check.txt"
+```
+
+For each pair, fit a regularized binary classifier over both networks’ input embeddings. Combine its output with observed continuation counts and conversational examples. Drop weak decisions and store only the winning directions. Frequently shared continuations still use the existing two-sided model. A separate left-word check protects phrases like “according to”. No FUTO gestures or private typing history enter this fit.
+
+The simulation fixes both phrases in advance. In each pair the first two spellings collapse to identical keys. Generate the same first motion for both, then enter the last word through taps (Mixed) or a second generated motion (Bridge). The two runners handle gesture activation differently. Compare builds within each runner.
+
+```sh
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Mixed.swift -o "$d/mixed"
+swiftc -O Engine/*.swift Benchmarks/Human/Bridge.swift -o "$d/bridge"
+for flags in "" "--check"; do
+    python3 Benchmarks/Human/repeated_keys.py $flags | "$d/mixed"
+    python3 Benchmarks/Human/repeated_keys.py $flags --both | "$d/bridge"
+done
+for source in dev-motion test-motion; do
+    python3 Benchmarks/Human/mixed.py --recorded "$d/$source.tsv" |
+        awk -F '\t' '$1 ~ /^(to|too|of|off|meet|met|feel|fell|good|god)$/' | "$d/mixed"
+done
+for source in regions unseen; do
+    python3 Benchmarks/Human/mixed.py --recorded "$d/$source.tsv"
+done | awk -F '\t' '$1 ~ /^(to|too|of|off|meet|met|feel|fell|good|god)$/' | "$d/mixed"
+for flags in "" "--check"; do
+    python3 Benchmarks/Human/mixed.py --controls $flags
+done | awk -F '\t' '$2 == "go" && ($1 == "to" || $1 == "too")' | "$d/mixed"
+```
+
+Use the `--intent` files prepared above. For the Build 33 comparison extract `git archive 4dfdd44 Engine Shared | tar -x -C "$d/previous"` into an empty directory and compile the same runners against those files. Run both older binaries with that directory as the working directory to load its original resources. Each recorded comparison uses all qualifying adjacent pairs within that source. An optional `--rows` on the runner prints the actual predictions.

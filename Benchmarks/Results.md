@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 34 · When two spellings trace the same keys
+
+The next word can distinguish **to/too**, **feel/fell**, **meet/met**, **of/off** and **good/god**. The first choice is unchanged. A matching suggestion takes one tap to apply. The 160 earlier simulated “go too far” inputs all initially read “go to far”. Build 34 offered “too far” before and after Space in all 160. Replay accepted each one after Space and verified the resulting text. In 160 “go to work” controls, both builds got 158 right with no incorrect offers. The other two swipes produced “gl”.
+
+| Enter the first word by swiping | Trials | Correct without accepting, both builds | Useful offers, 33 → 34 | Wrong offers, 33 → 34 |
+| --- | ---: | ---: | ---: | ---: |
+| Tap next word, development | 2,048 | 979 | 253 → 762 | 4 → 4 |
+| Tap next word, second phrase list | 2,048 | 1,001 | 183 → 598 | 8 → 8 |
+| Swipe next word, development | 2,048 | 932 | 288 → 691 | 6 → 7 |
+| Swipe next word, second phrase list | 2,048 | 950 | 163 → 502 | 8 → 10 |
+| Recorded development swipe, tap next | 2,060 | 1,994 | 3 → 3 | 1 → 0 |
+| Recorded test swipe, tap next | 1,898 | 1,815 | 5 → 8 | 1 → 2 |
+| Additional recorded swipe, tap next | 469 | 458 | 1 → 2 | 1 → 1 |
+
+The [paired replay](Human/README.md#repeated-letters-and-the-next-word) deliberately repeats ambiguous paths and includes some artificial phrases. The conversational training examples overlap the prompts. Both phrase lists and public splits informed development. The additional recorded rows use the regions and unseen files from earlier work. Only the first swipe is recorded, and all taps are simulated. These results do not estimate the improvement on a phone.
+
+In the recorded test sample, “she fell over” became recoverable. One correct “they moved to far” fragment got a misleading suggestion for “too far”. The paired runs also counted a correct first-word repair with an incorrect next swipe as a wrong offer. While typing the second list, 71 of 2,048 trials showed a preview on a shorter prefix, including “loud” before “loudly”. The table scores the final suggestion after Space or the second swipe. A partial preview never edits the text. In the 4,427 recorded trials there were five temporary previews, including “too hot” on the way to “to hotels”.
+
+The offline classifier uses embeddings from both existing language networks plus continuation counts. The exported decisions add 10,279 bytes. They are consulted locally without another network pass. A word can veto a change, and an explicit tense cue two words back can preserve “did you meet”. Accepting a repeated-letter spelling does not retrain the swipe motion.
+
+The median p95 tap time in three interleaved optimized Mac replays per build was 1.53 ms before and 1.58 ms after. Peak process footprint ranged from 20.58 to 21.00 MB before and 20.82 to 20.99 MB after. These ranges overlap. The 2,048 development cases per run include the editor and exclude rendering and haptics. Some runs overlapped simulator activity.
+
+The simulator, signed device app and Mac preview built successfully. The separate iOS test app passed 18 tap and drag cases in one XCTest. It verified “go to far” before accepting the highlighted suggestion and “go too far” afterward. This test ran on a simulator, so physical iPhone feel remains unverified.
+
 ## Build 33 · Swipe one word, tap the next
 
 If the phrase reads “we are dinner”, the bar can offer **ate dinner** as soon as you finish tapping “dinner”. The first word stays put until you accept. The on-device model compares nearby readings of the gesture with and without the tapped word. When that comparison is unavailable, a word pair needs additional support from the left or a strong match at the start of a sentence.

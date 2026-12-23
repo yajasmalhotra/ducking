@@ -882,6 +882,68 @@ do {
     editor.resetPreferences()
 }
 
+// Repeated letters share a path. Do not teach a different gesture for
+// the exact same stroke, and never use an unverified earlier sentence.
+do {
+    let editor = fresh()
+    editor.resetPreferences()
+    func toPhrase(_ cue:String, _ right:String, swipe:Bool = false) {
+        tapMessage(editor,cue+" ")
+        editor.swipe(Layout.path("to"),fallback:"t")
+        if swipe { editor.swipe(Layout.path(right),fallback:"x") }
+        else { for letter in right+" " { editor.tap(String(letter)) } }
+    }
+    tapMessage(editor,"go ")
+    editor.swipe(Layout.path("to"),fallback:"t")
+    for c in "far" { editor.tap(String(c)) }
+    expect(text == "go to far" && editor.displayedOptions.prefix(2).elementsEqual(["far","too far"]),
+           "preview a likely double before pressing Space")
+    for c in "mers" { editor.tap(String(c)) }
+    editor.choose("too far")
+    expect(text == "go to farmers","drop a short preview as soon as the word grows")
+    toPhrase("go","far")
+    expect(text == "go to far " && editor.options.first == "too far","offer too far on an exact path")
+    editor.choose("too far")
+    expect(text == "go too far " && prefs.data(forKey:"ducking.swipeExamples.v1") == nil,
+           "a double letter does not change motion learning")
+    expect(editor.undoLast() && text == "go to far ","undo exact-path repair")
+    toPhrase("go","far",swipe:true)
+    expect(!editor.options.contains("too far"),"respect a rejected double across input modes")
+    editor.resetPreferences()
+    toPhrase("go","far",swipe:true)
+    expect(text == "go to far " && editor.options.first == "too far","two-swipe continuation")
+    toPhrase("go","work")
+    expect(text == "go to work " && !editor.options.contains("too work"),"keep infinitive")
+    toPhrase("from light","heavy")
+    expect(!editor.options.contains("too heavy"),"protect a range after two words")
+    tapMessage(editor,"did you ")
+    editor.swipe(Layout.path("meet"),fallback:"m")
+    for c in "yesterday " { editor.tap(String(c)) }
+    expect(text == "did you meet yesterday " && !editor.options.contains("met yesterday"),
+           "keep the auxiliary from two words back")
+    var settings = Preferences()
+    settings.add("Too")
+    editor.apply(settings)
+    toPhrase("go","far")
+    expect(!editor.options.contains("too far"),"respect a personal spelling")
+    editor.apply(Preferences())
+    editor.resetTypingHabits()
+    editor.resetPreferences()
+    func double(_ word:String,_ following:String, after cue:String = "") -> String? {
+        expanded.reconsider(Layout.path(word.lowercased()),alternatives:[word,"other"],
+                            next:following,previous:cue)
+    }
+    expect(double("To","much") == "Too","keep sentence capitalization")
+    expect(double("TO","much") == nil && double("to","FAR") == nil,"protect capitalized acronyms")
+    expect(double("feel","asleep",after:"i") == "fell","resolve past tense")
+    expect(double("fell","better",after:"we") == "feel","resolve present tense")
+    expect(double("feel","asleep",after:"can") == nil,"respect a modal verb")
+    expect(double("met","tomorrow",after:"never") == nil,"respect a participle cue")
+    expect(double("to","early",after:"according") == nil,"keep fixed prepositions")
+    expect(double("good","knows") == "god","distinguish identical good and god paths")
+    expect(double("of","topic") == "off","resolve a repeated final key")
+}
+
 // A correction selected after the second swipe must train the first
 // gesture only. An immediate Undo must also roll back that observation.
 do {
