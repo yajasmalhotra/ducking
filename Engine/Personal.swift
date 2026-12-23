@@ -312,39 +312,88 @@ struct ThumbRoll<ID: Hashable> {
     }
 }
 
+// Track only the first substantial move. A long press ending with a
+// sudden slip has a very short movement interval despite its duration.
+struct SwipeMotion {
+    private var onset: Double?
+    mutating func observe(start:Point, point:Point, at time:Double) {
+        guard onset == nil else { return }
+        if start.distance(point) >= 0.16 { onset = time }
+    }
+    func movingTime(until end:Double) -> Double { max(0,end-(onset ?? end)) }
+}
+
 enum SwipeSensitivity: String, Codable, CaseIterable {
     case off, low, balanced, high
 
     // Use key widths and rows instead of pixels. Short adjacent-key words
     // need a continuous, deliberate drag, not just a displaced lift sample.
-    func accepts(_ path:[Point], duration:Double, midWord:Bool, rollover:Bool = false) -> Bool {
+    func accepts(_ path:[Point], duration:Double, midWord:Bool, rollover:Bool = false,
+                 movingFor:Double? = nil) -> Bool {
         guard self != .off, let start = path.first, let end = path.last else { return false }
-        // Thumb overlap is strong evidence of tapping. Keep long, deliberate
-        // swipes available even when the next thumb lands early.
-        if rollover && duration < 0.15 && !path.contains(where:{ start.distance($0) >= 1.8 }) { return false }
-        if self == .high { return path.contains { start.distance($0) > 0.76 } }
+        if self == .high {
+            if rollover && duration < 0.15 { return path.contains { start.distance($0) >= 1.8 } }
+            return path.contains { start.distance($0) > 0.76 }
+        }
         guard path.count >= 4 else { return false }
         let low = self == .low
         guard duration >= (low ? 0.085 : 0.055) else { return false }
         let radius = midWord ? (low ? 2.3 : 1.85) : (low ? 1.6 : 1.18)
-        if path.dropLast().contains(where:{ start.distance($0) >= radius }) { return true }
-        // A close pair (e.g. W→E) can start and end inside the gap.
-        // Require a sustained path with motion distributed across the
-        // stroke. A tap with a displaced lift, or two thumbs, cannot qualify.
-        if !low && !midWord && !rollover && duration >= 0.15 && path.count >= 7 {
+        let moving = path.dropLast()
+        // Overlapping short taps stay taps even when one thumb lingers.
+        if rollover && !moving.contains(where:{ start.distance($0) >= 1.8 }) { return false }
+        if !midWord, let movingFor, movingFor < 0.036,
+           !moving.contains(where:{ start.distance($0) >= 1.8 }) {
+            // A fast drag can still be deliberate if the finger reached
+            // its target before the final lift event.
+            let jump = path[path.count-2].distance(end)
+            if movingFor < 0.025 || jump > 0.34*start.distance(end) { return false }
+        }
+        if moving.contains(where:{ start.distance($0) >= radius }) { return true }
+        // Short sweeps must make ordered progress through both halves.
+        // For a partial key width also require evidence for a familiar pair.
+        if !low && !midWord && !rollover && duration >= 0.08 && path.count >= 6 {
             let distance = start.distance(end)
-            if distance >= 0.65 && distance < 1.35 {
-                let along = path.dropFirst().dropLast().map {
-                    (($0.x-start.x)*(end.x-start.x)+($0.y-start.y)*(end.y-start.y))/(distance*distance)
+            let minimum = duration < 0.11 ? 0.82 : 0.56
+            // A short word can turn a corner and end near its start,
+            // e.g. W → A → S. Keep the excursion as evidence of intent.
+            if distance >= minimum && distance < 1.35 &&
+               (distance >= 0.82 || Self.adjacentSweep(start,end) ||
+                (duration >= 0.15 && distance >= 0.65 && moving.contains { start.distance($0) >= 0.82 })) {
+                var early = false
+                for p in moving.dropFirst() {
+                    let t = ((p.x-start.x)*(end.x-start.x)+(p.y-start.y)*(end.y-start.y))/(distance*distance)
+                    if early && (0.54...0.88).contains(t) { return true }
+                    if (0.12...0.46).contains(t) { early = true }
                 }
-                if let first = along.firstIndex(where:{ (0.15...0.44).contains($0) }),
-                   along.dropFirst(first+1).contains(where:{ (0.56...0.85).contains($0) }) { return true }
             }
         }
         guard !midWord, duration >= (low ? 0.16 : 0.105),
               start.distance(end) >= (low ? 0.95 : 0.82) else { return false }
         let halfway = Point((start.x+end.x)/2,(start.y+end.y)/2)
         return path.dropFirst().dropLast().contains { $0.distance(halfway) < 0.36 }
+    }
+
+    // Only very short drags need a language prior. Longer gestures still
+    // have the entire swipe vocabulary. Cache the QWERTY landmarks once.
+    private static let neighbors: [(Point,Point)] = [
+        "we","as","uh","ok","hi","er","aw","dr","re","ik","jk","nm","fr","ty",
+        "dw","tf","ft","op","gf","ed","de","gc"
+    ].map { word in
+        let keys = Layout.path(word)
+        return (keys[0],keys[1])
+    }
+
+    private static func adjacentSweep(_ a:Point,_ b:Point) -> Bool {
+        let dx = b.x-a.x, dy = b.y-a.y
+        for (start,end) in neighbors where a.distance(start) <= 0.72 && b.distance(end) <= 0.76 {
+            let x = end.x-start.x, y = end.y-start.y
+            // Accept similar offsets at both ends. Reject sideways drift,
+            // especially when the movement only grazes the next key.
+            let along = x*dx+y*dy, across = abs(x*dy-y*dx)
+            if along > 0.42 && across < along*0.9 { return true }
+        }
+        return false
     }
 }
 

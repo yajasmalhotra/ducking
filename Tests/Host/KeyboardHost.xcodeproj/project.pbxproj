@@ -1,0 +1,29 @@
+// !$*UTF8*$!
+{
+archiveVersion = 1;
+classes = {};
+objectVersion = 56;
+objects = {
+A1 = {isa = PBXProject; buildConfigurationList = P1; compatibilityVersion = "Xcode 14.0"; mainGroup = G1; productRefGroup = G2; projectDirPath = ""; targets = (N1,N2);};
+G1 = {isa = PBXGroup; children = (F1,F2,G2); sourceTree = "<group>";};
+G2 = {isa = PBXGroup; children = (R1,R2); name = Products; sourceTree = "<group>";};
+F1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardHost.swift; sourceTree = "<group>";};
+F2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardUITests.swift; sourceTree = "<group>";};
+R1 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = KeyboardHost.app; sourceTree = BUILT_PRODUCTS_DIR;};
+R2 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = KeyboardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+B1 = {isa = PBXBuildFile; fileRef = F1;};
+B2 = {isa = PBXBuildFile; fileRef = F2;};
+S1 = {isa = PBXSourcesBuildPhase; files = (B1);};
+S2 = {isa = PBXSourcesBuildPhase; files = (B2);};
+T1 = {isa = PBXTargetDependency; target = N1;};
+N1 = {isa = PBXNativeTarget; buildConfigurationList = P2; buildPhases = (S1); buildRules = (); dependencies = (); name = KeyboardHost; productName = KeyboardHost; productReference = R1; productType = "com.apple.product-type.application";};
+N2 = {isa = PBXNativeTarget; buildConfigurationList = P3; buildPhases = (S2); buildRules = (); dependencies = (T1); name = KeyboardUITests; productName = KeyboardUITests; productReference = R2; productType = "com.apple.product-type.bundle.ui-testing";};
+P1 = {isa = XCConfigurationList; buildConfigurations = (C1); defaultConfigurationName = Debug;};
+P2 = {isa = XCConfigurationList; buildConfigurations = (C2); defaultConfigurationName = Debug;};
+P3 = {isa = XCConfigurationList; buildConfigurations = (C3); defaultConfigurationName = Debug;};
+C1 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; PRODUCT_NAME = "$(TARGET_NAME)"; ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; GENERATE_INFOPLIST_FILE = YES;};};
+C2 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = local.ducking.KeyboardHost; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES;};};
+C3 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = local.ducking.KeyboardUITests; TEST_TARGET_NAME = KeyboardHost;};};
+};
+rootObject = A1;
+}

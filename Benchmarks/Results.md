@@ -1,5 +1,42 @@
 # Ducking keyboard benchmarks
 
+## Build 21 · Taps and short swipes
+
+Balanced now uses the time between the first substantial move and lift, the size of the last jump, and ordered movement through the stroke. Short slides during thumb overlap stay taps. Partial strokes can qualify if they point toward a familiar pair such as W → E or O → K. The timing and overlap guards also apply to Low. High and Off retain the previous behavior. [Reproduction and independent app test](Human/README.md#tap-and-swipe-intent)
+
+### Synthetic checks
+
+We fixed the recognition rules using development gestures and compared both versions on separate random seeds. The same word or tap intent and movement go to each version. A false activation counts any gesture classified as a swipe on a tap trial, regardless of which word it might produce.
+
+| Separate check | Build 20 | Build 21 |
+| --- | ---: | ---: |
+| Short swipes accepted, 2,000 | 1,930 | 1,957 |
+| Correct first choice, 2,000 | 1,761 (88.05%) | 1,788 (89.40%) |
+| False activations during a three-sample slip, 1,000 | 407 | 0 |
+| False activations during an 8–60 ms release, 1,000 | 393 | 202 |
+| False activations during smooth drift, 1,000 | 59 | 55 |
+| False activations during overlapping taps, 1,000 | 190 | 0 |
+| False activations during rocking or midword taps, 2,000 | 0 | 0 |
+
+The gains on short words came from “we”, “as”, “ok” and “ik”. The controls deliberately exaggerate movement. They cannot estimate a real user’s accidental swipe rate. Overlap here is a flag provided to the recognizer, without simulating iOS delivering two touch streams. The two-thumb ordering and timing checks also passed in the regression suite.
+
+### Recorded gestures
+
+This replay applies the keyboard’s one-point movement filter and retains relative sample times. Compare these results only within the table. Build 20’s earlier results used unfiltered coordinates. In the public test split six additional intended swipes became correct, while four previously correct “was” gestures became taps. The one-letter prompts are mostly stationary. They provide limited information about messy typing.
+
+| Public FUTO replay | Build 20 | Build 21 |
+| --- | ---: | ---: |
+| Correct first choice, development, 52,565 | 44,951 | 44,956 |
+| Correct first choice, test, 48,401 | 41,247 | 41,249 |
+| Test swipes rejected | 125 | 123 |
+| Test “a” and “I” prompts treated as swipes, 1,199 | 18 | 17 |
+
+### Independent iOS app and cost
+
+The iPhone and simulator Release builds and Mac regression suite passed. The first host check expected a keyboard accessibility element that the extension did not expose. The host now waits for iOS’s keyboard notification. All ten text checks passed on a dedicated 440 × 956 point simulator. A W tap, small slide and rapid release over E each produced “w”. A deliberate drag to the same endpoint and a shorter 29-point sweep both gave “we”. The remaining results were “as”, “ok”, “hi”, “yeah ig” and “what if”. This was simulated input in a separate app, without an attached phone.
+
+An optimized Mac microbenchmark measured approximately 44 ns per old decision and 79 ns including the new motion tracker. It replayed the 8,000 synthetic check paths without sample filtering, using the median of three runs of 15 batches of 20 passes. This excludes iOS event handling, rendering, haptics and word prediction.
+
 ## Build 20 · Short swipes near a key boundary
 
 A 336-coefficient on-device network checks close readings of nearly straight swipes. It estimates whether the endpoints shifted together or the finger coasted along the path. A separate rule helps a familiar abbreviation at a boundary between adjacent letters, unless the previous word strongly suggests the existing choice. The keyboard still applies personal corrections last. [Reproduce the tests and training](Human/README.md#two-letter-swipes).

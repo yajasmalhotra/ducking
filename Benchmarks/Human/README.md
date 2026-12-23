@@ -56,6 +56,42 @@ for group in close messages specific; do
 done
 ```
 
+## Tap and swipe intent
+
+Use the downloaded public split files and the shell setup above. The optional `--intent` mode keeps elapsed sample times and one-letter “a” and “I” prompts. The replay applies the same one-point movement filter as the iOS keyboard at a 44 × 56 point key pitch. It always keeps the first and final events. Earlier gesture benchmarks use all supplied samples, so compare only within this replay. No source identifiers or absolute timestamps are exported.
+
+```sh
+mkdir -p "$d/baseline"
+git archive 5fb7b52 Engine | tar -x -C "$d/baseline"
+swiftc -O -D LEGACY_MOTION "$d"/baseline/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/old"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/new"
+for split in dev test; do
+    python3 Benchmarks/Human/prepare.py --intent < "$d/$split.jsonl" > "$d/$split-motion.tsv"
+done
+for split in dev check; do
+    python3 Benchmarks/Human/intent.py "$split" > "$d/$split-simulated.tsv"
+done
+for set in dev-simulated check-simulated dev-motion test-motion; do
+    for decoder in old new; do
+        echo "$set $decoder"
+        "$d/$decoder" < "$d/$set.tsv"
+    done
+done
+```
+
+Use `--rows` on the binary for individual decisions. For each deliberate swipe the target must be the first prediction, including rejected gestures in the denominator. For taps the metric only checks that no swipe fired. A one-letter prompt is an imperfect proxy for tapping. The recorded corpus has no two-thumb overlap labels. The simulated overlap case supplies the rollover flag to the recognizer. The separate thumb-order tests in Tests/main.swift cover event sequencing.
+
+The synthetic generator draws 100 paths for each of 20 short words, plus 1,000 taps in each of six stress conditions. Slips concentrate motion in the final three samples. Releases spread it over the final 8–60 ms. Other controls simulate steady drift, rocking back onto a key, overlapping thumbs and sliding within an unfinished typed word. These are deliberately difficult movements and do not estimate the frequency of mistakes in everyday typing.
+
+### Independent iOS text field
+
+Use a disposable copy of a configured 440 × 956 point iPhone simulator in portrait with the software keyboard visible and Ducking selected. Install the app and extension first. Keep Balanced sensitivity and clear any personal learning on the test copy. The test opens a separate SwiftUI app with its own bundle ID and no access to Ducking’s model. It uses real key coordinates and timed drags. Check that the test ran without skips.
+
+```sh
+xcodebuild test -project Tests/Host/KeyboardHost.xcodeproj -scheme KeyboardUITests \
+    -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO
+```
+
 ## Two-letter swipes
 
 Compile the short replay from the repository root. Both words in each pair get the same 100 motor seeds for each prefix, including unlikely combinations. This separates changes in how the decoder handles movement from differences in which swipes it saw. Development and check use different seeds and different nonempty prefixes. The typing history, where used, stays fixed across all rows. A rejected gesture is a miss.

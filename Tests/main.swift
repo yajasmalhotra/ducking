@@ -1072,6 +1072,35 @@ expect(!SwipeSensitivity.low.accepts(adjacent,duration:0.125,midWord:false),"low
 expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal swipe retained")
 expect(!SwipeSensitivity.off.accepts(swipe,duration:0.29,midWord:false),"disable swipe")
 expect(SwipeSensitivity.high.accepts(drift,duration:0.04,midWord:false),"legacy sensitivity")
+do {
+    // Use the same total press duration and geometry for a tap that
+    // slipped at lift and a deliberate drag. Only the sample times vary.
+    let points = (0...8).map { Point(1.5+Double($0)/8,0.5) }
+    func timed(_ path:[Point],_ delay:Double, mode:SwipeSensitivity = .balanced) -> Bool {
+        var motion = SwipeMotion()
+        for i in 1..<(path.count-1) {
+            let t = delay+(0.18-delay)*Double(i)/Double(path.count-1)
+            motion.observe(start:path[0],point:path[i],at:t)
+        }
+        return mode.accepts(path,duration:0.18,midWord:false,movingFor:motion.movingTime(until:0.18))
+    }
+    expect(timed(points,0),"steady W to E motion")
+    expect(!timed(points,0.16),"delayed lift slip stays W")
+    expect(!timed(points,0.16,mode:.low),"low sensitivity protects a delayed slip")
+    expect(timed(points,0.16,mode:.high),"leave high sensitivity alone")
+    expect(!timed(points,0,mode:.off),"off still means tap")
+    let partial = (0...8).map { Point(1.7+Double($0)*0.08,0.5) }
+    expect(SwipeSensitivity.balanced.accepts(partial,duration:0.125,midWord:false),"short W to E")
+    expect(!SwipeSensitivity.balanced.accepts(partial,duration:0.125,midWord:true),"preserve typed prefix")
+    let aside = (0...8).map { Point(1.5,0.2+Double($0)*0.08) }
+    expect(!timed(aside,0),"small sideways drift on W stays a tap")
+    let stationary = [Point(1.5,0.5),Point(1.55,0.5),Point(1.62,0.5),Point(2.37,0.5)]
+    expect(!timed(stationary,0),"no substantial movement before lift")
+    expect(!SwipeSensitivity.balanced.accepts(points,duration:0.2,midWord:false,rollover:true),
+           "lingering second thumb is still a tap")
+    expect(SwipeSensitivity.balanced.accepts(swipe,duration:0.2,midWord:false,rollover:true,movingFor:0.14),
+           "long overlapping swipe")
+}
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
 expect(legacy.learnFromTyping && legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
 expect(legacy.tapAreas == TapAreas(),"older settings get full margin coverage")

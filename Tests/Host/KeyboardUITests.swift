@@ -1,0 +1,57 @@
+import XCTest
+
+// Use a disposable simulator with Ducking already enabled and selected.
+// The coordinates are measured on a 440 × 956 point portrait iPhone.
+final class KeyboardUITests: XCTestCase {
+    func testTyping() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let field = app.textFields["sample"]
+        XCTAssertTrue(field.waitForExistence(timeout:8))
+        guard app.frame.size == CGSize(width:440,height:956) else {
+            throw XCTSkip("Requires a 440 × 956 point portrait iPhone")
+        }
+        // Third-party keyboards can be absent from the host's accessibility tree.
+        guard app.staticTexts["keyboardShown"].waitForExistence(timeout:6), !app.keys["shift"].exists else {
+            XCTFail("Select Ducking with the globe key before testing")
+            return
+        }
+        func point(_ x:Double,_ y:Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956))
+        }
+        func drag(_ x:Double,_ y:Double,_ u:Double,_ v:Double,_ speed:Double,hold:Double = 0.025) {
+            point(x,y).press(forDuration:hold,thenDragTo:point(u,v),
+                             withVelocity:XCUIGestureVelocity(rawValue:speed),thenHoldForDuration:0)
+        }
+        func check(_ expected:String, line:UInt = #line) {
+            let actual = (field.value as? String ?? "").lowercased().trimmingCharacters(in:.whitespaces)
+            print("Expected",expected,"received",actual)
+            XCTAssertEqual(actual,expected,line:line)
+            app.buttons["Clear"].tap()
+        }
+        point(67,684).tap()
+        check("w")
+        drag(67,684,81,684,120,hold:0.14)
+        check("w")
+        // Release over the next key after holding still. A sustained
+        // gesture covering the same endpoints should produce a word.
+        drag(67,684,111,684,2400,hold:0.16)
+        check("w")
+        drag(67,684,111,684,270)
+        check("we")
+        drag(73,684,102,684,185)
+        check("we")
+        drag(47,740,88,740,300)
+        check("as")
+        drag(372,684,350,740,435)
+        check("ok")
+        drag(262,739,327,684,540)
+        check("hi")
+        for (keys,phrase) in [([242.0,111,46,263],"yeah ig"),([67,263,46,198],"what if")] {
+            for x in keys { point(x,x == 46 || x == 263 ? 740 : 684).tap() }
+            point(222,852).tap()
+            drag(328,684,198,740,540)
+            check(phrase)
+        }
+    }
+}

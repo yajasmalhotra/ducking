@@ -214,7 +214,7 @@ struct Board: View {
             }
         }
     }
-    private func commit(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat, _ time:Double, _ duration:Double, rollover:Bool = false) {
+    private func commit(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat, _ time:Double, _ duration:Double, rollover:Bool = false, movingFor:Double? = nil) {
         guard let start = path.first, !trackpad else { return }
         if let gridControl {
             guard !calibrating else { return }
@@ -231,7 +231,9 @@ struct Board: View {
             show(path,w,h)
             typing.tap(choices[choice])
             bubble = nil
-        } else if !typing.symbols, !typing.field.literal, typing.preferences.swipeSensitivity.accepts(points,duration:duration,midWord:typing.midWord,rollover:rollover) {
+        } else if !typing.symbols, !typing.field.literal,
+                  typing.preferences.swipeSensitivity.accepts(points,duration:duration,midWord:typing.midWord,
+                                                              rollover:rollover,movingFor:movingFor) {
             typing.swipe(points,fallback:first)
         } else {
             typing.tap(first,at:points[0],fixedTarget:rollover || grid.inGap(points[0],for:letter),now:time)
@@ -322,7 +324,7 @@ struct Board: View {
                            ink:calibrating || typing.symbols || typing.field.literal || !choices.isEmpty ||
                                typing.preferences.swipeSensitivity == .off ? .hidden : typing.preferences.trailColor,
                            width:CGFloat(typing.preferences.trailWidth),reduceMotion:reduceMotion,
-                           show:{ contact($0,w,h) },commit:{ commit($0,w,h,$1,$2,rollover:$3) })
+                           show:{ contact($0,w,h) },commit:{ commit($0,w,h,$1,$2,rollover:$3,movingFor:$4) })
                 .frame(width:10*w+2*outerInset,height:3*h+topSlop)
         }
         #else
@@ -814,7 +816,7 @@ private struct ContactSurface: UIViewRepresentable {
     let width: CGFloat
     let reduceMotion: Bool
     let show: ([CGPoint]) -> Void
-    let commit: ([CGPoint],Double,Double,Bool) -> Void
+    let commit: ([CGPoint],Double,Double,Bool,Double?) -> Void
     func makeUIView(context: Context) -> Contacts {
         let v = Contacts()
         v.isMultipleTouchEnabled = true
@@ -962,12 +964,13 @@ private struct ContactSurface: UIViewRepresentable {
         var calibrationFeedback = false
         private lazy var generator = UIImpactFeedbackGenerator(style:.light,view:self)
         var show: (([CGPoint]) -> Void)?
-        var commit: (([CGPoint],Double,Double,Bool) -> Void)?
+        var commit: (([CGPoint],Double,Double,Bool,Double?) -> Void)?
         private var roll = ThumbRoll<ObjectIdentifier>()
         private var active: UITouch?
         private var path = [CGPoint]()
         private var began = 0.0
         private var overlapped = false
+        private var motion = SwipeMotion()
         func finish(at end:Double, rollover:Bool = false) {
             guard active != nil else { return }
             endTrace()
@@ -975,7 +978,7 @@ private struct ContactSurface: UIViewRepresentable {
             path.removeAll()
             active = nil
             roll.committed()
-            commit?(samples,began,max(0,end-began),rollover || overlapped)
+            commit?(samples,began,max(0,end-began),rollover || overlapped,motion.movingTime(until:end))
             overlapped = false
             show?([])
         }
@@ -1004,6 +1007,7 @@ private struct ContactSurface: UIViewRepresentable {
                 overlapped = rolling || quickPair
                 active = touch
                 began = touch.timestamp
+                motion = SwipeMotion()
                 canDraw = letter
                 line.removeAnimation(forKey:"lift")
                 line.path = nil
@@ -1020,7 +1024,12 @@ private struct ContactSurface: UIViewRepresentable {
             for sample in event?.coalescedTouches(for:t) ?? [t] {
                 let point = position(sample)
                 if let last = path.last, hypot(point.x-last.x,point.y-last.y) < 1 { continue }
-                if path.count < 512 { path.append(point) }
+                guard path.count < 512 else { break }
+                if let grid, let start = path.first {
+                    motion.observe(start:Point(start.x/grid.width,start.y/grid.height),
+                                   point:Point(point.x/grid.width,point.y/grid.height),at:sample.timestamp)
+                }
+                path.append(point)
             }
             drawTrace()
             show?(path)
