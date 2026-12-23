@@ -151,6 +151,17 @@ print("Touch, context, undo, vocabulary and casing checks complete. Failures:",f
 for original in ["fuck","fucking","Fucking","FUCKING","ducking","Ducking"] {
     expect(typeLine(original+" ") == original+" ","preserve "+original)
 }
+// System Dictation updates the host text without tapping Ducking's keys.
+_ = typeLine("wrold ")
+text += "API"
+typing.refresh(external:true)
+typing.backspace()
+expect(text == "world AP","dictated text invalidates pending autocorrection undo")
+_ = typeLine("t")
+text += "eh"
+typing.refresh(external:true)
+typing.tap(" ")
+expect(text == "teh ","do not autocorrect externally supplied text")
 let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let issued = Date()
 let transfer = Transfer(id:UUID(),text:"Keep my API intact.",created:issued)

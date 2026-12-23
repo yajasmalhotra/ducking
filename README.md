@@ -17,7 +17,15 @@ The extension uses UIKit’s keyboard-style input view, translucent keycaps, Swi
 - English is the primary language. The keyboard preserves uppercase and mixed-case terms regardless of vocabulary. Engine/terms.txt adds technical terms, conversational English, texting slang, examples of AAVE and some Hinglish. These entries support recognition and many can be swiped. Coverage is partial. No grammar rewriting or dialect detection is performed.
 - Engine/recognized.txt is a recognition-only adaptation of [Hermit Dave’s FrequencyWords English 2018 list](https://github.com/hermitdave/FrequencyWords/blob/master/content/2018/en/en_50k.txt), based on OpenSubtitles. It is filtered, sorted and deduplicated with counts removed and distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Recognition does not guarantee a suggestion.
 
-## Dictation
+## Dictate without opening Ducking
+
+Tap the system microphone below the keyboard where iOS provides it. Text goes directly into the current field. No app session, Full Access or background recording is required. Enable Dictation under Settings → General → Keyboard. When the control is absent, hold the globe and choose Apple’s keyboard for dictation in the same app.
+
+[UIKit controls the system microphone](https://developer.apple.com/documentation/uikit/configuring-a-custom-keyboard-interface). Ducking leaves `hasDictationKey` false. This preserves eligibility for the system button and cannot force it to appear. System Dictation uses Apple’s settings and language support. Ducking does not receive the audio.
+
+To test on an iPhone, quit the companion app, disable Full Access, open Notes, choose Ducking, dictate using the system microphone and resume typing. Repeat in Messages and check that changing the cursor or dictating after an autocorrection never undoes the dictated text.
+
+## Optional voice drafts in the app
 
 1. Open the Ducking app and tap **Dictate**. Grant microphone permission. Apple may download an English speech model on first use. SpeechAnalyzer and SpeechTranscriber process microphone buffers on device. The app does not write audio files or use a transcription service.
 2. Tap **Stop** and review the text. Recording also stops after 90 seconds or when the app enters the background.

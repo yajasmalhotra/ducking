@@ -24,6 +24,9 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewDidLoad() {
         super.viewDidLoad()
+        // UIKit owns the mic below the keyboard on supported devices.
+        // Advertising a custom dictation key would suppress that control.
+        hasDictationKey = false
         typing.context = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return nil }
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""

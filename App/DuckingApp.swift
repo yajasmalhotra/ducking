@@ -9,6 +9,24 @@ import SwiftUI
         WindowGroup {
             NavigationStack {
                 List {
+                    Section("Add the keyboard") {
+                        Text("1. Open Settings → General → Keyboard → Keyboards.")
+                        Text("2. Tap Add New Keyboard and choose Ducking.")
+                        Text("3. Tap the field below. Hold the globe key and select Ducking.")
+                    }
+                    Section("Dictate in any supported field") {
+                        Label("Tap the iPhone microphone below the keys to dictate where you’re typing.",systemImage:"mic.fill")
+                        Text("If the microphone is missing, check Settings → General → Keyboard → Enable Dictation. iOS controls availability.")
+                    }
+                    Section {
+                        TextField("Try swiping hello world",text:$draft,axis:.vertical)
+                            .lineLimit(3...6)
+                        Button("Clear sample") { draft = "" }.disabled(draft.isEmpty)
+                    } header: {
+                        Text("Practice")
+                    } footer: {
+                        Text("Double-tap Shift for caps lock. Delete immediately after an automatic correction to restore your spelling. Hold 123 to reset touch learning.")
+                    }
                     Section {
                         TextField("Speak or type a message",text:$speech.text,axis:.vertical)
                             .lineLimit(3...8).disabled(speech.phase != .idle)
@@ -42,26 +60,12 @@ import SwiftUI
                             }
                         }
                     } header: {
-                        Text("English dictation")
+                        Text("Optional voice draft")
                     } footer: {
-                        Text("Speech stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.")
-                    }
-                    Section("Add the keyboard") {
-                        Text("1. Open Settings → General → Keyboard → Keyboards.")
-                        Text("2. Tap Add New Keyboard and choose Ducking.")
-                        Text("3. Tap the field below. Hold the globe key and select Ducking.")
-                    }
-                    Section {
-                        TextField("Try swiping hello world",text:$draft,axis:.vertical)
-                            .lineLimit(3...6)
-                        Button("Clear sample") { draft = "" }.disabled(draft.isEmpty)
-                    } header: {
-                        Text("Practice")
-                    } footer: {
-                        Text("Double-tap Shift for caps lock. Delete immediately after an automatic correction to restore your spelling. Hold 123 to reset touch learning.")
+                        Text("Use this editor if you want to review a draft before sending it. Speech in this editor stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.")
                     }
                     Section("Privacy") {
-                        Text("Ducking saves aggregate tap offsets and counts locally. It doesn’t store your text, read the clipboard or request Full Access.")
+                        Text("The keyboard saves aggregate tap offsets and counts locally. It doesn’t record audio, read the clipboard or request Full Access. Apple handles system dictation.")
                         Text("Use the app’s Paste menu for copied text. iOS switches keyboards in secure fields.")
                     }
                     Section("Vocabulary") {
