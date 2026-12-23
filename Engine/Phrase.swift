@@ -106,6 +106,80 @@ struct EditMemory {
     }
 }
 
+// Aggregate frequencies only. The order of individual messages and the
+// spellings of words never go into this store. Use a separate reset key
+// so a user can erase usage without losing explicit swipe corrections.
+struct TypingHabits {
+    private static let list = "ducking.typingHabits.v1"
+    private static let seed = "ducking.typingHabits.seed"
+    private let store: UserDefaults?
+    private let key: SymmetricKey
+    private var counts: [String:Int]
+    private var completed: Int
+
+    init(_ store:UserDefaults?) {
+        self.store = store
+        if let data = store?.data(forKey:Self.seed) {
+            key = SymmetricKey(data:data)
+            counts = store?.dictionary(forKey:Self.list) as? [String:Int] ?? [:]
+            completed = counts.removeValue(forKey:"completed") ?? 0
+        } else {
+            key = SymmetricKey(size:.bits256)
+            counts = [:]
+            completed = 0
+        }
+    }
+
+    private func fingerprint(_ words:[String]) -> String {
+        let bytes = Data(words.joined(separator:" ").lowercased().utf8)
+        return Data(HMAC<SHA256>.authenticationCode(for:bytes,using:key)).base64EncodedString()
+    }
+
+    mutating func record(_ window:[String]) {
+        guard !window.isEmpty else { return }
+        // Decay stale habits and bound the table, including for long sessions.
+        if completed >= 512 || counts.count > 1021 {
+            counts = counts.filter { $0.value > 1 }.mapValues { $0/2 }
+            if counts.count > 768 {
+                let keep = counts.sorted { $0.value > $1.value }.prefix(768)
+                counts = Dictionary(uniqueKeysWithValues:keep.map { ($0.key,$0.value) })
+            }
+            completed = 0
+        }
+        for length in 1...min(3,window.count) {
+            let id = fingerprint(Array(window.suffix(length)))
+            counts[id] = min(16,(counts[id] ?? 0)+1)
+        }
+        completed += 1
+        guard let store else { return }
+        if store.data(forKey:Self.seed) == nil {
+            store.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
+        }
+        var saved = counts
+        saved["completed"] = completed
+        store.set(saved,forKey:Self.list)
+    }
+
+    func bonus(_ word:String, after context:[String]) -> Double {
+        guard !counts.isEmpty else { return 0 }
+        let window = Array(context.suffix(2))+[word]
+        var best = 0.0
+        for length in 1...window.count {
+            let hits = counts[fingerprint(Array(window.suffix(length)))] ?? 0
+            guard hits >= 2 else { continue }
+            let weight = [0.28,0.46,0.62][length-1]
+            best = max(best,weight*min(1,Double(hits-1)/4))
+        }
+        return best
+    }
+
+    mutating func clear() {
+        store?.removeObject(forKey:Self.list)
+        store?.removeObject(forKey:Self.seed)
+        self = TypingHabits(store)
+    }
+}
+
 extension Predictor {
     // Short, high-frequency chains only. A b/n/m can stand for a missed space.
     // Common intact words and slang win over any proposed segmentation.

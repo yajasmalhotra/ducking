@@ -60,11 +60,12 @@ struct Personalization: View {
                 }
                 Section {
                     Toggle("Prefer common words",isOn:binding(\.preferCommon))
+                    Toggle("Learn from normal typing",isOn:binding(\.learnFromTyping))
                     Toggle("Learn from swipe corrections",isOn:binding(\.learnSwipes))
                 } header: {
                     Text("Swipe predictions")
                 } footer: {
-                    Text("Choose a suggestion or delete a swipe and type its replacement followed by a space. Turning learning off pauses saved preferences. Hold 123 on the keyboard and choose Reset correction memory to erase them.")
+                    Text("Repeated words and short phrases you tap help rank similar swipes. Swipe corrections also teach Ducking when you choose an alternative or delete and retype a word. Turn off either setting to pause it. Hold 123 to reset each separately.")
                 }
                 Section {
                     Button { calibrating = true } label: {

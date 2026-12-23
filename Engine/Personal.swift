@@ -11,6 +11,11 @@ struct Preferences: Codable {
     // Missing settings from an earlier install must preserve words and calibration.
     private var repeatDelayMS: Int?
     private var activation: SwipeSensitivity?
+    private var typingHistoryEnabled: Bool?
+    var learnFromTyping: Bool {
+        get { typingHistoryEnabled ?? true }
+        set { typingHistoryEnabled = newValue }
+    }
     private var learnCorrections: Bool?
     private var preferFrequent: Bool?
     var learnSwipes: Bool {

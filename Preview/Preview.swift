@@ -23,6 +23,7 @@ struct Demo: View {
                 Menu("Options") {
                     Button("Personalize keyboard…") { showingSettings = true }
                     Button("Reset touch learning") { typing.resetTouchLearning() }
+                    Button("Reset typing habits") { typing.resetTypingHabits() }
                     Button("Reset correction memory") { typing.resetPreferences() }
                 }.fixedSize()
                 Button("Clear") { speech.cancel(); speech.text = ""; caret = nil; typing.endSession(); typing.refresh() }

@@ -472,6 +472,7 @@ struct Board: View {
                     if systemBackdrop { guideHidden.toggle() } else { showMargins.toggle() }
                 }
                 Button("Reset touch learning",role:.destructive) { typing.resetTouchLearning() }
+                Button("Reset typing habits",role:.destructive) { typing.resetTypingHabits() }
                 Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
             }
             if let switcher { switcher.frame(width:w*1.12) }

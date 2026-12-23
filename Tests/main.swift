@@ -395,6 +395,79 @@ let savedSwipes = try JSONSerialization.jsonObject(with:prefs.data(forKey:"ducki
 expect(savedSwipes?.count == 64 && swipeEdits.swipeBoost("choice0",trail:shape) == 0,"bounded swipe history")
 swipeEdits.clear()
 expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"reset removes persisted examples")
+// Teach the exact same ambiguous gesture with ordinary taps only.
+let habitual = fresh()
+habitual.resetTypingHabits()
+func tapMessage(_ editor:Typing,_ message:String) {
+    editor.endSession()
+    text = ""
+    editor.refresh()
+    for key in message { editor.tap(String(key)) }
+}
+tapMessage(habitual,"really good ")
+expect(TypingHabits(prefs).bonus("good",after:["really"]) == 0,"one occurrence has no influence")
+for _ in 0..<5 { tapMessage(habitual,"sounds really good ") }
+let learned = TypingHabits(prefs)
+let single = learned.bonus("good",after:[])
+let pair = learned.bonus("good",after:["really"])
+let triple = learned.bonus("good",after:["sounds","really"])
+expect(single > 0 && pair > single && triple > pair,"phrase context outweighs simple frequency")
+expect(learned.bonus("GOOD",after:["SOUNDS","REALLY"]) == triple,"usage ignores case")
+let returning = fresh()
+returning.swipe(ambiguous,fallback:"f")
+expect(text == "good ","normal typing promotes good after relaunch, got "+text)
+tapMessage(returning,"sounds really ")
+returning.swipe(ambiguous,fallback:"f")
+expect(text == "sounds really good ","context used when swiping, got "+text)
+tapMessage(returning,"sounds really ")
+returning.swipe(Layout.path("food"),fallback:"f")
+expect(text == "sounds really food ","precise path wins against a learned phrase")
+var pausedHabits = Preferences()
+pausedHabits.learnFromTyping = false
+returning.apply(pausedHabits)
+tapMessage(returning,"")
+returning.swipe(ambiguous,fallback:"f")
+expect(text == "food ","pausing usage disables the boost")
+returning.resetTypingHabits()
+for _ in 0..<4 { tapMessage(returning,"sounds really good ") }
+expect(TypingHabits(prefs).bonus("good",after:[]) == 0,"pausing and reset block learning")
+returning.apply(Preferences())
+returning.field = .email
+for _ in 0..<4 { tapMessage(returning,"good ") }
+returning.field = .normal
+returning.predictions = false
+for _ in 0..<4 { tapMessage(returning,"good ") }
+returning.predictions = true
+expect(TypingHabits(prefs).bonus("good",after:[]) == 0,"literal fields and disabled predictions excluded")
+for _ in 0..<5 {
+    tapMessage(returning,"")
+    text = "sounds really "
+    returning.refresh(external:true)
+    for c in "good " { returning.tap(String(c)) }
+}
+let externalHabits = TypingHabits(prefs)
+expect(externalHabits.bonus("good",after:["sounds","really"]) == externalHabits.bonus("good",after:[]),"pasted context is not learned")
+returning.resetTypingHabits()
+for _ in 0..<4 {
+    tapMessage(returning,"")
+    returning.swipe(Layout.path("good"),fallback:"g")
+}
+expect(TypingHabits(prefs).bonus("good",after:[]) == 0,"swipes do not teach their own results")
+expect(prefs.dictionary(forKey:"ducking.typingHabits.v1") == nil,"separate usage reset")
+// Hold overall counts equal. The preceding word alone must now tip
+// the same gesture either way, independently of the base language model.
+var equalUse = TypingHabits(nil)
+for _ in 0..<6 {
+    equalUse.record(["sounds","good"])
+    equalUse.record(["order","food"])
+}
+expect(expanded.swipe(ambiguous,habits:equalUse,phrasePrefix:["sounds"]).first == "good","sounds good")
+expect(expanded.swipe(ambiguous,habits:equalUse,phrasePrefix:["order"]).first == "food","order food")
+var boundedHabits = TypingHabits(nil)
+for _ in 0..<5 { boundedHabits.record(["forgotten"]) }
+expect(boundedHabits.bonus("forgotten",after:[]) > 0,"habit initially active")
+for i in 0..<1200 { boundedHabits.record(["old","phrase",String(i)]) }
+expect(boundedHabits.bonus("forgotten",after:[]) == 0,"old habits fade")
 // Gesture thresholds use points. Deletion and cursor counts use graphemes.
 expect(Editing.cursorSteps(-6.9) == 0 && Editing.cursorSteps(-14) == -2 && Editing.cursorSteps(21) == 3,"cursor steps")
 expect([21,22,63,64,106].map(Editing.deleteSteps) == [0,1,1,2,3],"word thresholds")
@@ -582,7 +655,7 @@ expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal s
 expect(!SwipeSensitivity.off.accepts(swipe,duration:0.29,midWord:false),"disable swipe")
 expect(SwipeSensitivity.high.accepts(drift,duration:0.04,midWord:false),"legacy sensitivity")
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
-expect(legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
+expect(legacy.learnFromTyping && legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
 expect(legacy.tapAreas == TapAreas(),"older settings get full margin coverage")
 expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 200 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
 var settings = Preferences()

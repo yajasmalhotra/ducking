@@ -49,6 +49,9 @@ final class Typing: ObservableObject {
     private var typed = ""
     private var literalKeys = ""
     private var digitSuffix = ""
+    private var habits: TypingHabits
+    private var tappedPrefix = [String]()
+    private var useHabits: Bool { predictions && !field.literal && preferences.learnFromTyping }
     private var memory: EditMemory
     private var recent = [String]()
     private var undo: (original:String, replacement:String, from:String, edit:String)?
@@ -69,6 +72,7 @@ final class Typing: ObservableObject {
 
     init(url: URL?, defaults: UserDefaults? = .standard) {
         self.defaults = defaults
+        habits = TypingHabits(defaults)
         memory = EditMemory(defaults)
         if let data = defaults?.data(forKey:storageKey),
            let stored = try? JSONDecoder().decode(TouchProfile.self,from:data) { profile = stored }
@@ -108,6 +112,10 @@ final class Typing: ObservableObject {
         model?.setPersonal(settings.words)
         endSession()
         refresh()
+    }
+    func resetTypingHabits() {
+        habits.clear()
+        tappedPrefix = []
     }
     func resetPreferences() {
         memory.clear()
@@ -149,6 +157,7 @@ final class Typing: ObservableObject {
         replacing = ""
     }
     private func resetWord() {
+        tappedPrefix = []
         typed = ""
         literalKeys = ""
         digitSuffix = ""
@@ -283,6 +292,7 @@ final class Typing: ObservableObject {
         }
         let value = shift && !symbols ? key.uppercased() : key
         var history = [String]()
+        var completedTaps = [String]()
         var splitOffer: String?
         if value.count == 1 && value.first?.isLetter == true {
             if typed.count < 32 {
@@ -303,6 +313,13 @@ final class Typing: ObservableObject {
                 let (previous,partial) = tokens(before)
                 let prefix = before.dropLast(partial.count)
                 let clean = prefix.last.map { $0.isWhitespace || $0 == "(" } ?? true
+                // Record only a verified token we tapped ourselves. Never
+                // pull earlier words from the host into the training window.
+                if useHabits, clean, partial == typed, typed == literalKeys,
+                   typed.count <= 24, typed.allSatisfy({ $0.isASCII && $0.isLetter }),
+                   model.recognizes(typed) || personal[Self.normalized(typed)] != nil {
+                    completedTaps = tappedPrefix+[typed]
+                }
                 if clean && partial == typed && !Predictor.protectedCase(typed) {
                     if key != "\n" { history = recent+[typed] }
                     let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
@@ -341,6 +358,11 @@ final class Typing: ObservableObject {
         insert(value)
         if key == " " || key == "\n" { symbols = false }
         refresh()
+        if !completedTaps.isEmpty, let snapshot,
+           snapshot.hasSuffix(completedTaps.joined(separator:" ")+value) {
+            habits.record(completedTaps)
+            if value == " " { tappedPrefix = Array(completedTaps.suffix(2)) }
+        }
         if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
     }
     func moveCursor(_ delta:Int) {
@@ -413,9 +435,14 @@ final class Typing: ObservableObject {
         resetWord()
         let text = context() ?? ""
         let prev = predictions ? tokens(text+" ").0 : ""
+        // Only the adjacent words can supply a phrase match. Stop at
+        // punctuation, line breaks and other token boundaries.
+        let adjacent = text.reversed().prefix { $0.isLetter || $0 == " " }
+        let prefix = String(adjacent.reversed()).split(separator:" ").suffix(2).map(String.init)
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
         guard let matches = model?.swipe(adjusted,after:prev,memory:learnsSwipes ? memory : nil,
-                                         preferCommon:preferences.preferCommon), !matches.isEmpty else {
+                                         preferCommon:preferences.preferCommon,
+                                         habits:useHabits ? habits : nil,phrasePrefix:prefix), !matches.isEmpty else {
             tap(fallback)
             return
         }

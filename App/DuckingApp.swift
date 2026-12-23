@@ -73,7 +73,7 @@ import SwiftUI
                         Text("Use this editor if you want to review a draft before sending it. Speech in this editor stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.")
                     }
                     Section("Privacy") {
-                        Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It uses keyed fingerprints for corrected words and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Ducking has no network service and never records audio in the keyboard or reads the clipboard. Apple handles system dictation.")
+                        Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected words and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Ducking has no network service and never records audio in the keyboard or reads the clipboard. Apple handles system dictation.")
                         Text("Use the app’s Paste menu for copied text. iOS switches keyboards in secure fields.")
                     }
                     Section("Vocabulary") {

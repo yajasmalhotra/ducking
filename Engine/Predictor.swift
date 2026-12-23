@@ -197,7 +197,8 @@ final class Predictor {
         return 0
     }
 
-    func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true) -> [String] {
+    func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true,
+               habits:TypingHabits? = nil, phrasePrefix:[String] = []) -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
         let context = pairs[previous.lowercased()]
@@ -275,6 +276,14 @@ final class Predictor {
             best[i].score = (0.22+short*0.15)*best[i].score + fit - frequency - evidence - informal - everyday - learned
         }
         best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+        // Personal usage only settles close calls. Keep explicit corrections
+        // stronger and never promote a word with a distant gesture.
+        if let habits, let lead = best.first?.score {
+            for i in best.indices where best[i].score-lead < 0.62 {
+                best[i].score -= habits.bonus(best[i].text,after:phrasePrefix)
+            }
+            best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+        }
         return best.prefix(3).map {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
         }
