@@ -32,6 +32,7 @@ AirTag
 albums
 algorithmic
 algorithms
+algospeak
 alr
 AMA
 Android
@@ -92,6 +93,7 @@ bc
 bcs
 bcz
 be
+bedrotting
 been
 benchmark
 benchmarking
@@ -140,6 +142,7 @@ brainstorming
 branches
 BRB
 bro
+broligarchy
 bros
 bruh
 BSc
@@ -180,6 +183,7 @@ chatbot
 chatbots
 ChatGPT
 chats
+checkpointing
 cheers
 chile
 chillin
@@ -203,6 +207,7 @@ cofounder
 comin
 comments
 commits
+compaction
 compile
 compiled
 compiler
@@ -249,6 +254,8 @@ customization
 cuz
 cya
 dal
+datacenter
+datacenters
 dawg
 deadass
 deadline
@@ -342,6 +349,8 @@ enabled
 enabling
 endpoint
 endpoints
+enshittification
+enshittified
 EOD
 EOW
 EPL
@@ -368,6 +377,7 @@ FaceTiming
 facts
 fam
 fancam
+fanfic
 FAQ
 FAQs
 farming
@@ -404,6 +414,7 @@ founder
 founders
 FR
 frfr
+frictionmaxxing
 frontend
 fs
 FTP
@@ -464,6 +475,7 @@ GT
 gtfo
 GTG
 GTM
+guardrail
 guardrails
 GUI
 gurl
@@ -670,6 +682,7 @@ mad
 MagSafe
 maine
 makin
+manosphere
 masala
 matcha
 mate
@@ -714,6 +727,8 @@ mods
 mogged
 mogging
 monorepo
+moodboard
+moodboards
 movin
 MP3
 MP4
@@ -816,6 +831,7 @@ pakka
 paneer
 parallelize
 parasocial
+parasocially
 paratha
 passkey
 passkeys
@@ -837,6 +853,7 @@ phones
 photocard
 photodump
 photos
+phubbing
 pic
 pickleball
 pickups
@@ -901,6 +918,8 @@ React
 reactions
 ReactJS
 real
+reasoner
+reasoners
 reasoning
 recipes
 recommendations
@@ -948,6 +967,7 @@ ROI
 rollback
 rollbacks
 ROM
+romantasy
 roommates
 rot
 roti
@@ -1092,6 +1112,7 @@ tablets
 TAing
 takeout
 talkin
+tasteslop
 TBA
 TBD
 TBDs
@@ -1149,6 +1170,7 @@ touchscreens
 TPU
 trackpad
 tradwife
+tradwives
 trains
 transformer
 transformers
@@ -1215,6 +1237,7 @@ Vercel
 vibe
 vibecoded
 vibecoder
+vibecoders
 vibecoding
 vibes
 vibin

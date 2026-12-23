@@ -59,6 +59,13 @@ final class Predictor {
         pog alt tgif wfh pto ooo eod eow cob tbd tba wip
         rsvp mkay lolol
         """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+    // These everyday texting forms need a modest prior too. Books and
+    // subtitle lists undercount them, particularly at sentence openings.
+    private static let frequentMessages = Set("""
+        ig idk ikr rn tbh ngl btw brb lmk lol omg smh wyd omw
+        ok hi imma finna tryna fr frfr nah yep pls thx wtf
+        """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+
     // Only a few landmarks distinguish short swipes. Subtitle rankings
     // include initials and names, and the book model includes Roman numerals.
     // Supplement conversational ranks with everyday words and contractions
@@ -146,6 +153,7 @@ final class Predictor {
     private(set) var known = Set<String>()
     private var recognized = Set<String>()
     private var common = Set<String>()
+    private var spoken = [String:Double]()
     private var preferredDoubles = Set<String>()
     private var terms = [String:String]()
     init(_ data: String, directory: URL? = nil) {
@@ -160,6 +168,7 @@ final class Predictor {
             recognized = Set(ranked)
             // Allow a broader vocabulary for longer, more distinctive paths.
             for (rank,word) in ranked.prefix(12000).enumerated() {
+                if rank < 4096 { spoken[word] = log(4097/Double(rank+1)) }
                 let limit: Int
                 switch word.utf8.count {
                 case 0,1: continue
@@ -356,7 +365,12 @@ final class Predictor {
         meeting at work. open a pull request. check out the repo. run the tests
         ai agent. ai agents. ai slop. vibe coding. vibe coded. vibe coder
         prompt engineering. context engineering. harness engineering. agentic coding
-        agentic workflows. coding agent. model context protocol. language model
+        agentic workflows. coding agent. model context protocol. large language model
+        context compaction. context window. tool calling. reasoning model
+        try vibe coding. agent orchestration. evaluation harness
+        pull requests. merge conflicts. parallel subagents. semantic search
+        generative ai. ai slop. recommendation algorithm. neural network
+        parasocial relationship. clipping economy. rage baiting. friction maxxing
         machine learning. deep learning. test flight. git commit. git push
         lock in. locked in. clock it. stop glazing. this is rage bait
         context window. context windows. agent skills. coding agents. ai agents
@@ -466,7 +480,7 @@ final class Predictor {
         return result
     }
 
-    #if DUCKING_TRAINING
+    #if DUCKING_TRAINING || DUCKING_TRAIN_JOINT
     var trainingRow: ((String,[Double]) -> Void)?
     #endif
     func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true,
@@ -641,6 +655,7 @@ final class Predictor {
         var fits = [Double]()
         var exact = false
         var directLifts = IndexSet()
+        var personalMatches = IndexSet()
         for i in best.indices {
             let keys = Layout.path(best[i].text)
             let fit = Self.flexibleFit(trail,keys:keys)
@@ -657,6 +672,7 @@ final class Predictor {
             let informal = Self.shorthand.contains(best[i].text) ? 0.07 : 0
             let word = best[i].text
             let learned = memory?.swipeBoost(word,trail:trail) ?? 0
+            if learned > 0 || personal[word] != nil { personalMatches.insert(i) }
             let everyday = preferCommon ? everydayBonus(word) * min(1,fit*2) * (1-0.75*short) : 0
             var cost = (0.22+short*0.15)*best[i].score + fit
             // Repeated letters share the same path ("bf" and "bff").
@@ -699,7 +715,23 @@ final class Predictor {
         }
         if !exact {
             for i in best.indices { best[i].score -= boosts[i] }
-            #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL
+            #if DUCKING_TRAIN_JOINT
+            if points.count > 4, length > 0.7 {
+                let hidden = language?.encode(previous:prev,prefix:phrasePrefix)
+                for i in best.indices.sorted(by:{ ordered(best[$0],best[$1]) }).prefix(6) {
+                    let hit = best[i], word = hit.text
+                    let features = jointFeatures(word,trail:trail,points:points,length:length,fit:fits[i],
+                        prior:hit.prior,pair:context?[word] ?? 0,hint:chat[word] ?? 0,hidden:hidden)
+                    trainingRow?(word,features)
+                }
+            }
+            #elseif !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL
+            if preferCommon {
+                for i in best.indices where Self.frequentMessages.contains(best[i].text) {
+                    best[i].score -= 0.18
+                }
+            }
+            var shapes = Array<[Double]?>(repeating:nil,count:best.count)
             // Re-evaluate only plausible readings. Replace part of the
             // geometric cost, keeping context and local corrections intact.
             if points.count > 4, length > 0.7,
@@ -716,7 +748,9 @@ final class Predictor {
                 let priorWeight = preferCommon && !contextual ? 0.09 * uncertainty * (1-detail) : 0
                 for i in best.indices where best[i].score-floor < 2.4 {
                     let keys = Layout.path(best[i].text)
-                    let logit = GestureRanker.score(trail,points:points,keys:keys,length:length,fit:fits[i])
+                    let shape = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fits[i])
+                    shapes[i] = shape
+                    let logit = GestureRanker.score(shape)
                     // Calibrate this model's output to the scale of the
                     // alignment cost. Bound its influence on any one word.
                     let correction = fits[i] + (logit-18)*0.22
@@ -725,11 +759,12 @@ final class Predictor {
                 }
             }
             #endif
-            // Consult the preceding words only to settle close calls.
+            // Share the two-word encoding across both final passes.
+            let hidden = preferCommon ? language?.encode(previous:prev,prefix:phrasePrefix) : nil
             if preferCommon, !prev.isEmpty, detail < 1, let language,
                let leader = best.indices.min(by:{ ordered(best[$0],best[$1]) }),
                !directLifts.contains(leader), fits[leader] > 0.3,
-               let hidden = language.encode(previous:prev,prefix:phrasePrefix) {
+               let hidden {
                 let floor = best[leader].score
                 let targeted = best.contains { $0.score-floor < 1 && (chat[$0.text] ?? 0) > 0.65 }
                 let weight = (targeted ? 0.12 : 0.3) * (1-detail) * min(1,(fits[leader]-0.3)/0.85)
@@ -737,6 +772,50 @@ final class Predictor {
                     best[i].score -= weight * language.lift(best[i].text,after:hidden)
                 }
             }
+            #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_TRAIN_JOINT && !DUCKING_SKIP_JOINT
+            if preferCommon, points.count > 5, length > 0.7,
+               let leader = best.indices.min(by:{ ordered(best[$0],best[$1]) }),
+               !directLifts.contains(leader) {
+                let floor = best[leader].score
+                let rivals = best.indices.filter { best[$0].score-floor < 2.35 }
+                // Strong conversational evidence and straight short swipes
+                // need less help from a model trained partly on formal prose.
+                let targeted = rivals.contains { best[$0].score-floor < 0.7 && (chat[best[$0].text] ?? 0) >= 0.6 }
+                let winner = best[leader].text
+                let clearLine = winner.utf8.count == 2 && (straight > 0.35 || prev.isEmpty)
+                let familiar = Self.frequentMessages.contains(winner) && fits[leader] < 2.3
+                if rivals.count > 1 && !rivals.contains(where:personalMatches.contains) && !targeted && !clearLine && !familiar {
+                    // Repeated letters can trace identical keys (meet/met).
+                    // Score each path once and keep the existing difference
+                    // between its spellings for phrase and personal ranking.
+                    var representatives = [String:Int]()
+                    let paths = rivals.map { i -> String in
+                        var spelling = ""
+                        for c in best[i].text where c.isLetter && spelling.last != c { spelling.append(c) }
+                        if let old = representatives[spelling], ordered(best[old],best[i]) { return spelling }
+                        representatives[spelling] = i
+                        return spelling
+                    }
+                    if representatives.count > 1 {
+                        let logits = representatives.mapValues { i -> Double in
+                            let hit = best[i], word = hit.text
+                            let features = jointFeatures(word,trail:trail,points:points,length:length,
+                                fit:fits[i],prior:hit.prior,pair:context?[word] ?? 0,hint:chat[word] ?? 0,
+                                hidden:hidden,shape:shapes[i])
+                            return JointRanker.score(features)
+                        }
+                        let top = logits.values.max()!
+                        let support = min(1,(Double(points.count)-5)/max(7,length*0.6))
+                        let weight = support * 0.74
+                        let changes = representatives.mapValues { best[$0].score-floor }
+                        for (i,path) in zip(rivals,paths) {
+                            let delta = min(2.25,(top-logits[path]!)*0.26)
+                            best[i].score += weight*(delta-changes[path]!)
+                        }
+                    }
+                }
+            }
+            #endif
         } else if !chat.isEmpty {
             // Distinct spellings like "of" and "off" trace the same keys.
             // Context can break that tie even with an exact gesture.
@@ -774,6 +853,45 @@ final class Predictor {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
         }
     }
+    // Combine geometry and lexical evidence in one candidate scorer.
+    // All time measurements are fractions of the actual touch stream,
+    // independent of hardware sample rate or absolute typing speed.
+    private func jointFeatures(_ word:String,trail:[Point],points:[Point],length:Double,fit:Double,
+                               prior:Double,pair:Double,hint:Double,hidden:[Float]?,shape:[Double]? = nil) -> [Double] {
+        let keys = Layout.path(word)
+        var values = shape ?? GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
+        let lift = hidden.flatMap { language?.lift(word,after:$0) } ?? 0
+        values += [prior,spoken[word] ?? 0,pair,hint,lift,language?.candidates[word].map { $0+9 } ?? 0]
+        // Repeated letters collapse to a single landmark in the geometry
+        // network. Use the original spelling to test for a longer pause.
+        let count = Double(keys.count)
+        var total = 0.0, worst = 0.0, pace = 0.0, dwell = 0.0
+        for i in keys.indices {
+            let key = keys[i]
+            let expected = Double(i)/max(1,count-1)
+            var best = Double.infinity, progress = 0.0, time = 0.0
+            for t in 0...16 {
+                let phase = Double(t)/16
+                let distance = points[(t*(points.count-1)+8)/16].distance(key)
+                let delta = abs(phase-expected)
+                let cost = distance + 1.4*delta
+                if cost < best { best = cost; progress = delta }
+                if distance < 0.60 { time += 1 }
+            }
+            total += best
+            worst = max(worst,best)
+            pace += progress
+            if i > 0 && keys[i-1] == key { dwell = max(dwell,time/17) }
+        }
+        let first = keys[0], last = keys[keys.count-1]
+        let start = points[(points.count-1)/6]
+        let end = points[5*(points.count-1)/6]
+        values += [count-values[3],total/count,worst,pace/count,dwell,
+                   start.distance(first),end.distance(last),
+                   length-first.distance(last)]
+        return values
+    }
+
     // Revisit a bounded set of close alternatives after later words arrive.
     // Keep the literal reading in every round, and only offer a preview.
     func readings(_ choices:[[String]]) -> [(text:String, gain:Double)] {
@@ -857,10 +975,16 @@ final class Predictor {
         if prefix.count >= 2, let endings = Self.conversationalEndings[prefix.suffix(2).joined(separator:" ").lowercased()] {
             for (rank,word) in endings.enumerated() { chat[word] = 2.4 - 0.15*Double(rank) }
         }
+        // An uncommon word with just a few attested endings often
+        // introduces a technical phrase. Keep the small network from
+        // burying these endings below generic filler.
+        let specific = chat.count <= 6 && (language.candidates[prev] == nil || (spoken[prev] ?? 0) < 1.3)
         var best = [(text:String,score:Double)]()
         func offer(_ word:String,prior:Double) {
             let lift = hidden.map { language.lift(word,after:$0) } ?? 0
-            let score = 0.77*prior + 0.16*(context[word] ?? 0) + lift + 3.1*(chat[word] ?? 0)
+            let cue = chat[word] ?? 0
+            let evidence = specific && cue > 0 ? max(0,lift) + 6.7*cue : lift + 3.1*cue
+            let score = 0.77*prior + 0.16*(context[word] ?? 0) + evidence
             if best.count == 3 && score < best[2].score { return }
             best.append((word,score))
             best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score > $1.score }
@@ -1080,8 +1204,7 @@ private enum GestureRanker {
         [-0.3255748,-1.474466,0.009628393,0.1773844,-0.01609716,-2.162084,1.169969,-0.6853757,-0.4380444,-0.6492399,1.121199,1.093105,0.5808532,-0.2327497,3.345103,-2.162709,-0.3300582,-0.6420502,-0.3203282,1.17932,0.4784193,0.04341363,0.4579026,0.2039771,0.3740546,1.397021,0.2385592,1.763426,-4.154167,0.3363823,0.5367685,-0.1241491,-0.8058168,-0.1668434,0.7702089,1.155128],
     ]
 
-    static func score(_ trail:[Point],points:[Point],keys:[Point],length:Double,fit:Double) -> Double {
-        let values = features(trail,points:points,keys:keys,length:length,fit:fit)
+    static func score(_ values:[Double]) -> Double {
         var logit = 0.0
         for row in weights {
             var sum = row[34]
@@ -1175,6 +1298,39 @@ private enum GestureRanker {
         }
         values += [fixed/11,flexible/11,nearestKey/11,rhythm/11]
         return values
+    }
+}
+
+private enum JointRanker {
+    // Generated by Training/train.py --joint. Each row contains the
+    // input weights, bias and output weight for one hidden unit.
+    private static let weights: [[Double]] = [
+        [-0.252898,0.9347801,0.04572844,0.3157354,-0.02555427,-0.7222559,-0.9563299,0.2896373,-0.1167939,-0.2144322,0.8882389,-0.3898762,1.41593,0.02218855,-1.851198,1.318753,-0.2304266,0.7103321,-0.1074304,-0.5980981,0.0046197,0.07712641,0.0256077,0.2107461,-0.0158331,0.004954657,0.2637913,-0.9243775,-2.120493,0.1233727,0.8087212,-0.3493468,0.5707769,0.1294204,-0.1691815,-0.5899312,0.2004048,-2.332956,0.05989041,0.3078171,-0.4236464,1.885807,-0.1327253,-1.271165,0.4492357,0.1248795,0.06939237,-0.05492204,-0.6873341,-1.195443],
+        [0.2814396,0.6934623,0.4580124,0.03293888,0.04966211,-0.1659615,0.4804531,0.2822768,0.2369329,-0.07716875,2.770492,0.1403789,-0.3654583,0.3780602,0.4963241,-0.6025597,0.3038108,-0.3024799,0.09801113,-0.5089636,0.2157713,-2.403005,0.3587708,1.838125,-0.3241873,-0.3439763,0.2328753,-0.005519427,0.9597568,-0.08992029,0.1875407,-0.3291685,0.1244548,-0.4198922,-0.03506014,-0.002568088,-0.1693603,-0.1311856,-0.162089,-0.2064526,0.3680561,1.17189,-0.367012,2.645376,-0.4833467,-0.142341,-0.1868445,0.006713957,-3.515747,-0.8871989],
+        [-0.8018948,-0.01851095,-0.2853882,-0.2023983,0.1372615,1.871909,0.2279666,-0.7831604,0.2857869,-0.2380098,-1.216113,-0.2529654,-0.6028591,-0.1659216,-1.414918,-0.6302916,-0.3207854,0.3370867,-0.03393633,1.125567,0.1339649,-0.5862951,-0.01662185,-0.4037304,-0.237199,0.1197473,0.4405867,-0.2497963,3.267025,0.9078919,-2.162476,1.662064,-1.126344,0.7260856,0.08701607,-0.0176856,0.01489538,-1.470766,0.07656258,-0.4700333,0.2517546,1.271579,-0.924447,0.6678286,-1.499512,-0.2049239,-0.06049517,-0.001709479,1.143083,1.53028],
+        [-0.6319121,-0.52186,-0.0967347,0.1247309,-0.06054033,-0.05292238,0.2741667,0.4800815,-0.4295115,-1.967686,1.395158,0.968461,1.848228,0.09663553,0.06785676,0.5184273,-0.7310461,-0.5367842,-0.1903501,0.1141812,-0.1052527,0.6709737,-0.07571752,0.01991324,0.4203867,0.1830897,0.1687431,0.8036196,-1.606271,0.06930037,1.744309,-0.7483891,2.00097,-0.4657928,0.03995294,-0.01651336,0.4597511,-1.292993,0.06031476,0.4425501,0.05702231,-2.08677,0.1773022,0.5741134,1.11461,0.4674295,0.3683096,-0.04065347,-1.599706,1.401688],
+        [-0.6524983,0.1859413,-1.005281,-0.01909208,0.0222385,-0.9576466,0.3771775,0.9638858,0.1278414,-0.6921647,-1.714454,0.3368916,1.113847,-0.08371359,0.3130369,0.05191197,0.005353184,0.0946957,0.007260477,0.5753268,0.0003523562,0.04033506,0.05613016,-0.1533905,1.117648,-0.5049244,-0.3298768,-0.4865606,1.195285,1.077697,-0.6989682,-0.8554535,-0.9447679,-1.147596,-0.04341479,0.07419877,0.01657538,1.71792,-0.1307759,-0.1103278,0.1764307,-0.4063216,-0.6752787,-3.553489,-0.7721367,-0.2298658,-0.3400605,-0.01237962,4.656361,0.9026998],
+        [-0.8644673,-0.3183525,-0.109762,-0.1538403,0.1533302,0.9158659,-0.01969776,-0.8512839,-0.2863841,-1.966024,-2.045108,-0.8417248,-0.6535906,-0.2084677,-2.345523,-1.246206,-0.1273721,0.3531257,0.2149281,1.241416,-0.3631404,0.2796464,-0.1226831,-0.1616298,-0.3534341,-0.2485969,0.2824624,-0.4172387,1.413814,-0.1134236,0.974541,0.2043999,0.6262813,0.6714391,-0.06107947,0.0008676512,-0.160317,1.865496,0.005473439,0.1395242,-0.3341702,-2.279731,-0.09326228,-1.569852,1.794436,-0.05524664,-0.09942809,0.05175454,1.958587,1.191551],
+        [-0.04995753,0.7852486,0.06580661,-0.05640156,-0.0183323,2.882035,-0.5142126,-0.3921717,0.1791185,-0.9486083,-0.02418028,0.7550629,0.07638691,0.1494546,-1.938728,-0.8030308,-0.374315,-0.6261871,0.09936641,-0.722164,-0.5428202,-0.04400912,-0.001980818,0.4866393,-1.075185,-0.2016562,1.397743,-0.6652758,2.037054,-0.5306064,-1.021291,-0.287511,-2.735479,-0.04641074,0.1046305,-0.03212915,-0.2598154,2.004133,0.3857703,0.2431019,-0.08746837,2.190812,-0.2904703,-2.019307,0.2575215,-0.006014012,0.0693507,-0.02707959,4.356184,1.145612],
+        [-1.817108,-0.5192545,0.2418003,-0.3309459,0.008570442,0.08880299,-0.1321186,-0.9616007,0.2193674,-3.28631,1.090233,0.7738019,-0.03168157,-0.06624113,-2.1271,-0.1537859,0.01437401,-0.2126395,0.09590402,1.11106,0.3990807,0.08018507,0.3254893,0.1365496,0.5518908,0.4978983,0.6853306,0.5363585,0.3812104,0.125366,-0.02421225,-1.362526,0.3315456,-0.3108452,0.04375078,-0.08819734,0.122022,-0.4659192,0.1284443,0.2101492,0.28727,1.769898,0.7247604,7.977763,-1.908046,-0.1431814,-0.02468007,-0.01182469,2.384019,1.200703],
+        [0.233008,-0.2121096,0.4803855,0.0859672,0.1254854,-1.411132,-0.6085255,0.4351854,0.2767679,0.3680338,1.462653,-0.427102,-0.7610234,-0.3121168,1.71494,0.1300909,0.06983131,-0.01068169,-0.1810004,0.2682455,0.1823394,0.8877628,-0.1718193,-0.6510791,-0.4405436,0.02159683,-0.4050125,0.03962017,-2.198472,-0.1313939,-0.200787,0.8376837,1.300887,0.7742476,-0.05913167,0.1265524,0.2240741,0.5700861,-0.0924127,0.5448342,-0.2132972,0.8071887,0.1003939,2.937804,2.08129,-0.07700164,0.09771465,0.125172,-5.646418,-1.250901],
+        [0.06389732,-1.116562,-0.8042602,0.1877049,-0.0008979116,0.2868919,0.6983772,0.7938336,-0.4778454,-0.4454365,0.1096433,0.0260129,0.02110309,-0.1472576,1.104579,-0.2076112,-0.1848319,-0.2850958,0.1183325,0.8640651,0.7019237,-0.1035468,0.6906206,0.02895112,-0.9608331,1.741432,-0.4048192,0.265016,-1.061668,0.1193345,-0.08138797,0.6203563,-0.6217371,0.0140726,0.04809577,-0.05965552,-0.02464921,1.772642,-0.5336411,0.07658318,0.08119257,-0.2917523,-0.7485149,4.828537,0.3043091,0.3826026,-0.05211511,0.01355209,0.2145684,0.8689024],
+        [-0.7171773,0.3644366,0.1148495,0.1997169,0.0007827412,-0.4790822,0.2318607,-0.6145948,0.07790492,-0.661003,-1.294099,-0.01836555,-0.4646822,0.3280219,1.050023,-0.1407645,-0.3482283,-0.008166147,0.160367,1.918169,-0.2013704,-0.0247203,-0.05601383,0.01086476,0.3664944,0.6386295,-0.8323105,-0.9727028,-0.8003738,0.20142,-0.5463328,0.01212561,-2.221015,-0.6109017,0.05724379,0.05119355,-0.4520441,3.114639,0.2433598,0.04836571,-0.01342542,-0.6751919,-0.09626817,-7.751105,-1.582242,0.4324936,0.01314581,0.0176959,2.096698,0.8840206],
+        [-0.4208223,-0.0693707,0.3997344,-0.0177239,0.03840717,-0.5169642,0.362233,-1.087997,-0.7067771,-0.1921465,0.4669447,0.2926373,-0.2913105,0.333221,0.9116491,-0.2555146,-0.6299647,-0.2391764,-0.2161753,0.405514,0.8717229,0.201189,-0.1745608,0.1624373,1.53578,0.02108215,0.1523383,0.5173773,-0.9180598,-1.009088,0.1735936,-0.1108475,-1.713501,0.3914592,-0.1376103,0.1125785,0.124552,-2.776497,-0.07650266,-0.1004266,-0.6413456,0.1435429,-0.4342999,-1.251859,1.481802,-0.1176285,0.09675422,0.0205542,3.359582,0.8424766],
+        [1.141023,-1.333408,0.3867183,-0.2752546,0.005042358,-0.01108896,-0.5281014,-0.8011947,-0.0005957503,1.369689,2.987054,-0.1230181,-0.5820962,0.2650085,2.248266,-0.888402,0.6509938,-0.1309343,-0.01282436,-0.7825034,0.2158704,0.9189289,-0.07087982,-1.118127,-0.03442561,-0.1250866,-0.2974777,1.304397,0.7659683,-0.1711353,0.3504268,-0.1438223,0.9336849,-0.3068269,-0.01740597,-0.0854795,-0.1403918,0.2782013,-0.1098194,-0.1999032,0.4915414,0.1081053,0.5719631,1.980734,-1.294935,-0.08782059,0.002326106,0.0002445431,-1.96644,-1.039816],
+        [0.5541519,1.052459,-1.281202,0.3084764,0.1064074,1.819324,0.9119993,0.9288482,-0.07451213,0.5346394,0.5657081,-0.9336602,-0.6485996,-0.2739214,0.08627507,0.01812407,0.0707366,0.3416262,0.2900064,-0.7465559,0.08641233,0.1623081,0.02967732,0.352863,-0.5160927,0.110767,-0.2986173,0.1935211,0.2240196,0.2746037,-1.431106,0.01686126,-0.4403823,0.6219625,0.05536427,0.06138111,0.1136545,-0.3395153,0.001516959,-0.04798934,0.0599502,-1.56936,-0.4593813,-0.8233215,0.348725,0.1886472,0.6585726,-0.01203658,-1.491914,1.368734],
+        [-1.234511,0.3241273,-0.4185265,-0.1396668,-0.00514521,-0.1090943,0.4766224,-0.1964974,-0.08504458,-1.286502,-0.808673,0.04759881,-0.1714227,-0.2456824,-1.36569,-0.2021647,0.2469624,0.2644884,0.05685394,0.521041,-0.7269247,0.7223204,-0.384594,-0.3035167,0.02699923,-0.05747777,0.1543157,-0.02233031,-1.667067,-0.2972151,0.2355344,-0.2564531,-0.3561029,-0.09178046,-0.01257209,0.05040523,0.1613857,-3.615313,0.6266611,-0.126193,-0.6574612,-1.229733,0.05795465,0.1376406,2.497719,0.229432,-0.07238057,-0.03088212,4.914527,0.6688577],
+        [-0.2724083,0.5175428,-0.01397493,0.3644323,-0.04603725,-0.4465949,-0.5648543,1.250454,-0.4339989,-0.266464,-5.991648,-0.2520095,-0.2544648,0.0350963,0.07935881,-0.05334906,-0.2649351,-0.0336504,-0.02624717,0.4595779,-0.3994819,0.153525,0.1531404,-0.2781958,-0.670107,0.18243,-0.1221319,-0.474926,1.862999,0.9582988,0.5636842,1.614086,-0.8657027,0.4460357,-0.008771908,0.02487133,-0.4567868,-2.085124,0.02964984,0.06701635,-0.3116316,1.210432,0.1393822,0.6897676,0.5890472,-0.3396987,-0.1968943,-0.02944593,-1.704842,-1.275109],
+    ]
+
+    static func score(_ values:[Double]) -> Double {
+        var result = 0.0
+        for row in weights {
+            var sum = row[48]
+            for i in values.indices { sum += row[i]*values[i] }
+            result += max(0,sum)*row[49]
+        }
+        return result
     }
 }
 

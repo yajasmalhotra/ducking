@@ -214,6 +214,15 @@ do {
     text = saved
     typing.refresh()
 }
+for (cue,end) in [("vibe","coding"),("agentic","workflows"),("context","window"),
+                  ("aura","farming"),("harness","engineering"),("pull","request")] {
+    expect(expanded.suggest("",after:cue,phrasePrefix:[cue]).contains(end),"predict "+cue+" "+end)
+}
+for term in ["tasteslop","frictionmaxxing","algospeak","moodboard","compaction","vibecoders"] {
+    expect(expanded.recognizes(term),"recognizes "+term)
+    expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
+    expect(typeLine(term+" ",prefix:"a ") == "a "+term+" ","keep "+term)
+}
 for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
     expect(expanded.recognizes(term),"recognized modern term "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"modern swipe "+term)

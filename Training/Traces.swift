@@ -67,7 +67,12 @@ import Foundation
                 precondition(fields.count == 1)
                 trace = generator.trace(target)
             }
+            #if DUCKING_TRAIN_JOINT
+            let prefix = fields.count > 1 ? fields[1].split(separator:" ").map(String.init) : []
+            _ = model.swipe(trace,after:prefix.last ?? "",phrasePrefix:prefix)
+            #else
             _ = model.swipe(trace)
+            #endif
             // Only use examples with known targets and at least three rivals.
             guard rows.count >= 4, found else { continue }
             for row in rows.prefix(4) { output.append(contentsOf:row.map(Float.init)) }

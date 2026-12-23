@@ -1,5 +1,46 @@
 # Ducking keyboard benchmarks
 
+## Build 16 · Ranking gestures in context
+
+The new scorer compares competing paths using motion, usage frequency, the preceding two words and timing near individual keys. Its 800 learned coefficients run on the device. Training used 38,151 public training swipes and 28,036 generated examples. Short, informal vocabulary is represented in training. The 52,565 development gestures gave 44,788 correct first choices (85.20%). We froze the scorer before the following evaluation.
+
+### Volunteer gestures
+
+Same [FUTO test split](https://huggingface.co/datasets/futo-org/swipe.futo.org) as Build 15. We supply up to two correct words before each swipe. These are prompted Wikipedia sentences. They do not measure free-form messages or user-specific corrections. [Instructions and limits](Human/README.md)
+
+| Metric | Build 15 | Build 16 |
+| --- | ---: | ---: |
+| First choice, 48,401 gestures | 40,448 (83.57%) | 41,056 (84.82%) |
+| Top three | 43,161 (89.17%) | 43,286 (89.43%) |
+| First choice, 2–3 letters | 90.83% | 91.44% |
+| First choice, 4–6 letters | 79.44% | 81.13% |
+| First choice, 7+ letters | 79.56% | 81.09% |
+
+There were 608 more correct first choices, a 7.6% reduction in errors. The number of rejected gestures held at 125. The changes include vocabulary and ranking rules alongside the network.
+
+### Synthetic development checks
+
+| First choices | Build 15 | Build 16 |
+| --- | ---: | ---: |
+| Close alternatives, 1,200 | 1,049 | 1,051 |
+| Text messages, 1,200 | 1,002 | 1,045 |
+| Specific words, 800 | 765 | 777 |
+| Existing phrase replay, 7,072 words | 6,837 | 6,840 |
+| Entire phrases correct, 2,304 | 2,081 | 2,080 |
+| Two-letter set, 1,500 | 1,472 | 1,472 |
+
+The 3,200 new simulated swipes vary cadence, thumb bias, drift, corner cutting and lift. The user examples “subagent” and “subagents” placed first 80/80 times together. “idk” placed first 78/80 times and “ig” 61/80 times. Nine “ig” swipes became “if”. “all three” became “all the” in all 40 trials. The test counts spelling differences such as “yall” versus “y'all” as misses. The separate two-letter set placed “hi” first 50/50 times. These examples guided development and do not estimate accuracy on a particular phone.
+
+### Predictions after Space
+
+The 30 topical examples went from 8 to 23 first choices and 19 to 30 top-three hits. The 60 conversation examples went from 41 to 42 top-three hits. These checks overlap hand-authored phrases. On the broader 41,102 public prompts with preceding text, first choices fell from 4,663 to 4,654 and top-three hits from 7,595 to 7,587. The extra weight on specialized endings has a small cost for general prose.
+
+### Runtime and iOS
+
+Three alternating optimized runs per version used the same first 4,000 development gestures on Mac. Median p95 decoder latency was 1.54 ms before and 1.55 ms after. Median process peak footprint was 17.91 and 18.17 MB. Retired instructions increased about 2.3%. The timing excludes UI rendering, device energy use and haptic latency.
+
+Both Release builds passed. The prepared iOS 27.3 simulator produced “Hi” at 440, 540 and 840 points per second and distinguished straight swipes for “ig” and “if”. Taps and a single suggestion selection produced “Let me know” and “Vibe coding”. The simulator does not verify physical haptics.
+
 ## Build 15 · Context and longer words
 
 We scored the frozen decoder on the same 48,401 public [FUTO swipe-1 gestures](https://huggingface.co/datasets/futo-org/swipe.futo.org) used for Build 14. These are prompted Wikipedia sentences with up to two correct preceding words. We used the separate development split while adjusting the model. [Reproduction and scope](Human/README.md)

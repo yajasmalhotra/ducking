@@ -15,7 +15,7 @@ done
 "$d/replay" < "$d/test.tsv"
 ```
 
-Use dev to diagnose mistakes. Reserve test for evaluating a frozen model. To compare earlier code, extract its Engine folder with `git archive 9e14821 Engine | tar -x -C "$d"` and compile the current replay file against `"$d"/Engine/*.swift`. Run that binary from inside `"$d"` to use its vocabulary. Add `--no-context` to withhold the prompt prefix. Compile with `-D DUCKING_SKIP_NEURAL` to disable both neural models. Use `-D DUCKING_SKIP_LANGUAGE` for just the word-context network or `-D DUCKING_SKIP_LEXICON` for the extra ranks and vocabulary.
+Use dev to diagnose mistakes. Reserve test for evaluating a frozen model. To compare earlier code, extract its Engine folder with `git archive 9e14821 Engine | tar -x -C "$d"` and compile the current replay file against `"$d"/Engine/*.swift`. Run that binary from inside `"$d"` to use its vocabulary. Add `--no-context` to withhold the prompt prefix. Compile with `-D DUCKING_SKIP_NEURAL` to disable neural scoring. Use `-D DUCKING_SKIP_JOINT` to isolate the contribution of the joint ranker. Use `-D DUCKING_SKIP_LANGUAGE` for just the word-context network or `-D DUCKING_SKIP_LEXICON` for the extra ranks and vocabulary.
 
 The converter keeps lowercased English words with at least two letters, including internal apostrophes. It strips surrounding punctuation, discards empty or nonfinite paths, and maps normalized QWERTY positions into ten columns and three rows. It discards IDs and absolute timestamps. It uses no quality score or target distance cutoff. At most two preceding prompt words are supplied when the index agrees and the sentence is unflagged. No following text enters the decoder.
 
@@ -38,13 +38,32 @@ VECLIB_MAXIMUM_THREADS=1 python3 Training/train.py --public "$d/train.tsv" > "$d
 
 The trainer mixes simulated and public gestures. Only the simulated targets exclude benchmark tokens. Common words can occur across public splits. For each retained example the network ranks the intended shape against three high-scoring rivals. It sees no word IDs, context, user data or device identifiers. Copy the twelve rows into `GestureRanker.weights` and rerun both suites after changes. Scores depend on which candidates the decoder admits. Confirm calibration on the development set before evaluating the held-out split.
 
+## Joint gesture and word ranking
+
+Use the same prepared training data as above and the vocabulary and word model from the checkout. The language features include the word's frequency, spoken rank, preceding-word pair count, conversational hints, context lift and word prior. Eight additional measurements cover repeat count, approximate time spent on a repeated letter, ordered landmark errors, motion near each endpoint and excess path length. They supplement the original 34 geometry features.
+
+```sh
+VECLIB_MAXIMUM_THREADS=1 python3 Training/train.py --joint --public "$d/train.tsv" > "$d/joint"
+```
+
+The 16 output rows go into `JointRanker.weights`. Build 16 used 38,151 volunteer examples, 20,712 generated general examples and 7,324 generated conversation examples. Each included three competing spellings. The extra conversation set covers short words and informal terms from the dictionary. Its words may also occur in the benchmarks. It does not contain the test gestures or the evaluation prompts. No local user history is involved.
+
+To compare synthetic near misses with different thumb biases, sample rates, rounding, drift and lift errors, run the following after compiling Replay.swift. These are development checks. Each group uses 40 simulated gestures per phrase with the prefix supplied. Treat spelling differences such as “yall” and “y'all” as misses.
+
+```sh
+for group in close messages specific; do
+    python3 Benchmarks/Human/contrast.py "$group" | "$d/replay" --errors
+done
+```
+
 ## Next-word replay
 
-Use the TSVs prepared above. The first two fields are the target and its preceding prompt words. The model sees only the latter. The benchmark skips empty prefixes, times one prediction per distinct prefix, and scores the first three raw choices on every row, including repeated prefixes. It excludes capitalization, personal completions, emoji and multiword overrides. The small conversation file is a development check that overlaps handwritten phrases.
+Use the TSVs prepared above. The first two fields are the target and its preceding prompt words. The model sees only the latter. The benchmark skips empty prefixes, times one prediction per distinct prefix, and scores the first three raw choices on every row, including repeated prefixes. It excludes capitalization, personal completions, emoji and multiword overrides. The small conversation and current vocabulary files are development checks that overlap handwritten phrases.
 
 ```sh
 swiftc -O Engine/*.swift Benchmarks/Human/Next.swift -o "$d/next"
 "$d/next" --show < Benchmarks/Human/Conversation.tsv
+"$d/next" --show < Benchmarks/Human/Current.tsv
 "$d/next" < "$d/test.tsv"
 mkdir "$d/old"
 git archive ce9c057 Engine | tar -x -C "$d/old"
@@ -67,4 +86,4 @@ python3 Training/lexicon.py "$d/ranked.txt"
 
 The network uses two shared 24-dimensional word embeddings, 48 hidden units and 512 words plus an unknown output. The training script holds back 5% of token examples for checkpoint selection and stores signed 8-bit matrices. At inference the output represents a change from the word's usual odds relative to the unknown class. Its influence is capped and fades on long gestures. The training set for this model contains no FUTO prompts or keyboard history.
 
-The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,550 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.
+The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,549 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.
