@@ -2839,9 +2839,143 @@ final class Predictor {
         return values
     }
 
+    // Test each uncertain word against the two words on either side.
+    // In addition to predicting the missing word, check whether putting
+    // it back makes the next two words more likely.
+    func reviewFeatures(_ original:String, _ alternative:String, rank:Int,
+                        left:[String], right:[String]) -> [Double] {
+        guard let language, let next = right.first else { return [] }
+        let previous = left.last ?? ""
+        let last = right.dropFirst().first
+        let before = language.encode(previous:previous,prefix:left)
+        let bridge = language.bridge
+        let both = bridge?.context(left:previous,right:next)
+        let prior = bridge?.context(left:previous)
+        let leading = conversation(previous,prefix:left)
+        func signal(_ word:String) -> [Double] {
+            let onward = left + [word]
+            let follow = language.encode(previous:word,prefix:onward)
+            let middle = bridge?.context(left:word,right:last ?? "^")
+            let after = last == nil ? nil : language.encode(previous:next,prefix:[word,next])
+            let third = last ?? ""
+            func trim(_ value:Double?) -> Double { min(6,max(-6,value ?? 0)) }
+            let leftCue = trim(prior.flatMap { bridge?.evidence(word,after:$0) })
+            let full = trim(both.flatMap { bridge?.evidence(word,after:$0) })
+            return [Double(word.utf8.count),spoken[word] ?? 0,common.contains(word) ? 1:0,
+                    recognized[word].map { log(60000.0/(Double($0)+1)) } ?? 0,
+                    pairs[previous]?[word] ?? 0,leading[word] ?? 0,
+                    language.classLift(word,after:previous),
+                    trim(before.flatMap { language.evidence(word,after:$0) }),
+                    full,leftCue,full-leftCue,
+                    pairs[word]?[next] ?? 0,conversation(word,prefix:onward)[next] ?? 0,
+                    language.classLift(next,after:word),
+                    trim(follow.flatMap { language.evidence(next,after:$0) }),
+                    trim(middle.flatMap { bridge?.evidence(next,after:$0) }),
+                    trim(after.flatMap { language.evidence(third,after:$0) }),
+                    conversation(next,prefix:[word,next])[third] ?? 0]
+        }
+        let a = signal(original), b = signal(alternative)
+        var features = [Double(rank), Double(left.count), Double(right.count),
+                        original.first == alternative.first ? 1.0:0,original.last == alternative.last ? 1.0:0,
+                        VisitRanker.path(original) == VisitRanker.path(alternative) ? 1.0:0]
+        features += a+b
+        for j in a.indices { features.append(b[j]-a[j]) }
+        return features
+    }
+
+    // A doubled letter need not make a separate turn. Retain a second
+    // spelling only for identical paths in the learned spelling table.
+    func reviewChoices(_ candidates:[String],close:Int) -> [String] {
+        var result = Array(candidates.prefix(max(1,close)))
+        guard let first = candidates.first?.lowercased(), let language else { return result }
+        for word in candidates.dropFirst(result.count).prefix(2) {
+            if language.paired(first,word.lowercased()) { result.append(word) }
+        }
+        return result
+    }
+
+    // Only alternatives from an actual swipe enter this comparison.
+    // Score in both directions using literal neighbors. One hypothetical
+    // correction must never serve as evidence for another.
+    private func reviewGain(_ original:String, _ other:String, rank:Int,
+                            left:[String], right:[String], model:SwipeDecision) -> Double {
+        let x = reviewFeatures(original,other,rank:rank,left:left,right:right)
+        guard x.count == 60 else { return -.infinity }
+        let score = model.score(x)
+        if x[5] == 1, language?.spellingChoice(original,previous:left.last ?? "",right:right.first ?? "") != other {
+            return -.infinity
+        }
+        // A possessive followed by an unfamiliar noun is easy to misread
+        // as a verb. Require the preceding words to support that change.
+        if original == "its", other == "is" || other == "it's",
+           x[31]-x[13] < 3 { return -.infinity }
+        let nextPhrase = x[36]-x[18]
+        let bridge = x[34]-x[16]
+        let nextCue = x[35]-x[17]
+        // Require some new evidence on the right. A strong preference
+        // already available at lift isn't a reason to revisit the swipe.
+        let support = max(x[37]-x[19],x[38]-x[20],x[39]-x[21],x[40]-x[22])
+        guard support > 0.8 || bridge > 2 || nextPhrase > 0.6 || nextCue > 1.5 else { return -.infinity }
+        // Protect a convincing existing continuation and distinctive
+        // longer spellings. Thresholds are margins, not probabilities.
+        let originalLength = x[6], otherLength = x[24]
+        if x[26] == 0 && x[8] > 0 && score < 5 { return -.infinity }
+        if min(originalLength,otherLength) >= 4, x[19] > 0, x[20] > 0,
+           nextPhrase < 0.9 { return -.infinity }
+        if originalLength >= 5 && otherLength < 4 && score < 4 { return -.infinity }
+        let threshold: Double
+        if x[50] > 5 && x[32] > 4 && (bridge > 4 || nextPhrase > 1) {
+            threshold = 1.7
+        } else if nextPhrase > 1.1 || (bridge > 5 && x[32] > 2) {
+            threshold = 2.75
+        } else {
+            threshold = 3.7
+        }
+        return score-threshold+0.25
+    }
+
+    // Locked words supply context but can never be rewritten here. Keep
+    // the best few single changes and combine independent confident edits.
+    func readings(_ choices:[[String]], prefix:[String] = []) -> [(text:String, gain:Double)] {
+        guard (2...6).contains(choices.count), choices.allSatisfy({ !$0.isEmpty }) else { return [] }
+        guard let scorer = language?.reread else { return pairReadings(choices) }
+        let literal = choices.map { $0[0] }
+        let keys = literal.map { $0.lowercased() }
+        func editable(_ word:String) -> Bool {
+            let key = word.lowercased()
+            return personal[key] == nil && !Self.shorthand.contains(key) &&
+                !word.dropFirst().contains(where:{ $0.isUppercase }) &&
+                word.allSatisfy { $0.isLetter || $0 == "'" }
+        }
+        var ranked = [(index:Int,word:String,gain:Double)]()
+        for (i,row) in choices.dropLast().enumerated() where row.count > 1 && editable(row[0]) {
+            let left = Array((prefix+keys.prefix(i)).suffix(2))
+            let right = Array(keys.dropFirst(i+1).prefix(2))
+            for (rank,word) in row.prefix(3).enumerated().dropFirst() where editable(word) {
+                let gain = reviewGain(keys[i],word.lowercased(),rank:rank,left:left,right:right,model:scorer)
+                if gain > -1.75 { ranked.append((i,word,gain)) }
+            }
+        }
+        ranked.sort { $0.gain > $1.gain }
+        var result = [(text:String,gain:Double)]()
+        if let first = ranked.first, first.gain > 0.25,
+           let second = ranked.dropFirst().first(where:{ abs($0.index-first.index) > 2 && $0.gain > 0.25 }) {
+            var words = literal
+            words[first.index] = first.word
+            words[second.index] = second.word
+            result.append((words.joined(separator:" "),first.gain+second.gain))
+        }
+        for edit in ranked.prefix(3-result.count) {
+            var words = literal
+            words[edit.index] = edit.word
+            result.append((words.joined(separator:" "),edit.gain))
+        }
+        return result
+    }
+
     // Revisit a bounded set of close alternatives after later words arrive.
     // Keep the literal reading in every round, and only offer a preview.
-    func readings(_ choices:[[String]]) -> [(text:String, gain:Double)] {
+    private func pairReadings(_ choices:[[String]]) -> [(text:String, gain:Double)] {
         guard (2...6).contains(choices.count), choices.allSatisfy({ !$0.isEmpty }) else { return [] }
         struct Reading {
             var words: [String] = []
@@ -4371,6 +4505,10 @@ private final class SwipeLanguage {
     private let doubles: [String:DoubleLetter]
     private let single: [String:String]
 
+    func paired(_ word:String,_ other:String) -> Bool {
+        doubles[word]?.other == other || single[word] == other
+    }
+
     func spellingChoice(_ word:String, previous:String, right:String) -> String? {
         let key = single[word] ?? word
         guard let pair = doubles[key] else { return nil }
@@ -4388,7 +4526,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -4404,7 +4542,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -4448,6 +4586,7 @@ private final class SwipeLanguage {
         brief = p.brief
         search = p.search
         anchors = p.anchors
+        reread = p.reread
         fluency = p.fluency
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)

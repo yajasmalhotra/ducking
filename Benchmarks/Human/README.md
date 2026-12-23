@@ -1198,7 +1198,7 @@ root="$PWD"
 (cd "$d/b47" && python3 "$root/Training/fluency.py" "$d/english.txt" "$d/fluency.txt" \
     "$d/calibration.fluency" "$d/swift.fluency" "$d/sim.fluency" \
     "$d/extra.fluency" "$d/varied.fluency" "$d/augment.fluency")
-cmp Engine/context.txt "$d/fluency.txt"
+git show 5e46d5f:Engine/context.txt | cmp - "$d/fluency.txt"
 ```
 
 Compare the two releases with their own resources. Each new seed contains 96 predetermined prompts, with 16 repetitions each of fast motion, a pause, a displaced start and a displaced lift. Group on the seventh column for the prompt category and the eighth for motion.
@@ -1218,3 +1218,52 @@ done
 ```
 
 `Tests/SwipeContext.tsv` uses ten selected synthetic examples with the same motion filter as Preference.swift. Each row gives the source set and one-based row, two prefix and target pairs, then the filtered points. The second pairing changes only the prefix. These are regression tests selected after evaluation. They do not estimate population accuracy.
+
+## Revisiting a swipe after two more words
+
+This benchmark isolates the local fallback used by Review. Each case keeps one uncertain swipe and holds the surrounding words fixed. The left context has up to two words and the right context has one or two words. For recorded data, accept a following row only when its prompt prefix equals the last two words of the current prompt so far. A missing row or sentence boundary breaks the chain. For synthetic data, take the continuation directly from the source sentence. Both releases receive the same fixed context, including a typed prefix outside the uncertain swipe. The older scorer only uses preceding words within its swipe window.
+
+Use the training ranges from [Regenerate the weights](#regenerate-the-weights), the CC0 English sentences from [word context](#regenerate-the-word-context-network-and-swipe-vocabulary) and the existing motion replays. The older training rows lack timestamps, so the generator interpolates time uniformly. Public evaluation retains the recorded timestamps. Use an absolute path for `d`.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+repo="$PWD"
+mkdir -p "$d/b48"
+git archive 5e46d5f Engine | tar -x -C "$d/b48"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/capture"
+swiftc -O Engine/*.swift Benchmarks/Human/ReviewReplay.swift -o "$d/review"
+swiftc -O -D DUCKING_LEGACY_REVIEW "$d"/b48/Engine/*.swift Benchmarks/Human/ReviewReplay.swift -o "$d/before"
+python3 Benchmarks/Human/review_training.py --simulate "$d/english.txt" > "$d/synthetic.tsv"
+python3 Benchmarks/Human/review_training.py < "$d/train.tsv" > "$d/ordered.tsv"
+for s in synthetic ordered; do
+    (cd "$d/b48" && "$d/capture" --capture-review --cold < "$d/$s.tsv") > "$d/$s.raw"
+done
+python3 Benchmarks/Human/review.py "$d/synthetic.raw" --simulated "$d/synthetic.tsv" > "$d/synthetic.prompt"
+python3 Benchmarks/Human/review.py "$d/ordered.raw" > "$d/ordered.prompt"
+for s in synthetic ordered; do
+    (cd "$d/b48" && "$d/review" --train < "$d/$s.prompt") > "$d/$s.features"
+done
+(cd "$d/b48" && python3 "$repo/Training/reread.py" "$d/reread.txt" "$d/ordered.features" "$d/synthetic.features")
+cmp Engine/context.txt "$d/reread.txt"
+```
+
+The 60 inputs include six properties of the pair, 18 signals per word and the difference between corresponding signals. When one of the two readings is correct, the training script also reverses their order. If both are wrong, it trains the model to decline the edit. The decision network uses 16 hidden units. The 39,450 training comparisons include 17,073 examples where the alternative was correct.
+
+```sh
+for s in dev-motion test-motion; do
+    "$d/capture" --capture-review --cold < "$d/$s.tsv" > "$d/$s.raw"
+    "$d/capture" --capture-review-pairs --cold < "$d/$s.tsv" > "$d/$s.full"
+    python3 Benchmarks/Human/review.py "$d/$s.raw" > "$d/$s.prompt"
+    python3 Benchmarks/Human/review.py "$d/$s.full" > "$d/$s.pairs"
+    (cd "$d/b48" && "$d/before" < "$d/$s.prompt") > "$d/$s.old"
+    "$d/review" < "$d/$s.prompt" > "$d/$s.new"
+    "$d/review" < "$d/$s.pairs" > "$d/$s.expanded"
+    "$d/review" --timing < "$d/$s.pairs"
+    for mode in old new expanded; do
+        awk -F '\t' '$3!="_" {if (tolower($3)==$1) good++; else if (tolower($2)==$1) lost++; else wrong++}
+            END {print FILENAME, NR, good+0, lost+0, wrong+0}' "$d/$s.$mode"
+    done
+done
+```
+
+The expanded replay also retains a second spelling in the suggestion bar when both spellings have the same path and appear in the trained double-letter table. The neighboring word must support this spelling. Ordinary first-choice ranking at lift is unchanged. This replay omits Apple’s optional generative pass, other uncertain words, cursor actions and the display threshold for the inline suggestion. `bash test.sh` exercises mixed editing and undo. The simulator host checks a delayed suggestion through actual keyboard input.

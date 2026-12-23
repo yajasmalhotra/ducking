@@ -1,5 +1,25 @@
 # Ducking keyboard benchmarks
 
+## Build 49 · Review after mixed input
+
+In a replay of 9,614 uncertain swipes, local Review proposed the correct word 41 times, up from 19. Suggestions against an already correct word fell from 21 to four. Two other proposals changed one wrong word to another. For example, it can preserve a second reading of “to” until the user finishes “go to far away”. No change is applied without a tap.
+
+[Replay steps](Human/README.md#revisiting-a-swipe-after-two-more-words) compare 5e46d5f and Build 49 on the same close candidates from public [FUTO swipe-1 gestures](https://huggingface.co/datasets/futo-org/swipe.futo.org). We used the splits repeatedly to inspect errors. Each case supplies one swipe and up to two correct prompt words on each side. The test counts suggestions that pass the local safety checks. It does not measure the optional Apple model, text entered with multiple errors, how often someone opens Review, or how many suggestions they accept.
+
+| Close candidates | Cases | Correct proposals, 48 → 49 | Proposed changing a correct word | Wrong to wrong |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 10,121 | 21 → 43 | 17 → 3 | 13 → 1 |
+| Test | 9,614 | 19 → 41 | 21 → 4 | 4 → 2 |
+| First range sample | 558 | 3 → 5 | 0 → 1 | 0 → 0 |
+| Second range sample | 883 | 1 → 3 | 0 → 2 | 0 → 1 |
+| Third range sample | 594 | 3 → 1 | 0 → 0 | 0 → 0 |
+
+Build 49 also keeps alternate spellings with an identical path if they occur in the learned double-letter table. Including them adds 946 development cases and 793 test cases. It recovered one more development word, “too” in “they have too much”, with no change to the test proposals. On the test set, 41 of the 47 proposals matched the prompt. Only 41 of 782 available corrections were recovered. The remaining false suggestions against correct words changed “shores”, “week”, “toads” and “wheat”. The initial predictions matched Build 48 on every recorded development and test gesture. On the 48,401 test gestures, the first choice stayed at 43,026 correct.
+
+The decision network adds 21,198 bytes. Across five Mac runs over the 10,407 expanded test cases, the median local scoring and validation cost was 0.011 ms per case. The median 95th percentile was 0.022 ms. These times exclude decoding the initial gesture, drawing the UI and any optional Apple model call.
+
+The regression suite passed, including mixed tapping and swiping, punctuation, Undo, protected terms, a change of field and a cursor move. The keyboard passed all 25 checks in an independent iOS simulator host app. The final check left “Go to far away” in the field until a tap on “too far away” produced “Go too far away”. The signed iPhone build passed verification. We did not run this build on physical hardware.
+
 ## Build 48 · Choosing between familiar words
 
 In 48,401 recorded English gestures the first choice improved from 88.85% to 88.89%. Of the 22 recovered words, 15 had at most three letters. “Airport” and “endeavor” also took first place again. The two new errors were “but” becoming “by” and “got” becoming “for”. The top three stayed at 92.37%. When we simulated faster motion by dropping samples, short words accounted for 35 of the 46 additional correct first choices.

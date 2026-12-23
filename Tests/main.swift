@@ -920,6 +920,81 @@ func fresh() -> Typing {
     while t.options.isEmpty && Date() < until { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
     return t
 }
+// The original word was swiped. Either of the following words may be
+// tapped. Punctuation must survive Review, acceptance and undo.
+do {
+    let editor = fresh()
+    func begin() {
+        text = ""
+        editor.endSession()
+        editor.refresh()
+        editor.swipe(ambiguous,fallback:"f")
+        expect(text == "food ","mixed input starts with the ambiguous literal")
+    }
+    func tapText(_ words:String) {
+        for c in words { editor.tap(String(c)) }
+    }
+    begin()
+    tapText("morning everyone ")
+    expect(text == "food morning everyone ","leave the swipe alone until acceptance")
+    expect(editor.options.contains("good morning everyone"),"revisit a swipe after two tapped words")
+    editor.choose("good morning everyone")
+    expect(text == "good morning everyone ","accept the delayed suggestion")
+    expect(editor.undoLast() && text == "food morning everyone ","restore the original after a delayed suggestion")
+    begin()
+    tapText("morning everyone ")
+    expect(!editor.options.contains("good morning everyone"),"remember a declined phrase")
+    begin()
+    tapText("morning ")
+    editor.swipe(Layout.path("everyone"),fallback:"e")
+    editor.tap("!")
+    editor.proofread(useSystemModel:false)
+    expect(editor.review == "good morning everyone!","preserve punctuation across swipe, taps and swipe")
+    editor.acceptReview()
+    expect(text == "good morning everyone!","accept a mixed review")
+    expect(editor.undoLast() && text == "food morning everyone!","restore punctuation and all three words")
+    begin()
+    tapText("morning everyone")
+    editor.proofread(useSystemModel:false)
+    expect(editor.review == "good morning everyone","review without final space")
+    editor.moveCursor(-1)
+    editor.proofread(useSystemModel:false)
+    expect(editor.review == "","cursor movement invalidates uncertain swipes")
+    begin()
+    tapText("morning.")
+    editor.tap(" ")
+    tapText("everyone")
+    editor.proofread(useSystemModel:false)
+    expect(editor.review == "","no review across a period")
+    begin()
+    tapText("morning ")
+    editor.endSession()
+    editor.refresh()
+    editor.proofread(useSystemModel:false)
+    expect(editor.review == "","identical text in a new session has no swipe evidence")
+    func offer(_ words:[[String]], after prefix:[String] = []) -> String? {
+        expanded.readings(words,prefix:prefix).first(where:{ $0.gain > 0.25 })?.text
+    }
+    expect(offer([["are","ate"],["dinner"],["together"]],after:["we"]) == "ate dinner together","review uses the left subject")
+    expect(offer([["are","ate"],["at"],["home"]],after:["we"]) == nil,"abstain on ambiguous are or ate")
+    expect(offer([["to","too"],["far"],["away"]],after:["go"]) == "too far away","same gesture in a longer phrase")
+    expect(offer([["ig","if"],["we"],["go"]],after:["what"]) == nil,"protect shorthand")
+    expect(offer([["API","a"],["few"],["words"]]) == nil,"protect uppercase terms")
+    expect(offer([["three","there"],["are"],["many"],["who"],["gave","have"],["been"]]) ==
+           "there are many who have been","combine independent, well-supported corrections")
+    editor.endSession()
+    text = "go "
+    editor.refresh()
+    editor.swipe(Layout.path("to"),fallback:"t")
+    tapText("far away ")
+    expect(text == "go to far away ","no silent double-letter edit")
+    expect(editor.options.contains("too far away"),"carry a same-path spelling through two taps")
+    editor.proofread(useSystemModel:false)
+    expect(editor.review == "go too far away","retain a same-path spelling for the wand")
+    editor.acceptReview()
+    expect(text == "go too far away " && editor.undoLast() && text == "go to far away ","restore original spacing")
+    prefs.removePersistentDomain(forName:suite)
+}
 // A real word can be a boundary miss. Preserve the literal text until the
 // user accepts a suggestion, and never edit a word supplied by the host.
 do {

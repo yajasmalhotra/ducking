@@ -125,5 +125,21 @@ final class KeyboardUITests: XCTestCase {
             drag(x,y,u,v,720)
             check(expected)
         }
+        // Ignore the two-word suggestion. After a second tapped word,
+        // Ducking should still offer the earlier swipe as part of a phrase.
+        for (x,y) in [(220.0,740.0),(373,684),(222,852)] { point(x,y).tap() }
+        drag(198,684,373,684,780)
+        for (x,y) in [(176.0,740.0),(46,740),(155,684),(222,852),
+                      (46,740),(67,684),(46,740),(242,684),(222,852)] {
+            point(x,y).tap()
+        }
+        let literal = (field.value as? String ?? "").lowercased().trimmingCharacters(in:.whitespaces)
+        XCTAssertEqual(literal,"go to far away")
+        let delayed = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        delayed.name = "Revisiting a swipe after two tapped words"
+        delayed.lifetime = .keepAlways
+        add(delayed)
+        point(110,634).tap()
+        check("go too far away")
     }
 }

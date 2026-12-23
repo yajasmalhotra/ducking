@@ -11,6 +11,8 @@ import Foundation
         var times = [Double](), skipped = Set<String>()
         var results = [String:(total:Int,correct:Int,offered:Int)]()
         let verbose = CommandLine.arguments.contains("--rows")
+        let paired = CommandLine.arguments.contains("--capture-review-pairs")
+        let capture = paired || CommandLine.arguments.contains("--capture-review")
         while let row = readLine() {
             let f = row.split(separator:"\t",omittingEmptySubsequences:false)
             // A public prompt can itself be the word “learn”.
@@ -51,7 +53,13 @@ import Foundation
             let ok = SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:false,
                 movingFor:motion.movingTime(until:duration),times:motion.times)
             let start = DispatchTime.now().uptimeNanoseconds
-            let choices = ok ? model.swipe(path,after:prefix.last ?? "",habits:history,phrasePrefix:prefix) : []
+            var close = 1
+            let choices = ok ? model.swipe(path,after:prefix.last ?? "",habits:history,phrasePrefix:prefix,
+                                            closeMatches:capture ? { close = $0 } : nil) : []
+            if capture {
+                print(word,prefix.joined(separator:" "),(paired ? model.reviewChoices(choices,close:close) : Array(choices.prefix(close))).joined(separator:","),separator:"\t")
+                continue
+            }
             if ok { times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6) }
             let words = choices.map { $0.lowercased() }
             if verbose { print(kind,word,prefix.joined(separator:" "),words.first ?? "_",words.dropFirst().joined(separator:","),separator:"\t") }

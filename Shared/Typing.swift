@@ -55,6 +55,9 @@ final class Typing: ObservableObject {
     private var lastPath = [Point]()
     // Ephemeral candidates only, never persisted or shared with another field.
     private var recentSwipes = [[String]]()
+    // Unlike the swipe-only feedback window, Review can cross a tapped
+    // word. Never use these rows for learning or store them in preferences.
+    private var reviewRows = [[String]]()
     private var committed = false
 
     @Published var capsLock = false
@@ -217,6 +220,7 @@ final class Typing: ObservableObject {
         endDelete()
         cancelReview()
         recentSwipes.removeAll()
+        reviewRows.removeAll()
         lastSpace = -.infinity
         capsLock = false
         shiftTime = -.infinity
@@ -267,6 +271,7 @@ final class Typing: ObservableObject {
         lastPredictions = predictions
         cancelReview()
         recentSwipes.removeAll()
+        reviewRows.removeAll()
         if external { endDelete(); resetWord(); lastSpace = -.infinity }
         phrase = nil
         snapshot = current
@@ -366,7 +371,9 @@ final class Typing: ObservableObject {
             return
         }
         lastSpace = raw == " " ? now : -.infinity
-        if context() != snapshot {
+        let aligned = context() == snapshot
+        var continued = aligned && predictions && !field.literal ? reviewRows : []
+        if !aligned {
             resetWord()
         } else if committed, raw.count == 1, raw.first?.isLetter == true, let text = snapshot {
             swipeBeforeTaps = previousSwipe(in:text)
@@ -396,6 +403,15 @@ final class Typing: ObservableObject {
             }
         }
         let value = shift && !symbols ? key.uppercased() : key
+        if !continued.isEmpty {
+            if [" ",".","!","?",",",";",":"].contains(value), !typed.isEmpty,
+               !skipCorrection, snapshot?.hasSuffix(" "+typed) == true {
+                continued.append([typed])
+            } else if !(value.count == 1 && value.first?.isLetter == true) &&
+                      !(committed && [".",",","!","?",":",";"].contains(value)) {
+                continued = []
+            }
+        }
         var history = [String]()
         var completedTaps = [String]()
         var splitOffer: String?
@@ -481,6 +497,9 @@ final class Typing: ObservableObject {
             habits.record(completedTaps)
         }
         refresh()
+        if !continued.isEmpty, snapshot?.hasSuffix(value) == true {
+            reviewRows = Array(continued.suffix(6))
+        }
         if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
         if let nextTap, snapshot?.hasSuffix(nextTap.original+" ") == true { nearbyTap = nextTap }
         if let priorTap, let word = history.last {
@@ -494,6 +513,7 @@ final class Typing: ObservableObject {
                   (3...24).contains(typed.utf8.count) {
             suggestAfterTaps(prior,word:typed,separator:"")
         }
+        if value == " " { suggestLaterSwipe(swiped:false) }
     }
     func moveCursor(_ delta:Int) {
         guard delta != 0 else { return }
@@ -694,6 +714,11 @@ final class Typing: ObservableObject {
         lastSpace = -.infinity
         let text = context() ?? ""
         cancelReview()
+        if text != snapshot || !predictions || field.literal { reviewRows.removeAll() }
+        if !reviewRows.isEmpty, !typed.isEmpty {
+            if !skipCorrection && text.hasSuffix(" "+typed) { reviewRows.append([typed]) }
+            else { reviewRows.removeAll() }
+        }
         if text != snapshot || !predictions || !committed { recentSwipes.removeAll() }
         var close = 1
         let prefix = predictions && !field.literal ? Self.swipeContext(text) : []
@@ -737,12 +762,19 @@ final class Typing: ObservableObject {
             let winner = Self.normalized(candidates[0])
             let protect = personal[winner] != nil || Predictor.shorthand.contains(winner) ||
                 candidates[0].dropFirst().contains(where:{ $0.isUppercase }) || winner != matches[0].lowercased()
-            recentSwipes.append(Array(candidates.prefix(protect ? 1 : close)))
+            let row = Array(candidates.prefix(protect ? 1 : max(1,close)))
+            recentSwipes.append(row)
+            let review = protect ? row : model?.reviewChoices(candidates,close:close) ?? row
+            if !reviewRows.isEmpty || review.count > 1 {
+                reviewRows.append(review)
+                if reviewRows.count > 6 { reviewRows.removeFirst(reviewRows.count-6) }
+            }
             if recentSwipes.count > 6 { recentSwipes.removeFirst() }
         }
         options = candidates
         if let phrase { options[0] = phrase.label }
         if let tapped { suggestTapRepair(tapped,word:candidates[0],separator:" ",swiped:true) }
+        suggestLaterSwipe(swiped:true)
     }
     // Repeated letters and punctuation can yield identical swipe paths.
     // A correction of an unrelated path should never redirect future swipes.
@@ -876,15 +908,49 @@ final class Typing: ObservableObject {
         if reviewError { reviewError = false }
         if review != nil { review = nil }
     }
+    // Surface a strong reading once the second following word arrives.
+    // The only editable token is the original uncertain swipe. Use the
+    // existing suggestion slot and undo path, never edit on arrival.
+    private func suggestLaterSwipe(swiped:Bool) {
+        guard phrase == nil, reviewRows.count >= 3, predictions, !field.literal, !capsLock,
+              reviewRows[reviewRows.count-3].count > 1, canReplace(),
+              let snapshot, let model, snapshot == context() else { return }
+        let tail = Array(reviewRows.suffix(3))
+        let original = tail.map { $0[0] }.joined(separator:" ")
+        guard original.count <= 32, snapshot.hasSuffix(original+" ") else { return }
+        let before = String(snapshot.suffix(96).dropLast(original.count+1))
+        let choices = [tail[0],[tail[1][0]],[tail[2][0]]]
+        guard let best = model.readings(choices,prefix:Self.swipeContext(before)).first,
+              best.gain > 0.75, !memory.contains(original,best.text),
+              let label = SentenceReview.checked(best.text,source:original,dictionary:Set(personal.keys)) else { return }
+        phrase = (label,original," ",nil)
+        options = [label]+Array(swiped ? options.dropFirst().prefix(2) : options.prefix(2))
+    }
+
+    // Review only this keyboard's still-verifiable suffix. Tapped words
+    // are locked context, including a last word without a trailing space.
+    private func reviewInput(_ source:String) -> (rows:[[String]],prefix:String,ending:String)? {
+        guard predictions, !field.literal, !reviewRows.isEmpty else { return nil }
+        let ending = String(source.reversed().prefix { ".!?,;:".contains($0) }.reversed())
+        let body = source.dropLast(ending.count)
+        var rows = reviewRows
+        if !typed.isEmpty {
+            guard body.hasSuffix(" "+typed), !skipCorrection else { return nil }
+            rows.append([typed])
+        }
+        rows = Array(rows.suffix(6))
+        guard rows.count >= 2, rows.contains(where:{ $0.count > 1 }) else { return nil }
+        let suffix = rows.map { $0[0] }.joined(separator:" ")
+        guard body == suffix || body.hasSuffix(" "+suffix) else { return nil }
+        return (rows,String(body.dropLast(suffix.count)),ending)
+    }
+
     func alternateReadings(_ source:String) -> [(text:String,gain:Double)] {
-        guard recentSwipes.count >= 2, recentSwipes.contains(where:{ $0.count > 1 }),
-              let model else { return [] }
-        let suffix = recentSwipes.compactMap { $0.first }.joined(separator:" ")
-        guard source == suffix || source.hasSuffix(" "+suffix) else { return [] }
-        let prefix = String(source.dropLast(suffix.count))
+        guard let input = reviewInput(source), let model else { return [] }
         let dictionary = Set(personal.keys)
-        return model.readings(recentSwipes).compactMap { candidate in
-            guard let value = SentenceReview.checked(prefix+candidate.text,source:source,dictionary:dictionary) else { return nil }
+        return model.readings(input.rows,prefix:Self.swipeContext(input.prefix)).compactMap { candidate in
+            let edited = input.prefix+candidate.text+input.ending
+            guard let value = SentenceReview.checked(edited,source:source,dictionary:dictionary) else { return nil }
             return (value,candidate.gain)
         }
     }
