@@ -3237,6 +3237,82 @@ final class Predictor {
         }
     }
 
+    private func completionEvidence(_ word:String,fragment s:String,input:[UInt8],previous:String,
+                                    language:SwipeLanguage,state:[Float]?,cues:[String:Double]) -> [Double] {
+        let n = input.count
+        let pair = pairs[previous]
+        let slip = Self.prefixSlip(input,word)
+        let rank = recognized[word].map { log(50000/Double(Int($0)+1)) } ?? 0
+        let context = state.map { language.lift(word,after:$0) } ?? 0
+        let cue = cues[word] ?? 0
+        let length = Double(word.utf8.count-n)
+        let shape:[Double] = [length, word.hasPrefix(s) ? 1:0, slip == 1.45 ? 1:0,
+                              slip == 0.65 ? 1:0, slip == 0.45 ? 1:0, slip == 1.1 ? 1:0]
+        return shape + [rank, context, language.classLift(word,after:previous),
+                        pair?[word] ?? 0, cue, known.contains(word) ? 1:0,
+                        common.contains(word) ? 1:0, language.candidates[word] != nil ? 1:0]
+    }
+
+    // The retrieval pass only decides which alternatives are visible.
+    // Compare those two once more for presentation, without changing
+    // the quoted literal, a learned ending or the action taken on Space.
+    private func rankCompletions(_ choices:[String], for s:String, previous:String,
+                                 prefix:[String], language:SwipeLanguage) -> [String] {
+        let n = s.utf8.count
+        let start = choices.first == s ? 1 : 0
+        guard choices.count > start+1, (3...12).contains(n), !previous.isEmpty,
+              personal[s] == nil, terms[s] == nil, !Self.shorthand.contains(s),
+              s.utf8.allSatisfy({ (97...122).contains($0) }) else { return choices }
+        let first = choices[start], other = choices[start+1]
+        guard first != other, first != s, other != s, personal[first] == nil, personal[other] == nil,
+              !Self.shorthand.contains(first), !Self.shorthand.contains(other),
+              !Self.fragments.contains(other), !Self.deliberateOnly.contains(other),
+              !Self.protectedCase(first), !Self.protectedCase(other),
+              first == first.lowercased(), other == other.lowercased() else { return choices }
+        #if !DUCKING_TRAIN_PRIORITY
+        guard let model = language.priority else { return choices }
+        #endif
+        let input = Array(s.utf8)
+        let state = language.encode(previous:previous,prefix:prefix)
+        let cues = endingCues(previous,prefix)
+        func signals(_ word:String) -> [Double] {
+            let base = completionEvidence(word,fragment:s,input:input,previous:previous,
+                                          language:language,state:state,cues:cues)
+            let distance = Self.tapDistance(Array(s),Array(word),limit:1)
+            return base + [Double(distance),word.last == s.last ? 1:0,word.first == s.first ? 1:0,
+                           terms[word] != nil ? 1:0, spoken[word] ?? 0]
+        }
+        let a = signals(first), b = signals(other)
+        let hints:[Double] = [Double(n),start == 1 ? 1:0,spoken[s] ?? 0]
+        let features = hints + a + b + zip(b,a).map(-)
+        #if DUCKING_TRAIN_PRIORITY
+        print(first,other,features.map { String(Int(($0*1000).rounded())) }.joined(separator:","),separator:"\t")
+        return choices
+        #else
+        // The signal layout is shared with completionEvidence and the
+        // trainer. A phrase cue can outweigh a close spelling match.
+        let length = 0, prefixMatch = 1, repeatTap = 3, adjacent = 5
+        let lift = 7, classLift = 8, pair = 9, cue = 10, distance = 14
+        guard a[cue] < 0.6, b[length] > 0, b[prefixMatch...adjacent].contains(1) else { return choices }
+        let strong = b[cue] >= 0.85 || (b[pair] >= 3.5 && b[classLift] >= 1.4 && a[pair] < 1)
+        if !strong {
+            let current = a[lift]+a[classLift], alternative = b[lift]+b[classLift]
+            if b[prefixMatch] == 0 {
+                if start == 1 && (hints[2] > 0 || alternative < 2) { return choices }
+                if alternative <= 0 && b[pair] <= a[pair] && current >= 0 { return choices }
+            }
+            // Protect a likely finished repair, especially a double tap.
+            if a[distance] <= 1 && (a[length] <= 0 || (b[distance] > 1 && alternative-current < 4)) { return choices }
+            if a[repeatTap] > 0 && alternative < 1.5 { return choices }
+        }
+        let cutoff = strong ? -1.0 : (a[prefixMatch] > 0 ? 1.2 : 0.8)
+        guard model.score(features) > cutoff else { return choices }
+        var ranked = choices
+        ranked.insert(ranked.remove(at:start+1),at:0)
+        return ranked
+        #endif
+    }
+
     // A partial match can have a missing letter even when the literal
     // is a word ("good mon"). Keep both the literal and the first
     // candidate. Compare longer continuations only for the last slot.
@@ -3256,16 +3332,8 @@ final class Predictor {
         #endif
         let input = Array(s.utf8)
         func evidence(_ word:String) -> [Double] {
-            let slip = Self.prefixSlip(input,word)
-            let rank = recognized[word].map { log(50000/Double(Int($0)+1)) } ?? 0
-            let context = state.map { language.lift(word,after:$0) } ?? 0
-            let cue = cues[word] ?? 0
-            let length = Double(word.utf8.count-n)
-            let shape:[Double] = [length, word.hasPrefix(s) ? 1:0, slip == 1.45 ? 1:0,
-                                  slip == 0.65 ? 1:0, slip == 0.45 ? 1:0, slip == 1.1 ? 1:0]
-            return shape + [rank, context, language.classLift(word,after:previous),
-                            pair?[word] ?? 0, cue, known.contains(word) ? 1:0,
-                            common.contains(word) ? 1:0, language.candidates[word] != nil ? 1:0]
+            completionEvidence(word,fragment:s,input:input,previous:previous,
+                               language:language,state:state,cues:cues)
         }
         var pool = [(word:String,score:Double)]()
         func consider(_ word:String,_ prior:Double,_ slip:Double) {
@@ -3475,7 +3543,9 @@ final class Predictor {
         if let canonical = terms[s], canonical != input, !suggestions.contains(canonical) {
             suggestions.insert(canonical,at:min(1,suggestions.count))
         }
-        return Array(suggestions.prefix(3))
+        let shown = Array(suggestions.prefix(3))
+        guard let language else { return shown }
+        return rankCompletions(shown,for:s,previous:previous.lowercased(),prefix:phrasePrefix,language:language)
     }
     // Only one or two edits are eligible during typing. Walk matching runs
     // and branch only at mismatches, without allocating a DP row per letter.
@@ -4725,7 +4795,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -4741,7 +4811,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -4787,6 +4857,7 @@ private final class SwipeLanguage {
         anchors = p.anchors
         reread = p.reread
         finish = p.finish
+        priority = p.priority
         fluency = p.fluency
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)

@@ -571,15 +571,18 @@ do {
         typing.choose(word)
         expect(text == prefix+word+" ","accept "+word+" after "+partial)
     }
-    // The same three taps admit different longer words. Keep the
-    // first suggestion and make the contextual choice tap-to-accept.
-    for (prefix,fragment,leading,word) in [
+    // The same taps can have different winners. The literal stays
+    // on the left and both suggestions remain tap-to-accept.
+    for (prefix,fragment,other,word) in [
         ("good ","mon","money","morning"),("semantic ","ser","service","search"),
         ("context ","wid","wide","window"),("catch a ","tri","tried","train"),
-        ("has been ","knw","knew","known"),("he ","knw","knew","knows")
+        ("has been ","knw","knew","known"),("he ","knw","knows","knew"),
+        ("i ","knw","knew","know"),("save ","mon","months","money"),
+        ("customer ","ser","serious","service"),("take a ","tri","tried","trip")
     ] {
         _ = typeLine(fragment,prefix:prefix)
-        expect(typing.displayedOptions == [fragment,leading,word],"finish "+text+" "+String(describing:typing.displayedOptions))
+        expect(typing.highlightedOption == word,"highlight "+word+" in "+text)
+        expect(typing.displayedOptions == [fragment,word,other],"finish "+text+" "+String(describing:typing.displayedOptions))
         expect(text == prefix+fragment,"leave a possible missing letter uncommitted")
         typing.choose(word)
         expect(text == prefix+word+" ","accept contextual completion "+word)

@@ -13,6 +13,7 @@ import Foundation
             RunLoop.main.run(until:Date().addingTimeInterval(0.01))
         }
         precondition(!typing.options.isEmpty)
+        let highlight = CommandLine.arguments.contains("--highlight")
         var times = [Double]()
         while let row = readLine() {
             let columns = row.split(separator:"\t",omittingEmptySubsequences:false)
@@ -21,7 +22,12 @@ import Foundation
             let start = ProcessInfo.processInfo.systemUptime
             typing.refresh(external:true)
             times.append((ProcessInfo.processInfo.systemUptime-start)*1000)
-            print(typing.displayedOptions.joined(separator:"\t"))
+            let words = typing.displayedOptions.joined(separator:"\t")
+            if highlight {
+                print(typing.highlightedOption ?? "", words, separator:"\t")
+            } else {
+                print(words)
+            }
         }
         guard !times.isEmpty else { return }
         times.sort()

@@ -88,7 +88,7 @@ final class KeyboardUITests: XCTestCase {
         point(220,634).tap()
         check("vibe coding")
         // Omit the R of morning. Accept the contextual continuation
-        // from the right slot while the quoted input remains intact.
+        // from the middle slot while the quoted input remains intact.
         for (x,y) in [(220.0,740.0),(373,684),(373,684),(133,740),(222,852),
                       (350,797),(373,684),(308,797)] {
             point(x,y).tap()
@@ -98,8 +98,20 @@ final class KeyboardUITests: XCTestCase {
         omission.name = "Morning after a missing R"
         omission.lifetime = .keepAlways
         add(omission)
-        point(340,634).tap()
+        point(198,634).tap()
         check("good morning")
+        // Identical taps for MON, a different choice in the same slot.
+        for (x,y) in [(88.0,740.0),(46,740),(223,797),(111,684),(222,852),
+                      (350,797),(373,684),(308,797)] {
+            point(x,y).tap()
+        }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"save mon")
+        let saving = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        saving.name = "Money after save"
+        saving.lifetime = .keepAlways
+        add(saving)
+        point(198,634).tap()
+        check("save money")
         // An uninterrupted T to O stroke should stay "to" even though
         // it passes Y and the dictionary also admits "typo".
         drag(198,684,373,684,840)

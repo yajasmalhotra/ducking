@@ -1,7 +1,7 @@
 import Foundation
 
-// Compile with DUCKING_TRAIN_COMPLETION. Labels are emitted only for
-// the offline trainer and are never given to the prediction method.
+// Compile with DUCKING_TRAIN_COMPLETION or DUCKING_TRAIN_PRIORITY.
+// Only the offline trainer receives labels. The predictor sees the fragment and prefix.
 @main struct CompletionFeatures {
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")

@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 53 · Highlighting the best continuation
+
+The middle slot now offers **morning** after “good mon” and **money** after “save mon”. The literal stays on the left and the other prediction stays available. This comparison runs locally and only changes the order of suggestions. Pressing Space still uses the existing correction rules.
+
+[Replay and training steps](Human/README.md#choosing-the-highlighted-suggestion) compare fc06894 with Build 53 using simulated partial words from the public [FUTO swipe-1 prompts](https://huggingface.co/datasets/futo-org/swipe.futo.org). The target must be the highlighted suggestion. We verified that the same options stayed visible across these replays. Gains and losses count changes in whether the highlight matched the intended word. These prompts have been used repeatedly for development. The results measure neither physical taps nor real acceptance rates.
+
+| Partial words | Examples | Highlighted in 52 | Highlighted in 53 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Missed key | 21,290 | 1,057 | 1,728 | 692 | 21 |
+| Neighboring key | 21,290 | 3,693 | 4,340 | 733 | 86 |
+| Swapped letters | 20,280 | 4,243 | 4,980 | 886 | 149 |
+| Repeated key | 21,290 | 6,661 | 7,092 | 538 | 107 |
+| All simulated slips | 84,150 | 15,654 (18.60%) | 18,140 (21.56%) | 2,849 | 363 |
+| Clean prefixes | 21,290 | 10,332 | 10,822 | 611 | 121 |
+
+With varied lengths and omission positions, the intended word was highlighted 3,229 times after a missed key, up from 2,670 in 21,290 cases. For complete words with a missing key the count rose from 9,086 to 9,099. Complete words with duplicate or adjacent taps had unchanged totals of 12,301 and 12,136. For 21,290 correctly spelled full words, 196 highlights changed, including two where there had been no highlight.
+
+The 12-unit network adds 15,640 bytes to the model. It learned from 63,473 comparisons using simulated sentence fragments, common phrases and dictionary words. The replay of 105,440 partial words on the development Mac took 0.097 ms per refresh at the median and 0.170 ms at the 95th percentile. This measures prediction and formatting only.
+
+All 29 checks in the independent simulator app passed, including accepting both contextual suggestions and opening Keyboard tools while typing. The keyboard top to Q measured 52 pt in the dark host and on the first light Practice launch after updating from Build 52. Both Release builds and the Mac preview passed signature verification. We have yet to verify these measurements on physical hardware.
+
+The 48,401 recorded swipes produced the same choices as the earlier replay, including 43,026 correct first choices and 44,709 in the top three. The additional 2,048 vocabulary and 4,096 short gesture cases also produced identical results.
+
 ## Build 52 · Suggestion bar spacing
 
 In the independent 440 × 956 pt simulator host, the top edge to the Q keycap measured 35 pt in Build 51 and 52 pt in Build 52, matching the stock keyboard screenshot from the same simulator size. The first keycap stayed at y = 661 pt. The four-square button has a plain icon and a 44 × 44 pt target on the right. Review remains in Keyboard tools. At the default setting, the three ordinary suggestion columns each gained about 15 pt of width when Review was previously visible.

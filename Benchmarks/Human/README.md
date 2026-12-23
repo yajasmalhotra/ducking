@@ -1332,3 +1332,37 @@ done
 ```
 
 The default test is unchanged from [Build 50](#finishing-a-word-after-a-typing-mistake). The varied test gives each word a random prefix length and drops a random interior key, with an equal number of correct taps in the control. Training and testing use different sources.
+
+## Choosing the highlighted suggestion
+
+Use the same environment, training sentences and public replay files as in the previous section. Build 53 adds one comparison between the two suggestions already on screen. The 60 inputs are three fragment measurements, 19 measurements per word and the 19 differences. In addition to the continuation features, they cover a one-edit repair, matching endpoints, topic vocabulary and conversational frequency. The extractor skips protected input. Only the trainer sees which word is correct.
+
+```sh
+repo="$PWD"
+mkdir -p "$d/base53"
+git archive fc06894 Engine Shared | tar -x -C "$d/base53"
+swiftc -O -D DUCKING_TRAIN_PRIORITY Engine/*.swift Training/CompletionFeatures.swift -o "$d/compare"
+python3 Training/finish.py --simulate "$d/english.txt" > "$d/sentences"
+python3 Training/priority.py --simulate > "$d/supplement"
+for sample in sentences supplement; do
+    (cd "$d/base53" && "$d/compare" < "$d/$sample" > "$d/$sample.features")
+done
+python3 Training/priority.py --output "$d/priority.txt" "$d/sentences.features" "$d/supplement.features"
+```
+
+The shipped model is in `Engine/context.txt`. To evaluate a new fit, use the generated file in a separate checkout. Run the comparisons below from the checkout to evaluate. The benchmark verifies that all three words on screen are preserved, including the literal. A full correct word is never a target for highlighting its own literal. For those rows, inspect changes and new highlights instead of the hit count.
+
+```sh
+(cd "$d/base53" && swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift \
+    "$repo/Benchmarks/Human/Completions.swift" -o "$d/before")
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Completions.swift -o "$d/after"
+for split in dev test; do
+    for flag in '' '--varied' '--complete'; do
+        python3 Benchmarks/Human/completions.py --prompts "$d/$split.tsv" $flag > "$d/inputs"
+        (cd "$d/base53" && "$d/before" --highlight < "$d/inputs" > "$d/earlier")
+        "$d/after" --highlight < "$d/inputs" > "$d/later"
+        python3 Benchmarks/Human/completions.py --prompts "$d/$split.tsv" $flag --highlight \
+            --baseline "$d/earlier" --score "$d/later"
+    done
+done
+```
