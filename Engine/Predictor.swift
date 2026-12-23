@@ -152,7 +152,7 @@ final class Predictor {
     }
     private(set) var pairs = [String:[String:Double]]()
     private(set) var known = Set<String>()
-    private var recognized = Set<String>()
+    private var recognized = [String:UInt16]()
     private var common = Set<String>()
     private var spoken = [String:Double]()
     private var preferredDoubles = Set<String>()
@@ -166,7 +166,8 @@ final class Predictor {
             language = SwipeLanguage(directory:directory)
             #endif
             let ranked = read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init)
-            recognized = Set(ranked)
+            recognized.reserveCapacity(ranked.count)
+            for (i,word) in ranked.enumerated() { recognized[word] = UInt16(clamping:i) }
             // Allow a broader vocabulary for longer, more distinctive paths.
             for (rank,word) in ranked.prefix(12000).enumerated() {
                 if rank < 4096 { spoken[word] = log(4097/Double(rank+1)) }
@@ -240,14 +241,14 @@ final class Predictor {
         for w in words { index(w.text,prior:adjusted(w.text,w.prior)) }
         // Include conversational two-letter words such as "hi". Other
         // two-letter subtitle fragments stay out even in full vocabulary mode.
-        for w in recognized.union(Self.everyday).sorted() where !known.contains(w) && terms[w] == nil {
+        for w in Self.everyday.union(recognized.keys).sorted() where !known.contains(w) && terms[w] == nil {
             guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && common.contains(w)) else { continue }
             index(w,prior:adjusted(w,common.contains(w) ? log(12.0) : -3))
         }
         baseCounts = strokes.map(\.count)
         for word in supplement {
             let text = String(word)
-            guard !known.contains(text), !recognized.contains(text), terms[text] == nil,
+            guard !known.contains(text), recognized[text] == nil, terms[text] == nil,
                   !Self.everyday.contains(text) else { continue }
             index(text,prior:-3)
         }
@@ -515,6 +516,14 @@ final class Predictor {
         }
         typealias Match = (text:String,score:Double,prior:Double)
         var best = [Match](), restrictedMatches = [Match]()
+        // Keep one near miss outside the normal shortlist. These candidates
+        // never displace a common word during geometry and context ranking.
+        var reserve:Match?
+        #if DUCKING_TRAIN_RECOVERY
+        let allowRecovery = preferCommon
+        #else
+        let allowRecovery = preferCommon && language?.recovery != nil
+        #endif
         func ordered(_ lhs:Match,_ rhs:Match) -> Bool {
             lhs.score == rhs.score ? lhs.text < rhs.text : lhs.score < rhs.score
         }
@@ -609,8 +618,12 @@ final class Predictor {
                     (letters >= 5 && length > 5 && endpoints < (letters >= 7 ? 1.68 : 1.20)) ||
                     (letters == 3 && endpoints < 0.95 && (chat[stroke.text] ?? 0) >= 0.85)
                 )
+                // Shorter spellings stay behind the common-word filter.
+                // Longer spellings already qualify under the shape test.
+                let recovery = allowRecovery && restricted && (4...6).contains(letters) &&
+                    length > 2.35 && endpoints < 1.50
                 if restricted {
-                    if !hasHistory && !specific { continue }
+                    if !hasHistory && !specific && !recovery { continue }
                     // A rounded path can be much shorter than its template.
                     // Discard only implausible spans before the full fit.
                     if Double(stroke.span)+3 < length || Double(stroke.span) > length*2.6+4 { continue }
@@ -619,7 +632,13 @@ final class Predictor {
                 let bias = endpoints + 0.035*Double(letters) - language - (preferCommon ? stroke.bonus : 0)
                 var limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
                 let shapeLimit = (letters >= 7 ? 2.2 : 1.65)+2.6*detail
-                if specific && !hasHistory { limit = min(limit,shapeLimit) }
+                let recoveryLimit = 2.65+2.5*detail
+                if restricted && !hasHistory {
+                    // A cheap alignment can stop as soon as it fails both
+                    // the ordinary cutoff and the best reserve score.
+                    let cap = recovery ? min(recoveryLimit, (reserve?.score ?? .infinity)-bias) : 0
+                    limit = min(limit, max(specific ? shapeLimit : 0, cap))
+                }
                 if restricted && !specific && restrictedMatches.count == shortlist {
                     limit = min(limit,restrictedMatches[shortlist-1].score-bias)
                 }
@@ -638,6 +657,10 @@ final class Predictor {
                 if specific && min(direct,softened,curved) < shapeLimit {
                     offer((stroke.text,score+0.36,stroke.prior),to:&best)
                     continue
+                }
+                if recovery, min(direct,softened,curved) < recoveryLimit,
+                   score < (reserve?.score ?? .infinity) {
+                    reserve = (stroke.text,score,stroke.prior)
                 }
                 if restricted && hasHistory {
                     offer((stroke.text,score,stroke.prior),to:&restrictedMatches)
@@ -1163,6 +1186,60 @@ final class Predictor {
             #endif
         }
         #endif
+        // Only a close challenger warrants the additional alignment. Compare
+        // the two paths after ordinary ranking, before personal corrections.
+        if let alt = reserve, let lead = best.first, !exact, alt.score-lead.score < 1.91,
+           personal[lead.text] == nil, !best.contains(where: { $0.text == alt.text }) {
+            let hidden = language?.encode(previous:prev,prefix:phrasePrefix)
+            var features = [length,straight,Double(points.count),alt.score,lead.score,
+                            best.count >= 2 ? best[1].score-lead.score : 5]
+            // Six shared features followed by two groups of sixteen. The
+            // joint scorer supplies timed key distances and language lift.
+            let firstFit = features.count
+            let alternateFit = firstFit + 16
+            for hit in [lead,alt] {
+                let word = hit.text, keys = Layout.path(word)
+                let fit = Self.flexibleFit(trail,keys:keys)
+                let shape = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
+                let pair = context?[word] ?? 0, hint = chat[word] ?? 0
+                let joint = jointFeatures(word,trail:trail,points:points,length:length,fit:fit,prior:hit.prior,
+                                          pair:pair,hint:hint,hidden:hidden,shape:shape)
+                features += [fit,GestureRanker.score(shape),JointRanker.score(joint),Double(keys.count),
+                             a.distance(keys[0]),b.distance(keys.last!),hit.prior,spoken[word] ?? 0,
+                             pair,hint,common.contains(word) ? 1:0,terms[word] != nil ? 1:0,
+                             Self.shorthand.contains(word) ? 1:0,joint[41],joint[42],joint[38]]
+            }
+            for j in 0..<6 { features.append(features[firstFit+j]-features[alternateFit+j]) }
+            #if DUCKING_TRAIN_RECOVERY
+            if points.count >= 6 {
+                print("reserve",lead.text,alt.text,features.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+            }
+            #else
+            let rank = recognized[alt.text] ?? 65000
+            features.append(log(65536 / Double(Int(rank)+1)))
+            let score = language?.recovery?.score(features) ?? -.infinity
+            // Keep a clear trace for a specific word. For fuzzy traces,
+            // demand more evidence against conversational and saved forms.
+            let precise = features[alternateFit] < 0.12
+            let protect = terms[lead.text] != nil || Self.frequentMessages.contains(lead.text)
+                || (chat[lead.text] ?? 0) >= 0.60
+            // If only the lift differs, a slight overshoot should usually
+            // leave a familiar spelling intact (e.g. Alex vs Alec).
+            let sameStem = lead.text.dropLast() == alt.text.dropLast()
+            let frequency = spoken[lead.text] ?? 0
+            var threshold = max(1.45,0.8+0.7*frequency)
+            if lead.text.utf8.count <= 3 { threshold = max(threshold,2.5) }
+            if sameStem && frequency > 0 { threshold = max(threshold,3.1) }
+            if protect { threshold = max(threshold,3.5) }
+            if precise || (points.count >= 6 && score > threshold) {
+                best.insert((alt.text,lead.score-0.18,alt.prior),at:0)
+            } else if points.count >= 6, score > -1.5, !protect, best.count >= 3,
+                      best[2].score-lead.score > 0.74 {
+                let cost = (max(best[1].score,lead.score+0.74)+best[2].score)*0.5
+                best.insert((alt.text,cost,alt.prior),at:2)
+            }
+            #endif
+        }
         // Personal usage only settles close calls. Keep explicit corrections
         // stronger and never promote a word with a distant gesture.
         if let habits, let lead = best.first?.score {
@@ -1658,15 +1735,15 @@ extension Predictor {
     }
     func isTerm(_ s:String) -> Bool { terms[s] != nil }
     func habitVocabulary() -> Set<String> {
-        recognized.union(known).union(terms.keys)
+        known.union(recognized.keys).union(terms.keys)
     }
     func spelling(_ word:String) -> String {
         known.contains(word) || Self.shorthand.contains(word) ? word : terms[word] ?? word
     }
     func recognizes(_ s: String) -> Bool {
         let w = s.lowercased()
-        if w.count >= 5, w.hasSuffix("in"), recognized.contains(w+"g") || known.contains(w+"g") { return true }
-        return known.contains(w) || recognized.contains(w) || terms[w] != nil
+        if w.count >= 5, w.hasSuffix("in"), recognized[w+"g"] != nil || known.contains(w+"g") { return true }
+        return known.contains(w) || recognized[w] != nil || terms[w] != nil
     }
     func correction(_ input: String, after previous: String, taps: [TouchProfile.Tap], profile: TouchProfile) -> String? {
         let s = input.lowercased(), chars = Array(s)
@@ -2137,6 +2214,24 @@ private enum JointRanker {
     }
 }
 
+// A small binary network shared by the two candidate selection stages.
+// Each stage has its own input features and trained parameters.
+private struct SwipeDecision: Decodable {
+    let weights: [[Double]]
+    let bias: Double
+
+    func score(_ x:[Double]) -> Double {
+        var score = bias
+        for row in weights {
+            guard row.count == x.count+2 else { return -.infinity }
+            var value = row[x.count]
+            for i in x.indices { value += row[i]*x[i] }
+            score += max(0,value)*row[x.count+1]
+        }
+        return score
+    }
+}
+
 // Predict likely short paths independently of the endpoint buckets.
 // The first output represents words outside the classifier vocabulary.
 private struct StrokeRecognizer {
@@ -2145,11 +2240,7 @@ private struct StrokeRecognizer {
             let data: Data
             let scales, bias: [Float]
         }
-        struct Selection: Decodable {
-            let weights: [[Double]]
-            let bias: Double
-        }
-        let selection: Selection?
+        let selection: SwipeDecision?
         let words: [String]
         let layers: [Layer]
     }
@@ -2178,7 +2269,7 @@ private struct StrokeRecognizer {
 
     private let words:[String]
     private let labels:Set<String>
-    private let selection:Parameters.Selection?
+    private let selection:SwipeDecision?
     private let first, second, final:Dense
 
     init?(_ p:Parameters) {
@@ -2210,14 +2301,7 @@ private struct StrokeRecognizer {
         x += [labels.contains(original) ? 1:0, Double(original.utf8.count), Double(candidate.utf8.count),
               original.first == candidate.first ? 1:0, original.last == candidate.last ? 1:0,
               features[6]-features[17],features[7]-features[18],features[8]-features[19]]
-        var score = selection.bias
-        for row in selection.weights {
-            guard row.count == x.count+2 else { return -.infinity }
-            var value = row[x.count]
-            for i in x.indices { value += row[i]*x[i] }
-            score += max(0,value)*row[x.count+1]
-        }
-        return score
+        return selection.score(x)
     }
 
     func recognize(_ points:[Point], trail:[Point], length:Double) -> (word:String,margin:Double)? {
@@ -2270,6 +2354,7 @@ private final class SwipeLanguage {
     private final class Parameters: Decodable {
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
+        let recovery: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2281,6 +2366,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
+    let recovery: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2308,6 +2394,7 @@ private final class SwipeLanguage {
         bias = p.bias
         offsets = p.offsets
         recognizer = p.stroke.flatMap(StrokeRecognizer.init)
+        recovery = p.recovery
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

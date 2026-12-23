@@ -359,6 +359,25 @@ for (context,shape,want) in [
 }
 expect(expanded.recognizes("cryptic"),"recognition dictionary loads")
 expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
+// An off-center R can still anchor a precise turn through A and N.
+// Retain the original guess for correction with one tap.
+do {
+    let trace = [Point(3.76,0.66),Point(3.66,0.70),Point(3.61,0.65),Point(3.42,0.81),
+                 Point(2.87,0.84),Point(1.89,1.13),Point(1.59,1.36),Point(1.49,1.47),
+                 Point(1.78,1.56),Point(2.81,1.83),Point(4.84,2.22),Point(5.98,2.47),
+                 Point(6.42,2.37),Point(7.01,2.23),Point(7.71,1.64),Point(8.07,1.40),
+                 Point(8.17,1.31),Point(8.25,1.27)]
+    let result = expanded.swipe(trace,after:"my",phrasePrefix:["my"])
+    expect(result.first == "rank" && result.contains("tank"),"recover rank and keep tank: \(result)")
+    for word in ["rank","tank","clip","quiz","logo","memo","grip","font","folk"] {
+        let options = expanded.swipe(Layout.path(word))
+        expect(options.first == word,"clear compact swipe \(word): \(options)")
+    }
+    var memory = EditMemory(nil)
+    memory.teachSwipe(Predictor.sample(trace),from:"rank",to:"tank",prefix:["my"])
+    let learned = expanded.swipe(trace,after:"my",memory:memory,phrasePrefix:["my"])
+    expect(learned.first == "tank","explicit correction outweighs recovery: \(learned)")
+}
 // Common swipe mode filters both winners and alternatives. A brief
 // overshoot through O or U should still produce the greeting.
 do {

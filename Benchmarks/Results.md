@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 28 · Recovering compact words
+
+A four-letter word could be in Ducking’s dictionary and still have no chance of winning a swipe. A new selector considers one more candidate when the trace has enough detail. It requires stronger evidence when the existing answer is frequent or only the last letter changes. The previous answer remains available if the new candidate wins. See [training and replay instructions](Human/README.md#compact-word-recovery).
+
+| First choice correct | Build 27 | Build 28 |
+| --- | ---: | ---: |
+| Public development, 52,565 | 45,683 | 45,904 |
+| Public test, 48,401 | 41,957 | 42,131 |
+| Additional public sample, 12,215 | 10,605 | 10,650 |
+| Generated compact words, 1,600 | 441 | 860 |
+| Everyday controls, 1,600 | 1,492 | 1,490 |
+| Short messages, 1,200 | 1,052 | 1,052 |
+| Long words, 1,200 | 1,173 | 1,173 |
+
+On the reused [FUTO](https://huggingface.co/datasets/futo-org/swipe.futo.org) test split, first choices improved from 86.69% to 87.05% with 187 gains and 13 losses. Top-three hits rose from 43,735 to 43,996. Four-letter accuracy rose from 83.69% to 86.02% across 6,794 swipes. Two- and three-letter targets lost two correct answers out of 17,401. The correct count for seven or more letters held at 11,177 of 13,674. Rejected swipes count as misses.
+
+We streamed two additional, previously unopened 32 MiB regions from the public training file after freezing both decoders. The model corrected 47 errors and made two new ones, “type” to “tore” and “trout” to “trot”. Top-three hits increased from 11,029 to 11,098. Both decoders treated three of the 318 single-letter entries as swipes. The ranges exclude the training samples used here, though writers and prompts can repeat.
+
+The 5,600 generated motions cover 112 fixed prompts. The sample deliberately emphasizes words near frequency cutoffs. Across all four groups, there were 421 gains and four losses. Top-three hits rose from 4,389 to 4,956. Of 50 attempts each, “memo” went from zero to 37, “quiz” from zero to 33, “rank” from zero to 26 and “subagent” stayed at 50. There is still a wide spread. “Fork” scored two and “typo” scored zero. Two “tank” swipes became “yank”, one “link” became “limo” and one “sink” became “sunk”.
+
+The separate 9,600-motion drift check lost one first choice, “June” to “huns”. The 8,400 paired swipes also lost one, “lock” to “logo”. First-choice counts held across the 4,000 context motions and 4,750 vocabulary motions. The longer phrase replay held at 2,120 complete phrases of 2,304. In regression tests, a personal correction changed an off-center “rank” back to “tank” on the next attempt.
+
+Median p95 decoder time across three optimized Mac runs per version rose from 1.61 to 1.66 ms for the first 8,000 development swipes. Median peak replay process footprint measured 19.16 MiB and 18.58 MiB, respectively. The model file grew by 12,251 bytes. This measures decoding without iOS event delivery or rendering.
+
+The signed iPhone build and simulator build passed, and both extension bundles contained the new model. A second app on a configured simulator passed all ten input checks including “hi”, “yeah ig” and “what if”. The curved swipe measurements come from offline replay. Speed and haptics on a physical iPhone remain unverified.
+
 ## Build 27 · Short swipes that miss the last key
 
 A second reading of the entire gesture can now recover a word missed by the endpoint search. A small selection model compares the two readings using path fit, language context and evidence for shorthand. For example, an off-center swipe can put “the” first while keeping “tmr” selectable. The classifier gets no vote on exact paths. [Training and reproduction](Human/README.md#short-swipe-recognition)

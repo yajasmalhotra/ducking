@@ -388,3 +388,42 @@ done
 ```
 
 The additional rows come from unused byte ranges of the public training file. They were opened after the two decoders were frozen. Writers or prompts may overlap. The generated drift set uses 96 fixed prompts with 100 motions each. Half include a smooth extra displacement towards lift, with a random direction, magnitude of 0.40–1.12 key widths and vertical component scaled by 0.75. Omit `--check` for development seeds.
+
+## Compact word recovery
+
+Use the root directory and shell variables from the earlier steps. This stage needs the public training blocks in `calibration.tsv` and the simulated traces in `sim.tsv` from short swipe recognition. Regenerate the context resource and the short swipe classifier first if either has changed. A separate generator covers words on both sides of the four-letter frequency cutoff. The offline logger only writes candidate comparisons in the special training build. Feed it public and generated paths only.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+python3 Training/coverage.py --simulate > "$d/compact.tsv"
+swiftc -O -D DUCKING_TRAIN_RECOVERY Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/comparisons"
+for set in calibration sim compact; do
+    "$d/comparisons" --rows < "$d/$set.tsv" > "$d/recovery-$set.log"
+done
+python3 Training/coverage.py "$d/recovery-calibration.log" "$d/recovery-sim.log" \
+    "$d/recovery-compact.log" --install Engine/context.txt
+```
+
+The same limited search keeps a single four- to six-letter candidate outside the normal shortlist. The trained selector compares geometry, key timing, context, frequency and the ordinary ranking margin. A 12-unit hidden layer scores 45 features. Training includes a comparison only when the intended word matches one of the two readings. The released model used 26,009 comparisons. The excluded word was correct in 2,302. The selector runs before the user's local learning. It is inactive in full vocabulary mode.
+
+The benchmark below has 112 predetermined prompts with 50 attempts per prompt. Its groups include compact words near the frequency cutoff, everyday controls, texting shorthand and longer words. The check seed varies the motor noise while keeping the prompts. Use the motion files from the sections above for the regression comparison. The two 32 MiB ranges below were kept aside until the final decoders were frozen. These rows may share writers and prompts with other parts of the corpus.
+
+```sh
+mkdir -p "$d/build27"
+git archive 24601b0 Engine | tar -x -C "$d/build27"
+swiftc -O "$d"/build27/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/build27-replay"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/updated"
+python3 Benchmarks/Human/compact.py --check > "$d/compact-check.tsv"
+for start in 800000000 1800000000; do
+    curl -fsSL --range "$start-$((start+33554431))" --max-filesize 33554432 \
+        "$root/train.jsonl" -o "$d/unused-$start" || exit 1
+    test "$(wc -c < "$d/unused-$start")" -eq 33554432 || exit 1
+    sed '1d;$d' "$d/unused-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/unseen-$start.tsv"
+done
+cat "$d"/unseen-*.tsv > "$d/unseen.tsv"
+for set in compact-check drift dev-motion test-motion unseen; do
+    echo "$set"
+    (cd "$d/build27" && "$d/build27-replay" --top-three < "$d/$set.tsv")
+    "$d/updated" --top-three < "$d/$set.tsv"
+done
+```
