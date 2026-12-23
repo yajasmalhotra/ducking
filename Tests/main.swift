@@ -111,6 +111,46 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     for c in raw { typing.tap(String(c)) }
     return text
 }
+do {
+    expect(typeLine("PIZZA",prefix:"Get ") == "Get PIZZA","emoji is opt-in per word")
+    let pizza = typing.emojiSuggestion!
+    expect(pizza.emoji == "🍕","case insensitive emoji")
+    typing.chooseEmoji(pizza)
+    expect(text == "Get 🍕" && typing.undoLast() && text == "Get PIZZA","replace and undo emoji")
+    _ = typeLine("lol ")
+    let laugh = typing.emojiSuggestion!
+    typing.chooseEmoji(laugh)
+    expect(text == "lol 😂" && typing.undoLast() && text == "lol ","space keeps word")
+    _ = typeLine("")
+    // An earlier test taught this keyboard to replace the "hello" swipe.
+    typing.swipe(Layout.path("coffee"),fallback:"c")
+    expect(typing.options.count > 1 && typing.emojiSuggestion?.emoji == "☕️","keep swipe alternatives")
+    if let match = typing.emojiSuggestion { typing.chooseEmoji(match) }
+    expect(text == "☕️ " && typing.undoLast() && text == "coffee ","preserve swipe space")
+    _ = typeLine("pizza")
+    text = "Other pizza"
+    typing.chooseEmoji(pizza)
+    expect(text == "Other pizza","stale emoji button")
+    typing.refresh()
+    typing.canReplace = { false }
+    typing.chooseEmoji(pizza)
+    expect(text == "Other pizza","protect cursor in word")
+    typing.canReplace = { true }
+    for input in ["pizz","hotdog","me@pizza","https://pizza","123pizza","pizza  "] {
+        expect(EmojiSuggestion(input,committed:false) == nil,"no partial emoji "+input)
+    }
+    typing.field = .email
+    expect(typing.emojiSuggestion == nil,"no email emoji")
+    typing.field = .normal
+    typing.predictions = false
+    expect(typing.emojiSuggestion == nil,"no emoji without predictions")
+    typing.predictions = true
+    var settings = typing.preferences
+    settings.emojiSuggestions = false
+    typing.apply(settings)
+    expect(typing.emojiSuggestion == nil,"emoji toggle")
+    typing.apply(Preferences())
+}
 for literal in ["heyyy", "noooo", "yall", "SRE", "NASA", "GPU", "API", "LLMs", "XQZ", "iOS", "iPhone", "OpenAI", "ChatGPT", "SwiftUI", "GPT4o", "TEH", "ThW", "wRoLd", "tbh", "frfr", "idk", "ngl", "finna", "ain't", "y'all", "yaar", "nahi", "prolly", "tryna", "workin", "ion", "imma", "lowkey", "deadass", "we finna go", "she be working", "they been done", "he stay ready", "I ain't even tryna go", "IYKYK", "gome", "https://teh", "a@teh"] {
     expect(typeLine(literal+" ") == literal+" ","preserve "+literal+" got "+text)
 }

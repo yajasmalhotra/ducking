@@ -6,6 +6,7 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 
 ## Try it
 
+- Tap the emoji beside the suggestions to replace a typed or swiped word like “pizza” with 🍕. Press Space first when typing to keep both. Matching runs locally and you can turn off Emoji suggestions in the app.
 - The suggestion bar gives longer words extra space. Swipe across it to see more when full words exceed the available width.
 - Tap hellp and choose Hello. Swipe world and use 123 for punctuation. Double-tap Shift for caps lock.
 - Start a swipe just to the F side of the F/G boundary, continue through O to D, then swipe morning. If Food wins narrowly and Good is an alternative, look for Good morning in the first suggestion slot. Tap to accept both words. Clear gestures should outweigh the phrase prior.

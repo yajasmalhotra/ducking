@@ -484,6 +484,22 @@ final class Typing: ObservableObject {
         committed = true
         shift = capsLock
     }
+    var emojiSuggestion: EmojiSuggestion? {
+        guard preferences.emojiSuggestions, predictions, field == .normal,
+              let snapshot else { return nil }
+        return EmojiSuggestion(snapshot,committed:committed)
+    }
+    func chooseEmoji(_ suggestion: EmojiSuggestion) {
+        guard suggestion == emojiSuggestion, let text = context(), text == snapshot,
+              text.hasSuffix(suggestion.suffix), canReplace() else { return }
+        let replacement = suggestion.emoji + (committed ? " " : "")
+        lastSpace = -.infinity
+        resetWord()
+        for _ in suggestion.suffix { erase() }
+        insert(replacement)
+        refresh()
+        undo = (suggestion.suffix,replacement,"","")
+    }
     func choose(_ word: String) {
         lastSpace = -.infinity
         if let phrase, phrase.label == word {

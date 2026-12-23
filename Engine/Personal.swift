@@ -11,6 +11,11 @@ struct Preferences: Codable {
     // Missing settings from an earlier install must preserve words and calibration.
     private var repeatDelayMS: Int?
     private var activation: SwipeSensitivity?
+    private var showEmoji: Bool?
+    var emojiSuggestions: Bool {
+        get { showEmoji ?? true }
+        set { showEmoji = newValue }
+    }
     private var typingHistoryEnabled: Bool?
     var learnFromTyping: Bool {
         get { typingHistoryEnabled ?? true }
@@ -290,4 +295,230 @@ enum Editing {
         guard let c=key.first, let choices=alternates[c] else { return [] }
         return choices.map { shifted ? String($0).uppercased() : String($0) }
     }
+}
+
+struct EmojiSuggestion: Equatable {
+    let emoji: String
+    let suffix: String
+
+    init?(_ text: String, committed: Bool) {
+        let spaced = text.last == " "
+        let end = text.dropLast(spaced ? 1 : 0)
+        let word = end.reversed().prefix(24).prefix { $0.isLetter }
+        guard !word.isEmpty else { return nil }
+        let boundary = end.dropLast(word.count).last
+        if let boundary, !boundary.isWhitespace, !"([“\"".contains(boundary) { return nil }
+        let token = String(word.reversed())
+        guard let match = Self.lookup[token.lowercased()] else { return nil }
+        emoji = match
+        suffix = spaced ? (committed ? token+" " : "") : token
+    }
+
+    // Each line groups exact aliases. Keep emoji out of the language model.
+    private static let lookup: [String:String] = {
+        var result = [String:String]()
+        for line in """
+        👋 hi hello hey bye goodbye wave howdy
+        🙏 thanks thank thankful please pray prayers praying grateful thx ty
+        😂 lol loll laughing laugh haha hahaha funny hilarious tears
+        🤣 lmao lmfao rofl
+        💀 dead skull
+        😭 crying sob sobbing cry
+        🥹 touched
+        🥺 pleading
+        😊 happy smile smiling glad
+        😁 grin grinning
+        😍 gorgeous beautiful adorable obsessed
+        🥰 cute lovely
+        😘 kiss kisses
+        🤗 hug hugs
+        😉 wink
+        😎 cool sunglasses
+        😏 smirk
+        😅 awkward sweat
+        😢 sad unhappy
+        😔 disappointed
+        😡 angry mad furious
+        😱 scared screaming scream
+        😴 tired sleepy sleeping sleep nap
+        🤔 thinking hmm
+        🤷 shrug idk
+        🤦 facepalm smh
+        🙄 eyeroll
+        🤯 mindblown
+        😮 wow omg
+        🤩 amazing
+        🤫 shh quiet
+        🤞 fingerscrossed
+        🤝 handshake deal
+        👍 yes yep ok okay sure agreed
+        👎 nope dislike
+        👏 clap clapping applause
+        🙌 yay hooray
+        💪 strong muscle gym workout
+        ✌️ peace
+        🫶 support
+        ❤️ love heart hearts ily luv
+        💔 heartbroken heartbreak
+        💕 loves
+        💋 lipstick
+        💯 hundred facts
+        🔥 fire lit flames hot
+        🧢 cap
+        🐐 goat
+        👀 eyes looking
+        🧠 brain
+        🎉 party congrats congratulations celebrate celebration
+        🎂 birthday bday cake
+        🎁 gift gifts present
+        🎈 balloon balloons
+        🍻 cheers beers
+        🥂 toast
+        🎄 christmas xmas
+        🎃 halloween pumpkin
+        💍 ring engaged engagement
+        💒 wedding
+        🎓 graduation graduate
+        🏆 trophy winner win winning
+        👑 crown king queen
+        💎 diamond gem
+        ✨ sparkles sparkle magic
+        ⭐ star stars
+        ☀️ sunny sun sunshine morning
+        🌙 moon night goodnight
+        🌧️ rain raining rainy
+        ⛈️ storm thunder
+        ⚡ lightning energy
+        ❄️ snow snowing winter cold
+        🌈 rainbow
+        ☁️ cloud cloudy clouds
+        🌊 ocean sea waves
+        🏖️ beach vacation
+        🏔️ mountain mountains
+        🌍 earth world planet
+        🌹 rose roses
+        🌸 flower blossom spring
+        💐 flowers bouquet
+        🌻 sunflower
+        🌳 tree trees
+        🌱 plant plants
+        🍂 autumn fall
+        🍀 luck lucky
+        🐶 dog dogs puppy puppies
+        🐱 cat cats kitten kittens kitty
+        🦆 duck ducks ducking
+        🐥 chick
+        🐦 bird birds
+        🐧 penguin
+        🐻 bear
+        🐼 panda
+        🐰 bunny rabbit
+        🦊 fox
+        🐺 wolf
+        🦁 lion
+        🐯 tiger
+        🐵 monkey
+        🐘 elephant
+        🐷 pig
+        🐮 cow
+        🐴 horse
+        🦄 unicorn
+        🦋 butterfly
+        🐝 bee bees
+        🐍 snake
+        🐸 frog
+        🐢 turtle
+        🐟 fish
+        🐬 dolphin
+        🦈 shark
+        🍕 pizza
+        🍔 burger burgers hamburger
+        🍟 fries
+        🌮 taco tacos
+        🌯 burrito
+        🍣 sushi
+        🍜 ramen noodles
+        🍝 pasta spaghetti
+        🍚 rice
+        🍞 bread
+        🥐 croissant
+        🥞 pancakes
+        🧀 cheese
+        🍗 chicken
+        🥓 bacon
+        🥩 steak
+        🥗 salad
+        🍎 apple apples
+        🍌 banana bananas
+        🍓 strawberry strawberries
+        🍇 grapes
+        🍉 watermelon
+        🍍 pineapple
+        🥭 mango
+        🥑 avocado
+        🍑 peach
+        🍒 cherry cherries
+        🍋 lemon
+        🍊 orange
+        🌶️ spicy chili
+        🍿 popcorn
+        🍪 cookie cookies
+        🍩 donut donuts doughnut
+        🍫 chocolate
+        🍦 icecream
+        🍬 candy
+        ☕️ coffee espresso latte cappuccino
+        🍵 tea matcha
+        💧 water
+        🍺 beer
+        🍷 wine
+        🍸 cocktail drinks
+        🍽️ food dinner lunch hungry
+        ⚽️ soccer
+        🏈 football
+        🏀 basketball
+        ⚾️ baseball
+        🎾 tennis
+        🏏 cricket
+        🏃 running run
+        🚲 bike bicycle cycling
+        🚗 car cars driving drive
+        🚕 taxi cab
+        🚂 train
+        🚌 bus
+        ✈️ plane flight flying travel airplane
+        🚀 rocket launch
+        🏠 home house
+        📍 location pin
+        📱 phone iphone mobile
+        📞 call calling
+        💻 laptop computer coding
+        📸 photo photos picture pictures camera
+        🎧 headphones
+        🎵 music song songs
+        🎤 sing singing karaoke
+        🎸 guitar
+        🎬 movie movies film
+        🎮 game games gaming
+        📚 books study studying
+        📖 book reading
+        💡 idea
+        💰 money cash
+        ⏰ alarm
+        🔑 key keys
+        ✅ done check completed
+        ❌ wrong cancel
+        🚨 emergency urgent
+        ⚠️ warning
+        👻 ghost
+        🤡 clown
+        🤖 robot
+        👽 alien
+        💩 poop
+        """.split(separator:"\n") {
+            let parts = line.split(separator:" ")
+            for alias in parts.dropFirst() { result[String(alias)] = String(parts[0]) }
+        }
+        return result
+    }()
 }

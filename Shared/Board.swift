@@ -448,6 +448,13 @@ struct Board: View {
                         .id(words)
                     }
                 }
+                if let match = typing.emojiSuggestion {
+                    Divider().frame(height:24)
+                    Button { typing.chooseEmoji(match) } label: {
+                        Text(match.emoji).font(.system(size:25))
+                            .frame(width:46,height:44).contentShape(Rectangle())
+                    }.accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
+                }
                 if supportsReview && typing.canReview {
                     Button { typing.proofread() } label: {
                         Image(systemName:"wand.and.stars").frame(width:40,height:44)

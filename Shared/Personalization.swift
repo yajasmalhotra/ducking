@@ -27,6 +27,7 @@ struct Personalization: View {
         NavigationStack {
             List {
                 Section {
+                    Toggle("Emoji suggestions",isOn:binding(\.emojiSuggestions))
                     Toggle("Character preview",isOn:binding(\.previews))
                     Toggle("Double-space period",isOn:binding(\.doubleSpace))
                     #if os(iOS)
