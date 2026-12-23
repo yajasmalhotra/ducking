@@ -82,6 +82,40 @@ print("Phrase checks complete. Failures:",failed)
 func expect(_ condition: Bool, _ note: String) {
     if !condition { failed += 1; print("FAIL",note) }
 }
+// Undershot A-T-E corner. The same gesture is also plausible for A-R-E.
+let clippedTurn = [Point(1.32,1.38),Point(2.06,1.08),Point(3.46,0.52),
+                   Point(3.71,0.43),Point(3.54,0.36),Point(2.71,0.44),Point(1.71,0.54)]
+func swipePair(_ before:String, _ next:String) {
+    text = before+" "
+    typing.refresh(external:true)
+    typing.swipe(clippedTurn,fallback:"a")
+    typing.swipe(Layout.path(next),fallback:"x")
+}
+swipePair("we","dinner")
+expect(text == "we are dinner " && typing.options.first == "ate dinner","offer a contextual swipe repair")
+typing.canReplace = { false }
+typing.choose("ate dinner")
+expect(text == "we are dinner ","do not edit a selection")
+typing.canReplace = { true }
+swipePair("we","dinner")
+text = "elsewhere"
+typing.choose("ate dinner")
+expect(text == "elsewhere","stale repair cannot replace unrelated text")
+swipePair("we","ready")
+expect(text == "we are ready " && !typing.options.contains("ate ready"),"protect are ready")
+swipePair("i","dinner")
+expect(text == "i ate dinner ","subject informs the first lift")
+swipePair("we","dinner")
+typing.choose("ate dinner")
+expect(text == "we ate dinner ","accept a two-swipe repair")
+expect(typing.undoLast() && text == "we are dinner ","undo restores both original swipes")
+swipePair("we","dinner")
+expect(!typing.options.contains("ate dinner"),"respect a declined two-swipe repair")
+typing.refresh(external:true)
+typing.choose("ate dinner")
+expect(text == "we are dinner ","expired phrase is not a literal insertion")
+text = ""
+typing.refresh(external:true)
 // The iOS proxy returns nil while a word is selected, including at
 // the start of the document. An empty prefix means an actual caret.
 do {

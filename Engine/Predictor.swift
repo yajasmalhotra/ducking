@@ -947,6 +947,34 @@ final class Predictor {
             }
         }
         best.sort(by:ordered)
+        // R and T share the same approach and release in are/ate.
+        // Estimate the reach of the turn after removing shared thumb drift.
+        // A strongly predictive subject can settle an undershot corner.
+        if preferCommon, !exact, points.count >= 6, !prev.isEmpty,
+           let lead = best.first, lead.text == "are" || lead.text == "ate",
+           personal["are"] == nil, personal["ate"] == nil,
+           let bridge = language?.bridge, let state = bridge.context(left:prev),
+           let ate = bridge.evidence("ate",after:state), let are = bridge.evidence("are",after:state) {
+            let reach = trail.reduce(0.0) { max($0,$1.x) } - 0.55*(a.x-1) - 0.18*(b.x-2.5)
+            // Human strokes often overshoot R by half a key. Preserve
+            // the common reading for ambiguous subjects until the next
+            // word arrives, unless the turn actually reached T.
+            let cue = ate-are
+            let target: String
+            if cue > 3, reach >= 3.48 {
+                target = "ate"
+            } else if cue < -2 || (cue < 1 && reach < 4.35) {
+                target = "are"
+            } else {
+                target = lead.text
+            }
+            if lead.text != target, let i = best.firstIndex(where:{ $0.text == target }),
+               best[i].score-lead.score < 2.65 {
+                var chosen = best.remove(at:i)
+                chosen.score = lead.score-0.18
+                best.insert(chosen,at:0)
+            }
+        }
         // Resolve a boundary lift between a word and an everyday
         // abbreviation. Keep clear hits and explicit phrase cues intact.
         if preferCommon, !exact, points.count >= 6, straight > 0.5, length < 6,
@@ -1188,22 +1216,56 @@ final class Predictor {
 
     // Keep both gestures in the decision. A frequent phrase alone cannot
     // override a clearly better first path.
-    func reconsider(_ path: [Point], alternatives: [String], next: String) -> String? {
+    func reconsider(_ path: [Point], alternatives: [String], next: String, previous:String = "") -> String? {
         let trail = path.count == 24 ? path : Self.sample(path)
         guard trail.count == 24, let original = alternatives.first else { return nil }
-        func score(_ word: String) -> Double {
-            let shape = Self.sample(Layout.path(word.lowercased()))
-            guard shape.count == 24 else { return -.infinity }
+        let word = original.lowercased(), right = next.lowercased()
+        func eligible(_ w:String) -> Bool {
+            personal[w] == nil && !Self.shorthand.contains(w) && !w.contains(" ")
+        }
+        guard eligible(word), alternatives.count > 1,
+              !original.dropFirst().contains(where:{ $0.isUppercase }) else { return nil }
+        func cost(_ w:String) -> Double {
+            let shape = Self.sample(Layout.path(w))
+            guard shape.count == 24 else { return .infinity }
             let error = zip(shape,trail).reduce(0.0) { $0 + $1.0.distance($1.1) }
             let ends = shape[0].distance(trail[0])+shape[23].distance(trail[23])
-            let evidence = pairs[word.lowercased()]?[next.lowercased()] ?? 0
-            return evidence*0.34 - error/6 - ends*0.85
+            return error/6 + ends*0.85
         }
-        guard !Self.shorthand.contains(original.lowercased()) else { return nil }
-        let baseline = score(original)
-        return alternatives.dropFirst().filter {
-            (pairs[$0.lowercased()]?[next.lowercased()] ?? 0) >= log(10.0) && score($0) > baseline + 0.45
-        }.max { score($0) < score($1) }
+        let baseline = cost(word)
+        guard baseline.isFinite, baseline > 0.18 else { return nil }
+        let evidence = pairs[word]?[right] ?? 0
+        let bridge = language?.bridge
+        // Only offer an edit if the *new* word adds substantial evidence.
+        // A strong earlier prior alone would repeat an already lost vote.
+        let both = bridge?.context(left:previous,right:right)
+        let left = bridge?.context(left:previous)
+        var best = 0.45, choice:String?
+        for candidate in alternatives.dropFirst() {
+            let other = candidate.lowercased()
+            guard eligible(other), other != word,
+                  !candidate.dropFirst().contains(where:{ $0.isUppercase }) else { continue }
+            let penalty = cost(other)-baseline
+            let pair = pairs[other]?[right] ?? 0
+            let gain: Double
+            if !previous.isEmpty, let bridge, let both, let left,
+               let new = bridge.evidence(other,after:both), let old = bridge.evidence(word,after:both),
+               let a = bridge.evidence(other,after:left), let b = bridge.evidence(word,after:left) {
+                guard penalty < 1.8, new > 1.5, new-old > 4.0, new-old-(a-b) > 3.5 else { continue }
+                gain = min(2.3,0.32*(new-old))
+            } else {
+                // Back off to corpus counts when the network has no score.
+                // A common continuation alone cannot undo a strong prefix.
+                guard pair >= log(10.0), pair > evidence,
+                      (pairs[previous]?[word] ?? 0) <= (pairs[previous]?[other] ?? 0) else { continue }
+                gain = (pair-evidence)*0.34
+            }
+            if gain-penalty > best {
+                best = gain-penalty
+                choice = candidate
+            }
+        }
+        return choice
     }
     // These are alternative endings, not unambiguous phrase completions.
     // Keep them out of the gesture and automatic completion dictionaries.
@@ -1677,7 +1739,8 @@ private final class SwipeLanguage {
         let data: Data
         var values: [Float] { data.map { Float(Int8(bitPattern:$0))*scale } }
     }
-    private struct Parameters: Decodable {
+    private final class Parameters: Decodable {
+        let bridge: Parameters?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -1687,10 +1750,16 @@ private final class SwipeLanguage {
     private let embedding, weights, head, bias, offsets: [Float]
     private static let width = 24, units = 48
 
-    init?(directory:URL) {
+    let bridge: SwipeLanguage?
+
+    convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
-              let p = try? JSONDecoder().decode(Parameters.self,from:data),
-              p.inputs.prefix(2).elementsEqual(["?","^"]), p.outputs.first == "?",
+              let p = try? JSONDecoder().decode(Parameters.self,from:data) else { return nil }
+        self.init(p)
+    }
+
+    private init?(_ p:Parameters) {
+        guard p.inputs.prefix(2).elementsEqual(["?","^"]), p.outputs.first == "?",
               p.embedding.data.count == p.inputs.count*Self.width,
               p.weights.data.count == 2*Self.width*Self.units, p.bias.count == Self.units,
               p.head.data.count == Self.units*p.outputs.count, p.offsets.count == p.outputs.count,
@@ -1708,6 +1777,7 @@ private final class SwipeLanguage {
         head = p.head.values
         bias = p.bias
         offsets = p.offsets
+        bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 
     func encode(previous:String,prefix:[String]) -> [Float]? {
@@ -1715,6 +1785,15 @@ private final class SwipeLanguage {
         let prev = input[previous] ?? 0
         let before = prefix.count > 1 ? (input[prefix[prefix.count-2].lowercased()] ?? 0) : 1
         guard prev != 0 || before > 1 else { return nil }
+        return encode(before,prev)
+    }
+
+    func context(left:String,right:String = "^") -> [Float]? {
+        guard let r = input[right], r != 0 else { return nil }
+        return encode(left.isEmpty ? 1 : input[left] ?? 0,r)
+    }
+
+    private func encode(_ before:Int,_ prev:Int) -> [Float] {
         let a = before*Self.width, b = prev*Self.width
         var layer = bias
         for i in layer.indices {
@@ -1729,9 +1808,13 @@ private final class SwipeLanguage {
     }
 
     func lift(_ word:String,after hidden:[Float]) -> Double {
-        guard let index = output[word] else { return 0 }
+        max(-3,min(3,evidence(word,after:hidden) ?? 0))
+    }
+
+    func evidence(_ word:String,after hidden:[Float]) -> Double? {
+        guard let index = output[word] else { return nil }
         var score = offsets[index]
         for j in hidden.indices { score += hidden[j]*head[index*Self.units+j] }
-        return Double(max(-3,min(3,score)))
+        return Double(score)
     }
 }

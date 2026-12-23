@@ -11,13 +11,18 @@ import numpy as np
 EMBED, HIDDEN = 24, 48
 
 
-def examples(path):
+def sentences(path):
     tokens = []
     for line in path.read_text().splitlines():
         for phrase in re.split(r"[^a-z' ]+", line.lower().replace("’", "'")):
             row = re.findall("[a-z]+(?:'[a-z]+)?", phrase)
             if len(row) > 1:
                 tokens.append(row)
+    return tokens
+
+
+def examples(path):
+    tokens = sentences(path)
     frequency = Counter(word for row in tokens for word in row)
     # The unknown output pools the remaining vocabulary. At inference we
     # only need a candidate's odds relative to this pooled class.
@@ -32,8 +37,43 @@ def examples(path):
     return inputs, outputs, np.array(records, dtype=np.int32)
 
 
-def train(path):
-    inputs, outputs, data = examples(path)
+def bridge_examples(path):
+    # Learn the middle word with both neighbors. Mask the right neighbor
+    # on part of the data to also score the word at the initial lift.
+    rows = sentences(path)
+    common = Counter(w for row in rows for w in row).most_common(2048)
+    words = [w for w, _ in common]
+    # Everyday constructions underrepresented in the public sentences.
+    # Include overlapping subjects so "we" alone doesn't imply a meal.
+    patterns = [
+        ("you we they", "are", "here there ready still getting leaving coming doing going working late back home hungry right online"),
+        ("how why where when what who", "are", "you we they these those people things"),
+        ("i he she we you they just already recently", "ate",
+         "breakfast lunch dinner food pizza pasta rice chicken soup bread eggs sushi cake tacos something nothing everything too together out"),
+        ("some more much enough any the", "food", "for was is to in at here on"),
+        ("a very so pretty really", "good", "morning night day job luck time idea point news"),
+        ("i we you they", "will", "be get see go make take need call let try do"),
+        ("it went very really pretty", "well", "today enough with for this and so"),
+        ("can should could will to", "meet", "up at tomorrow today again soon later"),
+        ("i he she we they first", "met", "at her him yesterday last before in there"),
+        ("take turn drop get put switch", "off", "the my your his her our work"),
+        ("part one lot out end all rest", "of", "the my your his her our this these"),
+    ]
+    extra = [(a, target, b) for left, target, right in patterns
+             for a in left.split() for b in right.split()]
+    inputs = list(dict.fromkeys(["?", "^"] + words + [w for row in extra for w in row]))
+    outputs = list(dict.fromkeys(["?"] + words[:192] + [w for _, w, _ in extra]))
+    encode = {w: i for i, w in enumerate(inputs)}
+    labels = {w: i for i, w in enumerate(outputs)}
+    triples = [(a, w, b) for row in rows for a, w, b in zip(["^"] + row, row, row[1:])]
+    triples.extend(extra * 12)
+    rng = np.random.default_rng(71)
+    records = [(encode.get(a, 0), 1 if mask else encode.get(b, 0), labels.get(w, 0))
+               for (a, w, b), mask in zip(triples, rng.random(len(triples)) < 0.4)]
+    return inputs, outputs, np.array(records, dtype=np.int32)
+
+
+def train(inputs, outputs, data):
     rng = np.random.default_rng(25)
     rng.shuffle(data)
     split = int(len(data)*0.95)
@@ -105,4 +145,6 @@ if __name__ == "__main__":
     parser.add_argument("sentences", type=pathlib.Path)
     parser.add_argument("output", type=pathlib.Path)
     args = parser.parse_args()
-    args.output.write_text(json.dumps(train(args.sentences), separators=(",", ":")) + "\n")
+    model = train(*examples(args.sentences))
+    model["bridge"] = train(*bridge_examples(args.sentences))
+    args.output.write_text(json.dumps(model, separators=(",", ":")) + "\n")

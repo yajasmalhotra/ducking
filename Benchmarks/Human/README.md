@@ -219,6 +219,20 @@ swiftc -O Engine/*.swift Benchmarks/Human/Habits.swift -o "$d/habits"
 
 The replay scores the next word before learning it. Unknown words, tokens over 24 letters and contractions break the learned context. We compare raw word suggestions with the same three slots after promotion. A two-word alternative consumes a slot and is counted separately. Manual phrase completions, capitalization, error correction, emoji, and keyboard rendering are excluded. Timings cover the extra lookup at a word boundary. The one-time dictionary scan is timed separately.
 
+## Context on either side of a swipe
+
+The first set tests 12 short prompts with 100 fixed motions apiece. The next two sets supply a left neighbor and decode two consecutive generated gestures. The second gesture sees the first guess even when it was wrong. A recoverable phrase requires the offered first word and the decoded second word to both match. Other offers include cases in which the second word was itself misread. These are engine tests of available edits. They omit user acceptance, the host app and learned preferences.
+
+```sh
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/intent"
+swiftc -O Engine/*.swift Benchmarks/Human/Bridge.swift -o "$d/bridge"
+python3 Benchmarks/Human/bridge.py --first | "$d/intent"
+python3 Benchmarks/Human/bridge.py | "$d/bridge"
+python3 Benchmarks/Human/bridge.py --controls | "$d/bridge"
+```
+
+For Build 22, extract the Engine directory from `fab758c` into a separate folder. Compile against that Engine with `-D LEGACY_BRIDGE` and run the binaries in the extracted directory so they load the matching vocabulary and model. Use `--rows` on either binary for individual decisions.
+
 ## Regenerate the word-context network and swipe vocabulary
 
 Only the two text resources ship. Python and NumPy are needed for training. [Tatoeba's CC0 export](https://tatoeba.org/en/downloads) changes weekly. The December 19, 2026 archive had SHA-256 `a96e817d3cd8fbf6a33f22fff0ded29f91a0b43413335ba3d8c58eb43dd20775`. Extracting its 41,516 English rows gave SHA-256 `6eb97203d4df390ff3672b3d9f8e60e5f5260a2880b233126e4ed4cc664f64f0`. A different export or math library can change the weights. The committed resource is used for exact replay.
@@ -233,5 +247,7 @@ python3 Training/lexicon.py "$d/ranked.txt"
 ```
 
 The network uses two shared 24-dimensional word embeddings, 48 hidden units and 512 words plus an unknown output. The training script holds back 5% of token examples for checkpoint selection and stores signed 8-bit matrices. At inference the output represents a change from the word's usual odds relative to the unknown class. Its influence is capped and fades on long gestures. The training set for this model contains no FUTO prompts or keyboard history.
+
+The second network in the same resource estimates the middle word from its neighbors. It has 2,061 input entries, 196 output classes including unknown, and the same hidden dimensions. Training masks the right neighbor on 40% of samples to estimate what the prefix alone predicted. The public sentences are supplemented with short generated constructions. The motion generator is separate, though some of the same phrases occur in training and replay. The first network's parameters are unchanged.
 
 The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,549 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.

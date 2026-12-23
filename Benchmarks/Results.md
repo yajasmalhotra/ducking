@@ -1,5 +1,26 @@
 # Ducking keyboard benchmarks
 
+## Build 23 · Context before and after a swipe
+
+Ducking now uses the previous word and the reach of the turn for ambiguous “are” and “ate” gestures. A small on-device network can also rescore the previous swipe after seeing the next one. It compares the evidence with and without that next word. A suggested two-word edit requires a tap, supports Undo and expires if the text changes.
+
+| Fixed generated motions | Build 22 | Build 23 |
+| --- | ---: | ---: |
+| “are” correct at first lift, 600 | 575 | 575 |
+| “ate” correct at first lift, 600 | 125 | 377 |
+| Both words correct without editing, 1,600 targeted phrases | 842 | 907 |
+| Additional targeted phrases recoverable by tapping the suggestion | 2 | 508 |
+| Other edit offers on those phrases | 12 | 3 |
+| Both words correct without editing, 3,200 mixed phrases | 2,774 | 2,774 |
+| Additional mixed phrases recoverable by tapping the suggestion | 1 | 99 |
+| Other edit offers on those mixed phrases | 62 | 3 |
+
+The mixed set includes some of the same expressions as the targeted set. These are [development checks](Human/README.md#context-on-either-side-of-a-swipe) with generated thumb drift and clipped turns. We used them to adjust thresholds and some phrases also occur in model training. Recovery counts assume the user picks the correct offer. For “we ate dinner”, only 3 of 100 trials were correct without editing. Another 83 had a matching suggestion. Ambiguous subjects remain difficult.
+
+A more aggressive rule lost 79 correct “are” results on the public development set. Keeping the common reading when the preceding word is ambiguous recovered all 79. Against Build 22, the final public replay gained one correct result on development (44,987 of 52,565) and one on test (41,295 of 48,401), with no new losses. These are reused regression sets. The general generated phrase replay stayed at 6,842 of 7,072 words and 2,079 of 2,304 phrases.
+
+The resource grew by 109,982 bytes. Two optimized Mac runs per version of the 1,600-phrase replay took 1.78–2.07 seconds before and 1.75–1.84 seconds after. Peak process footprint rose from about 18.2 to 19.0 MB. These timings include startup and file parsing. They do not measure device latency. The regression suite, signed device build, simulator build and Mac preview verification passed. A clone of the configured simulator retained keyboard selection and all ten independent app checks passed. Multi-turn gestures were tested in the engine and typing layer. Physical thumb motion and haptics still need device testing.
+
 ## Build 22 · Short turns and reversals
 
 A gesture can finish near its starting point after visiting several keys. Balanced sensitivity checks for a sustained corner and for short out-and-back paths such as “pop” and “lol”. Low, High and Off are unchanged in this build. The vocabulary adds 20 common three-letter words overlooked by the frequency cutoff, including “oil”, “fed” and “web”. A more unusual short word can enter the shortlist with a strong conversational cue and close endpoints. For example, “mountain” can bring in “dew”. The previous words can also distinguish “please feed” from “already fed” along the same key path.

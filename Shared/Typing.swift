@@ -46,7 +46,6 @@ final class Typing: ObservableObject {
     private var lastPath = [Point]()
     // Ephemeral candidates only, never persisted or shared with another field.
     private var recentSwipes = [[String]]()
-    private var repair: (label: String, suffix: String)?
     private var committed = false
 
     @Published var capsLock = false
@@ -198,7 +197,6 @@ final class Typing: ObservableObject {
         options = []
         resetWord()
         lastPath = []
-        repair = nil
         committed = false
         replacing = ""
     }
@@ -243,7 +241,6 @@ final class Typing: ObservableObject {
         phrase = nil
         snapshot = current
         committed = false
-        repair = nil
         lastPath.removeAll()
         // A selection hides the editable prefix. Only a real empty string
         // means the caret is at the beginning of an empty paragraph.
@@ -611,11 +608,17 @@ final class Typing: ObservableObject {
             swipePrefix = authored
             strokeWinner = candidates[0]
         }
-        repair = nil
-        if predictions, committed, snapshot == text, !lastPath.isEmpty,
-           text.hasSuffix(replacing), let old = options.first,
-           let better = model?.reconsider(lastPath,alternatives:options,next:candidates[0]) {
-            repair = (better+" "+candidates[0],old+" "+candidates[0]+" ")
+        // The first displayed option may itself be a phrase. Only compare
+        // the actual previous swipe to alternative readings of that stroke.
+        if predictions, !field.literal, committed, snapshot == text, !lastPath.isEmpty,
+           let old = recentSwipes.last?.first, replacing == old+" ", text.hasSuffix(replacing),
+           personal[Self.normalized(old)] == nil, canReplace(),
+           let better = model?.reconsider(lastPath,alternatives:[old]+options.dropFirst(),
+                                           next:candidates[0],previous:prefix.dropLast().last ?? "") {
+            let original = old+" "+candidates[0], replacement = better+" "+candidates[0]
+            if !memory.contains(original,replacement) {
+                phrase = (replacement,original," ")
+            }
         }
         lastPath = Predictor.sample(adjusted)
         if text.last?.isLetter == true { insert(" ") }
@@ -628,7 +631,7 @@ final class Typing: ObservableObject {
             if recentSwipes.count > 6 { recentSwipes.removeFirst() }
         }
         options = candidates
-        if let repair { options[0] = repair.label }
+        if let phrase { options[0] = phrase.label }
     }
     // Repeated letters and punctuation can yield identical swipe paths.
     // A correction of an unrelated path should never redirect future swipes.
@@ -676,7 +679,7 @@ final class Typing: ObservableObject {
         lastSpace = -.infinity
         if let phrase, phrase.label == word {
             let suffix = phrase.original+phrase.separator
-            guard let text = context(), text == snapshot, text.hasSuffix(suffix), canReplace() else {
+            guard predictions, !field.literal, let text = context(), text == snapshot, text.hasSuffix(suffix), canReplace() else {
                 resetWord()
                 refresh()
                 return
@@ -688,7 +691,8 @@ final class Typing: ObservableObject {
             undo = (suffix,word+phrase.separator,phrase.original,word)
             return
         }
-        let suffix = repair.flatMap { $0.label == word ? $0.suffix : nil } ?? replacing
+        guard !word.contains(" ") || (!committed && options.contains(word)) else { return }
+        let suffix = replacing
         guard let text = context(), text == snapshot, suffix.isEmpty || text.hasSuffix(suffix) else {
             refresh()
             return
@@ -737,7 +741,6 @@ final class Typing: ObservableObject {
         resetWord()
         for _ in suffix { erase() }
         lastPath = []
-        repair = nil
         commit(word)
         options = []
     }
