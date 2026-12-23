@@ -1,5 +1,43 @@
 # Ducking keyboard benchmarks
 
+## Build 48 · Choosing between familiar words
+
+In 48,401 recorded English gestures the first choice improved from 88.85% to 88.89%. Of the 22 recovered words, 15 had at most three letters. “Airport” and “endeavor” also took first place again. The two new errors were “but” becoming “by” and “got” becoming “for”. The top three stayed at 92.37%. When we simulated faster motion by dropping samples, short words accounted for 35 of the 46 additional correct first choices.
+
+[Replay steps](Human/README.md#ranking-close-swipes-with-learned-word-classes) compare 8c4c776 and Build 48 with the same [FUTO swipe-1](https://huggingface.co/datasets/futo-org/swipe.futo.org) paths, up to two preceding words and no personal history. Rejections count as misses. These are prompted sentences. We have used the splits repeatedly, including inspecting errors to design the safeguards. Results on new conversational swipes may differ.
+
+| Recorded gestures | Attempts | First, 47 → 48 | Top three, 47 → 48 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,823 → 46,833 | 48,557 → 48,557 | 13 | 3 |
+| Test | 48,401 | 43,006 → 43,026 | 44,709 → 44,709 | 22 | 2 |
+| First range sample | 11,222 | 10,015 → 10,019 | 10,358 → 10,358 | 6 | 2 |
+| Second range sample | 11,604 | 10,208 → 10,213 | 10,587 → 10,587 | 5 | 0 |
+| Third range sample | 9,871 | 8,999 → 9,000 | 9,264 → 9,264 | 1 | 0 |
+| Faster development replay | 52,472 | 45,704 → 45,737 | 47,684 → 47,684 | 38 | 5 |
+| Faster test replay | 48,355 | 41,850 → 41,896 | 43,824 → 43,824 | 49 | 3 |
+
+| Test word length | Attempts | First, 47 → 48 | Build 48 |
+| --- | ---: | ---: | ---: |
+| 2–3 letters | 17,401 | 16,433 → 16,446 | 94.51% |
+| 4–6 letters | 17,326 | 14,780 → 14,785 | 85.33% |
+| 7 or more letters | 13,674 | 11,793 → 11,795 | 86.26% |
+
+The model uses 16 learned groups of words that tend to follow similar cues. It shares the existing 4,096-word input vocabulary. The original next-word network has 512 named outputs. For short uncertain swipes, a second network trained on 126,215 comparisons weighs those signals with motion and spelling evidence. For a longer word from the extended vocabulary, a poor final key match or a strong contextual cue for the current word can keep a rare name out of first place.
+
+| Simulated swipes | Attempts | First, 47 → 48 | Top three, 47 → 48 |
+| --- | ---: | ---: | ---: |
+| New prompts, first seed | 6,144 | 5,358 → 5,365 | 5,754 → 5,754 |
+| New prompts, second seed | 6,144 | 5,384 → 5,388 | 5,763 → 5,763 |
+| Two-key contexts | 3,840 | 3,482 → 3,494 | 3,695 → 3,695 |
+| Short turns, first seed | 4,608 | 4,135 → 4,139 | 4,468 → 4,468 |
+| Short turns, second seed | 4,608 | 4,084 → 4,085 | 4,456 → 4,456 |
+
+The two new sets repeat the same 96 prompts with different motions. They gained 12 first choices and lost one, “we all had” becoming “we all her”. “Subagent” was first 121 times and in the top three 127 times across 128 attempts on both builds. The short context tests also show the risk of a plausible phrase overriding intent. “Turn in” became “turn on” once and “now or” became “now it” twice.
+
+After evaluation we selected ten synthetic traces and tested each with two prefixes. With identical input, the new model returned “please add” and “so sad”, “we had” and “she has”, “what if” and “yeah ig”. All 20 selected checks passed, up from ten. The full regression suite and 24 input checks in a separate simulator host app passed. In the short-word challenge, “hi”, “ig” and “idk” each came first on 50 of 50 swipes. “Ilk” still failed all 50 attempts.
+
+The two new tables and weights add 204,105 bytes to the bundled model. Six interleaved runs per version on the same 4,000 development gestures measured 0.669 → 0.693 ms median decoding time, 1.880 → 1.965 ms at the 95th percentile and 22.5 → 22.7 MiB median peak process footprint on the Mac. The timings exclude UI work and device haptics. The signed iPhone build passed verification. We did not run it on physical hardware.
+
 ## Build 47 · Keeping the turns that distinguish longer words
 
 On 48,401 recorded test gestures, Ducking recovered 117 correct first choices and lost three, raising accuracy from 88.62% to 88.85%. Words with at least seven letters accounted for 90 of the 114 additional correct results. The top three gained 115. First-choice accuracy on words up to three letters stayed unchanged. The regressions were “airport” becoming “alleppey”, “endeavor” becoming “endecott” and “unlike” becoming “unless”.

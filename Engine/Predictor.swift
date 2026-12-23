@@ -199,6 +199,8 @@ final class Predictor {
         """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
 
     // Books and subtitles undercount these everyday message openings.
+    private static let openDeterminers:Set<String> = ["a","an","the","this","that","his","my","her","our","your","their"]
+
     private static let frequentMessages = Set("""
         ig idk ikr rn tbh ngl btw brb lmk lol omg smh wyd omw
         ok hi imma finna tryna fr frfr nah yep pls thx wtf
@@ -2529,7 +2531,13 @@ final class Predictor {
                     // A shorter specialist spelling may miss a turn.
                     // Check the winner only. Withholding it must never
                     // promote a weaker alternative by elimination.
-                    offerOnly = extended && x[28] < x[12] && x[64] > x[59]+0.08
+                    // A distant lift or a strong phrase cue also favors
+                    // keeping an established word ahead of a rare name.
+                    let missedLift = x[30] > 1.1 && x[30]-x[14] > 0.65 && x[28] <= x[12]
+                    offerOnly = extended && ((x[28] < x[12] && x[64] > x[59]+0.08) ||
+                        (known.contains(lead.text) && (missedLift ||
+                        (x[24] > 0 && x[28] <= x[12]+1 && x[30]+0.25 >= x[14] &&
+                         language.classLift(lead.text,after:prev) > 1.5))))
                 }
                 #endif
             }
@@ -2544,6 +2552,70 @@ final class Predictor {
                     choice.score = promote ? lead.score-0.12 : third.score
                     best.insert(choice,at:promote ? 0:2)
                 }
+            }
+            #endif
+        }
+        // A short ambiguous stroke can put a grammatically unlikely
+        // word ahead of the right one. Revisit only visible alternatives.
+        #if DUCKING_TRAIN_FLUENCY
+        let checkPhrase = true
+        #else
+        let checkPhrase = language?.fluency != nil && best.first.map {
+            $0.text.utf8.count <= 7 && (terms[$0.text] == nil || Self.shorthand.contains($0.text))
+        } == true && !Self.openDeterminers.contains(prev)
+        #endif
+        if checkPhrase, preferCommon, !exact, !prev.isEmpty, learned.isEmpty, best.count >= 2,
+           let lead = best.first, personal[lead.text] == nil, habits?.frequent(lead.text) != true,
+           (chat[lead.text] ?? 0) < 0.6, let language {
+            lazy var left = language.bridge?.context(left:prev)
+            func signals(_ hit:Match) -> [Double] {
+                let w = hit.text
+                let phrase = swipeContext.flatMap { language.evidence(w,after:$0) } ?? 0
+                let pair = left.flatMap { language.bridge?.evidence(w,after:$0) } ?? 0
+                let frequency = recognized[w].map { log(60000 / (Double($0)+1)) } ?? 0
+                return [min(6,max(-6,phrase)),min(6,max(-6,pair)),frequency,
+                        context?[w] ?? 0,chat[w] ?? 0,known.contains(w) ? 1:0,terms[w] != nil ? 1:0,
+                        max(-40,sequenceReading?.likelihood(w) ?? -40),
+                        max(-40,temporalReading?.likelihood(w) ?? -40)]
+            }
+            lazy var first = signals(lead)
+            #if !DUCKING_TRAIN_FLUENCY
+            let shortcut = Self.shorthand.contains(lead.text)
+            lazy var original = language.classLift(lead.text,after:prev)
+            var winner = 0, margin = 0.0
+            #endif
+            for i in best.indices.dropFirst().prefix(2) {
+                let alt = best[i], word = alt.text
+                guard personal[word] == nil, alt.score-lead.score < 2.5, common.contains(word) || known.contains(word),
+                      !Self.deliberateOnly.contains(word), !Self.shorthand.contains(word),
+                      VisitRanker.path(lead.text) != VisitRanker.path(word) else { continue }
+                #if !DUCKING_TRAIN_FLUENCY
+                guard common.contains(word), word.utf8.count <= 7, let model = language.fluency else { continue }
+                let cue = language.classLift(word,after:prev), lift = cue-original
+                guard shortcut ? (cue >= 0.85 && lift >= 0.85)
+                    : (cue >= -0.1 && original <= 0.45 && lift >= -0.1 && (cue != 0 || original != 0))
+                else { continue }
+                #endif
+                var x = comparison(lead,alt,rank:i).features
+                #if !DUCKING_TRAIN_FLUENCY
+                guard max(x[12],x[28]) <= 6, abs(x[12]-x[28]) <= 2 else { continue }
+                #endif
+                let second = signals(alt)
+                x += first + second
+                for j in first.indices { x.append(second[j]-first[j]) }
+                #if DUCKING_TRAIN_FLUENCY
+                print("fluent",lead.text,word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                x += [original,cue,lift]
+                let value = model.margin(x,cue:cue,lift:lift,shortcut:shortcut)
+                if value > margin { winner = i; margin = value }
+                #endif
+            }
+            #if !DUCKING_TRAIN_FLUENCY
+            if winner != 0 {
+                var hit = best.remove(at:winner)
+                hit.score = lead.score-0.12
+                best.insert(hit,at:0)
             }
             #endif
         }
@@ -3912,6 +3984,48 @@ private struct SwipeEnding: Decodable {
 
 // A small binary network shared by the candidate selection stages.
 // Each stage has its own input features and trained parameters.
+// Two quantized distributions over 16 learned word classes. Their
+// overlap estimates how much more likely this word is after the cue
+// than in isolation. Missing vocabulary contributes no evidence.
+private struct SwipeFluency: Decodable {
+    let data: Data
+    let prior: [Double]
+    let decision: SwipeDecision
+    func lift(previous:Int, word:Int, count:Int) -> Double {
+        guard previous > 0, word > 0, previous < count, word < count,
+              prior.count == 16, data.count == count*32 else { return 0 }
+        let a = 16*previous, b = 16*(count+word)
+        var ratio = 0.0
+        for j in 0..<16 {
+            let joint = Double(data[a+j])*Double(data[b+j]) / 65025
+            ratio += joint*joint / prior[j]
+        }
+        return log(min(25,max(0.04,ratio)))
+    }
+
+    // A strong class association alone isn't enough. Check the phrase
+    // networks, endpoint accuracy and the independent motion reading.
+    func margin(_ x:[Double], cue:Double, lift:Double, shortcut:Bool) -> Double {
+        let phrase = x[68]+x[69], next = x[59]+x[60], signal = x[76]
+        let threshold:Double
+        if shortcut {
+            guard max(x[13],x[14]) >= 0.52, x[14] > 0.40,
+                  next >= 1.5 || x[63] >= 0.6 else { return -.infinity }
+            threshold = 1.15
+        } else {
+            guard phrase >= 0, lift >= 1.45 || (phrase >= 4 && x[77] <= 0),
+                  signal >= -1 || (phrase >= 6 && x[70] >= 0),
+                  x[28] < 4 || next >= 1.4 || signal >= 3 else { return -.infinity }
+            if next > 2 && phrase > 3 && cue > 0.7 && lift > 2 {
+                threshold = -0.65
+            } else {
+                threshold = phrase > 3 || signal > 1 ? 0.2 : 0.75
+            }
+        }
+        return decision.score(x)-threshold
+    }
+}
+
 private struct SwipeDecision: Decodable {
     let weights: [[Double]]
     let bias: Double
@@ -4271,6 +4385,7 @@ private final class SwipeLanguage {
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
         let pairContext:SwipePairContext?
+        let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
         let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors: SwipeDecision?
@@ -4286,6 +4401,7 @@ private final class SwipeLanguage {
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
     let pairContext:SwipePairContext?
+    let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
     let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors: SwipeDecision?
@@ -4332,11 +4448,17 @@ private final class SwipeLanguage {
         brief = p.brief
         search = p.search
         anchors = p.anchors
+        fluency = p.fluency
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }
         single = Dictionary(doubles.map { ($0.value.other,$0.key) },uniquingKeysWith:{ a,_ in a })
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
+    }
+
+    func classLift(_ word:String,after previous:String) -> Double {
+        guard let fluency, let i = input[previous], let j = input[word] else { return 0 }
+        return fluency.lift(previous:i, word:j, count:input.count)
     }
 
     func encode(previous:String,prefix:[String]) -> [Float]? {

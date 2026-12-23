@@ -1156,9 +1156,10 @@ for s in calibration varied extra swift sim; do
     awk -F '\t' 'length($1)>=4 && length($4)>100' "$d/$s.tsv" |
         (cd "$d/b46" && "$d/collect-anchors" --rows --cold) > "$d/$s.anchors"
 done
-python3 Training/anchors.py "$d/anchors.txt" "$d/calibration.anchors" "$d/varied.anchors" \
-    "$d/extra.anchors" "$d/swift.anchors" "$d/sim.anchors"
-cmp Engine/context.txt "$d/anchors.txt"
+root="$PWD"
+(cd "$d/b46" && python3 "$root/Training/anchors.py" "$d/anchors.txt" "$d/calibration.anchors" "$d/varied.anchors" \
+    "$d/extra.anchors" "$d/swift.anchors" "$d/sim.anchors")
+git show 8c4c776:Engine/context.txt | cmp - "$d/anchors.txt"
 ```
 
 For each eligible pair, the 16-unit decision network uses the existing 50 comparison features, six key sequence scores and differences, three indicators of the candidate source and number of choices, and 15 alignment features. The alignment features measure the cost of visiting keys in order with locally rounded turns, the error at the nearest sampled points and the worst miss. Training retained 18,924 comparisons where the prompt matched one of the two choices, including 1,821 alternative targets. Exact coefficients may depend on the math libraries.
@@ -1176,3 +1177,44 @@ done
 ```
 
 Each seed runs the same 80 prompts, 16 times per motion type. Group on columns seven and eight for the word family and gesture style. Both seeds informed the guard against shorter rare words. The regression data in `Tests/LongSwipes.tsv` is synthetic. Each row gives the benchmark set, one-based row, preceding text, expected word and normalized coordinates after the replay filter. The additional fixtures use `brief.py --seed 632147`, `search.py --seed 852913` and the drift replay.
+
+## Ranking close swipes with learned word classes
+
+Build 48 shares the word-context network’s input vocabulary. The class model learns from the same CC0 English sentences. It factors adjacent word counts into 16 classes, storing two one-byte values per class and vocabulary entry. Words that often follow the same cues can support a new pairing even if the exact pair was absent. At runtime, Ducking computes a likelihood ratio using the shared classes. It treats unknown words as neutral.
+
+The second model learns when to trust that evidence over the motion. It takes the existing 50 comparison features, nine signals per reading and their differences, plus two class scores and the difference between them. The new synthetic training set deliberately gives informal and technical words unexpected prefixes. The earlier [key-order instructions](#recovering-missing-words-from-key-order) produce the other training files. Use the same English text as in [the word-context network](#regenerate-the-word-context-network-and-swipe-vocabulary). The training replay uses Build 47 resources to avoid scoring examples with the model being trained.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+mkdir -p "$d/b47"
+git archive 8c4c776 Engine | tar -x -C "$d/b47"
+swiftc -O -D DUCKING_TRAIN_FLUENCY Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect-fluency"
+python3 Benchmarks/Human/fluency_training.py > "$d/augment.tsv"
+for s in calibration swift sim extra varied augment; do
+    awk -F '\t' '$2!="" && $6=="gesture"' "$d/$s.tsv" |
+        (cd "$d/b47" && "$d/collect-fluency" --rows --cold) > "$d/$s.fluency"
+done
+root="$PWD"
+(cd "$d/b47" && python3 "$root/Training/fluency.py" "$d/english.txt" "$d/fluency.txt" \
+    "$d/calibration.fluency" "$d/swift.fluency" "$d/sim.fluency" \
+    "$d/extra.fluency" "$d/varied.fluency" "$d/augment.fluency")
+cmp Engine/context.txt "$d/fluency.txt"
+```
+
+Compare the two releases with their own resources. Each new seed contains 96 predetermined prompts, with 16 repetitions each of fast motion, a pause, a displaced start and a displaced lift. Group on the seventh column for the prompt category and the eighth for motion.
+
+```sh
+swiftc -O "$d"/b47/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/previous"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/updated"
+python3 Benchmarks/Human/fluency.py > "$d/everyday.tsv"
+python3 Benchmarks/Human/fluency.py --seed 711203 > "$d/second.tsv"
+python3 Benchmarks/Human/pair_context.py > "$d/context.tsv"
+python3 Benchmarks/Human/brief.py > "$d/paired.tsv"
+for s in dev-motion test-motion speed-dev speed-test sample unseen blind everyday second context paired corners confirm; do
+    (cd "$d/b47" && "$d/previous" --rows --cold < "$d/$s.tsv" > "$d/old-$s.log")
+    "$d/updated" --rows --cold < "$d/$s.tsv" > "$d/new-$s.log"
+    grep '^gesture correct' "$d/old-$s.log" "$d/new-$s.log"
+done
+```
+
+`Tests/SwipeContext.tsv` uses ten selected synthetic examples with the same motion filter as Preference.swift. Each row gives the source set and one-based row, two prefix and target pairs, then the filtered points. The second pairing changes only the prefix. These are regression tests selected after evaluation. They do not estimate population accuracy.

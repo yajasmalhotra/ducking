@@ -6,6 +6,8 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 
 For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).
 
+Try the same loose swipe in “please add” and “so sad”, or “we had” and “she has”. Ducking learns which words tend to follow similar phrases. That lets it use a wider vocabulary when two suggestions are close. A clear gesture or a saved spelling takes priority. [See the comparison tests](Benchmarks/Results.md#build-48--choosing-between-familiar-words).
+
 Try swiping “our son” and “sometime soon”. The letters trace the same path, so Ducking can use the previous word to choose the spelling. For different paths like “at” and “art”, it also checks how close your thumb came to the middle key and how long it stayed there.
 
 If a word is missing from all three suggestions, Ducking can now use the order of keys along your swipe to find it. A strong match can take first place. A weaker one can appear on the right without changing your text. [See how this works on recorded swipes](Benchmarks/Results.md).

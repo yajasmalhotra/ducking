@@ -263,6 +263,24 @@ do {
         expect(choices.first == f[3],"long swipe \(f[0]) row \(f[1]) expected \(f[3]) got \(choices)")
     }
 }
+// Each synthetic stroke is replayed unchanged with two different
+// prefixes. A global preference for one of the spellings fails this test.
+do {
+    let rows = try String(contentsOfFile:"Tests/SwipeContext.tsv",encoding:.utf8).split(separator:"\n")
+    expect(rows.count == 10,"contrasting swipe fixtures")
+    for row in rows {
+        let f = row.split(separator:"\t").map(String.init)
+        precondition(f.count == 7 && f[3] != f[5])
+        let xy = f[6].split(separator:" ").map { Double($0)! }
+        precondition(xy.count.isMultiple(of:2))
+        let path = stride(from:0,to:xy.count,by:2).map { Point(xy[$0],xy[$0+1]) }
+        for i in [2,4] {
+            let prefix = f[i].split(separator:" ").map(String.init)
+            let choices = expanded.swipe(path,after:prefix.last!,phrasePrefix:prefix)
+            expect(choices.first == f[i+1],"swipe \(f[0]) row \(f[1]) expected \(f[i]) \(f[i+1]) got \(choices)")
+        }
+    }
+}
 // Off-center and quick synthetic strokes. An independent key sequence
 // can recover a word that was missing from all three geometric choices.
 do {
