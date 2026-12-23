@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 26 · Passing a key or aiming for it
+
+Ducking now uses the spacing of touch samples to distinguish passing a letter from intentionally visiting it. For example, a swipe from I to S crosses near T. Slowing down there gives “its” a better chance. A regression test uses identical endpoints and the same two line segments with different sample spacing. The output changes from “is” to “its”. See [training and replay instructions](Human/README.md#interior-key-visits).
+
+| First choice correct | Build 25 | Build 26 |
+| --- | ---: | ---: |
+| Public development, 52,565 | 45,180 | 45,231 |
+| Public test, 48,401 | 41,484 | 41,528 |
+| Generated pairs, development, 8,400 | 6,641 | 7,243 |
+| Generated pairs, check, 8,400 | 6,615 | 7,184 |
+| Generated context check without cues, 2,000 | 1,274 | 1,687 |
+| Identical gestures with cues, 2,000 | 1,714 | 1,860 |
+| Build 25 vocabulary check, 4,750 | 4,469 | 4,497 |
+
+Public test accuracy rose from 85.71% to 85.80%, with 61 gains and 17 losses. “Its” improved from 83 to 121 of 156. “Were” improved from 194 to 204 of 226. Some pairs remain ambiguous. “Three” rose from 29 to 30 of 55 while “the” fell from 3,772 to 3,769 of 3,879. Rejections count as misses. These public recordings come from [FUTO](https://huggingface.co/datasets/futo-org/swipe.futo.org). The aggregate errors of the preceding build informed the choice of problems to work on, so this is a regression comparison on a reused dataset.
+
+The generated check deliberately overrepresents confusing pairs and uses fresh motion seeds. Of 100 attempts per phrase, “all three” rose from 3 to 37 and “all the” stayed at 100. In the separate context check “there are three” rose from 87 to 93, “one two three” from 68 to 85, and “one of its” from 37 to 73. “Where is” held at 99. These motions do not represent the frequency of these phrases in everyday use.
+
+The broader replay rose from 6,874 to 6,881 of 7,072 first choices and from 2,109 to 2,116 of 2,304 whole phrases. Two fewer words appeared among the top three choices (7,014 vs 7,016). The short challenge stayed at 712 of 720 and “subagent” stayed at 50 of 50 in the vocabulary check.
+
+I ran the same timing harness as Build 25 on the first 8,000 public development rows, with three interleaved runs per build. The median p95 decoder time on this Mac moved from 1.59 to 1.60 ms. Median peak process footprint was 18.44 MiB before and 18.14 MiB after. These small differences can reflect normal run-to-run variation. Physical iPhone latency and haptics remain unmeasured.
+
+The signed iPhone build, simulator release and Mac preview built successfully. An independent iOS app passed all ten checks, including “yeah ig” and “what if”. On a fresh Revyl iPhone in dark mode, the launcher enabled the extension and selected it in Practice. Two straight drags produced “Hi is”. After selecting “its”, clearing the field and repeating the two drags, the result was “Hi its”. Tapping “where ” and replaying the second drag produced “Where is”. This checks correction recall in context. The cloud drags were straight lines. The tests of curved paths and variable speed used the replay harness.
+
 ## Build 25 · Longer swipes and recent words
 
 The new timing model looks at where touch samples bunch up along a stroke. It compares two levels of corner rounding with a flexible speed and only runs for close calls with a plausible longer word. The [replay instructions](Human/README.md#timing-and-specific-vocabulary) include a build with the new vocabulary and phrase cues but no timing model. All columns use the same Balanced gesture thresholds.
