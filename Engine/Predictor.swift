@@ -149,8 +149,13 @@ final class Predictor {
         pog alt tgif wfh pto ooo eod eow cob tbd tba wip
         rsvp mkay lolol
         """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
-    // These everyday texting forms need a modest prior too. Books and
-    // subtitle lists undercount them, particularly at sentence openings.
+    // Limit two-key promotions to ordinary words and common shortcuts.
+    private static let everydayPairs = Set("""
+        am an as at be by do go he hi if ig ik in is it me my no of oh ok on or
+        rn so to up us we ya yo fr
+        """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+
+    // Books and subtitles undercount these everyday message openings.
     private static let frequentMessages = Set("""
         ig idk ikr rn tbh ngl btw brb lmk lol omg smh wyd omw
         ok hi imma finna tryna fr frfr nah yep pls thx wtf
@@ -650,6 +655,9 @@ final class Predictor {
         // would drown out distinctive turns in the next word.
         let pairWeight = prev == "the" || prev == "an" || prev == "a" ? 0.6 : 1.0
         let chat = conversation(prev,prefix:phrasePrefix)
+        // Several ranking stages use the same two words. Compute their
+        // embedding at most once, and only when a stage requests it.
+        lazy var swipeContext = language?.encode(previous:prev,prefix:phrasePrefix)
         let length = zip(trail,trail.dropFirst()).reduce(0.0) { $0 + $1.0.distance($1.1) }
         let detail = min(1,max(0,(length-9)/9))
         let shortlist = 18
@@ -871,7 +879,7 @@ final class Predictor {
             for i in best.indices { best[i].score -= boosts[i] }
             #if DUCKING_TRAIN_JOINT
             if points.count > 4, length > 0.7 {
-                let hidden = language?.encode(previous:prev,prefix:phrasePrefix)
+                let hidden = swipeContext
                 for i in best.indices.sorted(by:{ ordered(best[$0],best[$1]) }).prefix(6) {
                     let hit = best[i], word = hit.text
                     let features = jointFeatures(word,trail:trail,points:points,length:length,fit:fits[i],
@@ -914,7 +922,7 @@ final class Predictor {
             }
             #endif
             // Share the two-word encoding across both final passes.
-            let hidden = preferCommon ? language?.encode(previous:prev,prefix:phrasePrefix) : nil
+            let hidden = preferCommon ? swipeContext : nil
             if preferCommon, !prev.isEmpty, detail < 1, let language,
                let leader = best.indices.min(by:{ ordered(best[$0],best[$1]) }),
                !directLifts.contains(leader), fits[leader] > 0.3,
@@ -1161,7 +1169,7 @@ final class Predictor {
                 let motion = VisitRanker.score(VisitRanker.features(points,first,path,j))
                 guard motion > 0 else { continue }
                 var threshold = 1.1 + 1.4*gap
-                if let language, let state = language.encode(previous:prev,prefix:phrasePrefix),
+                if let language, let state = swipeContext,
                    let prior = language.evidence(lead.text,after:state),
                    let next = language.evidence(word,after:state) {
                     // Only a strong language cue can lower the bar, and
@@ -1259,7 +1267,7 @@ final class Predictor {
            let vote = recognizer.recognize(points,trail:trail,length:length),
            lead.text != vote.word, canPropose(vote.word), VisitRanker.path(lead.text) != VisitRanker.path(vote.word) {
             let w = lead.text, c = vote.word
-            let state = language.encode(previous:prev,prefix:phrasePrefix)
+            let state = swipeContext
             let i = best.firstIndex(where:{$0.text == c})
             let diff = i.map { best[$0].score-lead.score } ?? 5
             let gap = best.count > 1 ? best[1].score-lead.score : 5
@@ -1304,7 +1312,7 @@ final class Predictor {
         // the two paths after ordinary ranking, before personal corrections.
         if let alt = reserve, let lead = best.first, !exact, alt.score-lead.score < 1.91,
            personal[lead.text] == nil, !best.contains(where: { $0.text == alt.text }) {
-            let hidden = language?.encode(previous:prev,prefix:phrasePrefix)
+            let hidden = swipeContext
             var features = [length,straight,Double(points.count),alt.score,lead.score,
                             best.count >= 2 ? best[1].score-lead.score : 5]
             // Six shared features followed by two groups of sixteen. The
@@ -1386,7 +1394,7 @@ final class Predictor {
                 return VisitRanker.path(root) != VisitRanker.path(word)
             }
             if !candidates.isEmpty {
-                let state = language?.encode(previous:prev,prefix:phrasePrefix)
+                let state = swipeContext
                 func reading(_ i:Int) -> [Double] {
                     let hit = best[i], word = hit.text
                     let keys = Layout.path(word)
@@ -1472,7 +1480,7 @@ final class Predictor {
                     return cost
                 }
                 if !hits.isEmpty {
-                    let state = language?.encode(previous:prev,prefix:phrasePrefix)
+                    let state = swipeContext
                     func features(_ w:String,fit:Double,prior:Double) -> [Double] {
                         let keys = Layout.path(w)
                         let motion = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
@@ -1532,10 +1540,95 @@ final class Predictor {
                 }
             }
         }
+        // A nearly straight swipe can look like several two-key words.
+        // Compare start and lift offsets in the direction of each stroke
+        // while both preceding words are still available to the ranker.
+        #if DUCKING_TRAIN_DIAGONAL
+        let compareEnds = true
+        #elseif DUCKING_SKIP_NEURAL
+        let compareEnds = false
+        #else
+        let compareEnds = language?.diagonal != nil
+        #endif
+        if compareEnds, preferCommon, !exact, points.count >= 5, deviation < 0.72,
+           let lead = best.first, lead.text.utf8.count == 2, personal[lead.text] == nil,
+           habits?.frequent(lead.text) != true, let language {
+            func endpoints(_ word:String) -> (Point,Point)? {
+                guard let first = word.first, let last = word.last, first != last,
+                      let start = Layout.centers[first], let end = Layout.centers[last] else { return nil }
+                return (start,end)
+            }
+            if let (start,end) = endpoints(lead.text),
+               max(a.distance(start),b.distance(end)) > 0.40 {
+                #if !DUCKING_TRAIN_DIAGONAL
+                let protect = Self.frequentMessages.contains(lead.text) || Self.shorthand.contains(lead.text)
+                var choice = 0, margin = 0.0
+                #endif
+                lazy var bridge = prev.isEmpty ? nil : language.bridge?.context(left:prev)
+                func readings(_ hit:Match, _ first:Point, _ last:Point) -> (features:[Double], cue:Double) {
+                    let word = hit.text
+                    let span = first.distance(last)
+                    let dx = (last.x-first.x)/span, dy = (last.y-first.y)/span
+                    let sx = a.x-first.x, sy = a.y-first.y
+                    let ex = b.x-last.x, ey = b.y-last.y
+                    let along = (ex-0.35*sx)*dx + (ey-0.35*sy)*dy
+                    let across = (ey-0.35*sy)*dx - (ex-0.35*sx)*dy
+                    let early = points[points.count/6], late = points[points.count-1-points.count/6]
+                    let phrase = min(4,max(-4,swipeContext.flatMap { language.evidence(word,after:$0) } ?? 0))
+                    let pair = min(4,max(-4,bridge.flatMap { language.bridge?.evidence(word,after:$0) } ?? 0))
+                    return ([a.distance(first), b.distance(last), early.distance(first), late.distance(last),
+                            sx,sy,ex,ey,along,abs(along-0.1),abs(across),length-span,
+                            max(a.distance(first),b.distance(last)),phrase,pair,
+                            context?[word] ?? 0,chat[word] ?? 0,spoken[word] ?? 0,hit.prior,
+                            Self.shorthand.contains(word) ? 1:0,Self.frequentMessages.contains(word) ? 1:0],
+                            phrase+pair)
+                }
+                lazy var original = readings(lead,start,end)
+                for i in best.indices.dropFirst().prefix(5) {
+                    let alt = best[i]
+                    guard alt.score-lead.score < 3.0, alt.text.utf8.count == 2, personal[alt.text] == nil,
+                          let (first,last) = endpoints(alt.text),
+                          a.distance(first) < 1.05, b.distance(last) < 1.35 else { continue }
+                    #if !DUCKING_TRAIN_DIAGONAL
+                    guard Self.everydayPairs.contains(alt.text) else { continue }
+                    // A direct start is more reliable than the lift. Leave
+                    // a wider margin at the first key's shared boundary.
+                    if prev.isEmpty, a.distance(first) < 0.40, b.distance(last) < 0.48 {
+                        choice = i
+                        break
+                    }
+                    #endif
+                    let candidate = readings(alt,first,last)
+                    let input = original.features, other = candidate.features
+                    var x = [length,deviation,Double(min(60,points.count)),lead.score,alt.score-lead.score,
+                             Double(i),prev.isEmpty ? 0:1,start == first ? 1:0,end == last ? 1:0]
+                    x += input + other
+                    for j in input.indices { x.append(input[j]-other[j]) }
+                    #if DUCKING_TRAIN_DIAGONAL
+                    print("ends",lead.text,alt.text,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                    #else
+                    // A common phrase can resist an adjacent-key error.
+                    // Require extra confidence to replace a message shortcut.
+                    let advantage = original.cue-candidate.cue
+                    guard max(a.distance(first),b.distance(last)) < 1 || advantage < -2 else { continue }
+                    let threshold = (protect ? 1.6 : 1.0) + 0.20*max(0,advantage-1)
+                    let score = (language.diagonal?.score(x) ?? -.infinity)-threshold
+                    if score > margin { margin = score; choice = i }
+                    #endif
+                }
+                #if !DUCKING_TRAIN_DIAGONAL
+                if choice > 0 {
+                    var chosen = best.remove(at:choice)
+                    chosen.score = lead.score-0.15
+                    best.insert(chosen,at:0)
+                }
+                #endif
+            }
+        }
         // Estimate how well the motion distinguishes two short readings
         // before applying the local evidence for a repeated phrase.
         func comparison(_ lead:Match, _ other:Match, rank:Int) -> (features:[Double], supported:Bool) {
-            let hidden = language?.encode(previous:prev,prefix:phrasePrefix)
+            let hidden = swipeContext
             func evidence(_ hit:Match) -> [Double] {
                 let w = hit.text, keys = Layout.path(w)
                 let fit = Self.flexibleFit(trail,keys:keys)
@@ -2709,7 +2802,7 @@ private final class SwipeLanguage {
     private final class Parameters: Decodable {
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
-        let recovery, phrasing, detail, preference: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2721,7 +2814,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
-    let recovery, phrasing, detail, preference: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2753,6 +2846,7 @@ private final class SwipeLanguage {
         phrasing = p.phrasing
         detail = p.detail
         preference = p.preference
+        diagonal = p.diagonal
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

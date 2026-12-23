@@ -62,5 +62,16 @@ final class KeyboardUITests: XCTestCase {
         }
         drag(198,684,373,684,780)
         check("want to")
+        // Off-center starts and lifts near the M/N and F/G boundaries.
+        // At this width N and M are centered on 307 and 350. Release
+        // on opposite sides of the shared boundary around x = 328.
+        for (x,y,u,v,expected) in [
+            (54.0,747.0,336.0,792.0,"am"), (54,747,316,792,"an"),
+            (323,691,190,739,"if"), (323,691,208,739,"ig"),
+            (233,690,367,680,"yo")
+        ] {
+            drag(x,y,u,v,720)
+            check(expected)
+        }
     }
 }

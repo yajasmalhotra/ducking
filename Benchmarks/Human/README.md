@@ -581,3 +581,41 @@ for set in calibration sim; do
 done
 python3 Training/preference.py "$d/habits-calibration.log" "$d/habits-sim.log" --install Engine/context.txt
 ```
+
+## Two-key context and motion
+
+Build 32 compares two-letter alternatives after the ordinary swipe passes. Use the shell setup from the first section. The first set repeats the arc benchmark with shifted angles and includes Balanced activation. The next two sets use the same paths with the intended prefix and with the rival prefix. Reversed prompts deliberately include unlikely phrases. The last set converts the earlier two-letter check into timestamped input so it also exercises onset detection.
+
+```sh
+mkdir -p "$d/build31"
+git archive 62d8e18 Engine | tar -x -C "$d/build31"
+swiftc -O "$d"/build31/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/old-ends"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/new-ends"
+python3 Benchmarks/Human/two_keys.py --check --arcs > "$d/arcs.tsv"
+python3 Benchmarks/Human/two_keys.py --check > "$d/cues.tsv"
+python3 Benchmarks/Human/two_keys.py --check --reverse > "$d/reverse.tsv"
+python3 Benchmarks/Human/short.py check | python3 Benchmarks/Human/two_keys.py --convert > "$d/both.tsv"
+for set in arcs cues reverse both; do
+    (cd "$d/build31" && "$d/old-ends" --rows --top-three < "$d/$set.tsv") > "$d/old-$set.log"
+    "$d/new-ends" --rows --top-three < "$d/$set.tsv" > "$d/new-$set.log"
+    tail -2 "$d/old-$set.log"
+    tail -2 "$d/new-$set.log"
+done
+```
+
+Remove `--check` or use `short.py dev` for the development prompts. The two-key arc group in `benchmark.sh` measures the decoder alone. This timestamped version also counts rejected gestures as errors.
+
+### Reproduce the two-key comparison model
+
+Use the public training blocks in `calibration.tsv` from short swipe recognition and the CC0 English sentences used to train the word model. Only run the feature logger on public or synthetic data. It emits one comparison per nearby two-letter alternative. The training set contains 21,172 comparison rows before weighting, with 2,404 correct alternatives. Give the smaller recorded set five times the weight per row and train a 16-unit network. This step updates only the `diagonal` entry in the language resource.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+awk -F '\t' 'length($1)==2' "$d/calibration.tsv" > "$d/recorded-ends.tsv"
+python3 Training/diagonal.py --simulate "$d/english.txt" > "$d/generated-ends.tsv"
+swiftc -O -D DUCKING_TRAIN_DIAGONAL Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/train-ends"
+for set in recorded generated; do
+    (cd "$d/build31" && "$d/train-ends" --rows < "$d/$set-ends.tsv") > "$d/$set-ends.log"
+done
+python3 Training/diagonal.py --recorded "$d/recorded-ends.log" --generated "$d/generated-ends.log" --install Engine/context.txt
+```

@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 32 · Short swipes near adjacent keys
+
+On the decoder-only two-letter arc test, first choices rose from 1,432 to 1,483 of 1,500. “Am” improved from 26 to 50 of 50, “if” from 37 to 50 and “yo” from 40 to 50. “Ig” stayed at 50. These are controlled motions with a slight bow and both endpoints within half a key. Recorded swipes and drifted simulations showed smaller gains.
+
+| First choices, including activation | Build 31 | Build 32 | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: |
+| Shifted arcs, 1,500 | 1,421 | 1,473 | 52 | 0 |
+| Drift with intended prefix, 3,000 | 2,729 | 2,739 | 11 | 1 |
+| Same gestures with reversed prefixes, 3,000 | 2,127 | 2,130 | 15 | 12 |
+| Earlier neighboring-word check with timestamps, 4,200 | 3,299 | 3,311 | 18 | 6 |
+| Public development, 52,565 | 46,182 | 46,182 | 0 | 0 |
+| Public test, 48,401 | 42,347 | 42,350 | 4 | 1 |
+| Additional recorded sample, 12,628 | 10,888 | 10,888 | 1 | 1 |
+| Additional recorded sample, 11,895 | 10,425 | 10,425 | 2 | 2 |
+
+On the [FUTO test set](https://huggingface.co/datasets/futo-org/swipe.futo.org), three “to” swipes recovered from “go”. One “in” recovered from “on” and another changed to “on” incorrectly. Top-three hits rose from 44,239 to 44,240. The recorded samples and the simulated checks were reused during development. The final adjustment tightened the start radius and increased resistance to overriding a strong phrase after reviewing errors on these sets.
+
+The [two-key replay](Human/README.md#two-key-context-and-motion) deliberately makes neighboring words compete. Common phrases can still overpower the gesture, especially in the reversed controls. On the earlier check with 800 attempts per word, “ig” rose from 526 to 529 and “if” stayed at 595. Those totals include deliberately mismatched prefixes. The normal phrase set scored 141 of 200 for “ig” in both builds.
+
+The new 16-unit network adds 24,871 bytes. The decoder reuses a computation of the preceding words across ranking stages. Across three alternating optimized Mac runs per version, median p95 decoder time was 0.388 ms before and 0.386 ms after on the 3,000 normal phrase attempts. On the first 4,000 public development word gestures it was 1.717 ms before and 1.697 ms after. Both ranges overlap. These measurements use the cold-profile option of the preference replay and exclude loading, display and haptics.
+
+The signed iPhone release, simulator and Mac preview built successfully. The independent iOS host passed all 17 checks in one XCTest, including off-center “am”, “an”, “if”, “ig” and “yo” plus the same boundary stroke after “yeah” and “what”. The original test aimed “am” at x=316, inside N. The corrected check uses x=336 on M and keeps x=316 as an “an” check. Physical thumb feel remains unverified.
+
 ## Build 31 · Learning a phrase without making it compulsory
 
 Build 31 got 8,812 of 10,240 first choices correct on a fresh set of simulated motions, up from 8,788. It recovered 27 intended words and lost three. Two swipes for “the site” became “the side” and one “yeah if” became “yeah ig”. The top three included the target 9,852 times, up from 9,849.

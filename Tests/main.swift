@@ -472,6 +472,32 @@ do {
     for word in ["go","no","ok","if","of","in","so","ya","yo","it","me","we","is","us","bff","you","hit","hey","hook"] {
         expect(expanded.swipe(Layout.path(word)).first == word,"short gesture "+word)
     }
+    // Two visible key landings should survive a bowed path. Include
+    // both readings at the troublesome F/G and M/N boundaries.
+    for word in ["if","ig","am","an","yo","to"] {
+        let keys = Layout.path(word)
+        for j in 0..<10 {
+            let angle = Double(j)*2.4
+            let start = Point(keys[0].x+0.32*cos(angle),keys[0].y+0.32*sin(angle))
+            let end = Point(keys[1].x+0.45*sin(angle*1.71),keys[1].y+0.45*cos(angle*1.71))
+            let arc = (0...10).map { i -> Point in
+                let t = Double(i)/10, bend = 4*t*(1-t)
+                return Point(start.x+(end.x-start.x)*t+bend*0.22*cos(angle),
+                             start.y+(end.y-start.y)*t+bend*0.34*sin(angle))
+            }
+            expect(expanded.swipe(arc).first == word,"bowed swipe for "+word+" sample "+String(j))
+        }
+    }
+    // Offset I and a late lift between F and G, with a conversational cue.
+    let shifted = [Point(6.74788,0.76371),Point(6.69502,0.74630),Point(6.67704,0.75828),
+                   Point(6.68034,0.73253),Point(6.65947,0.79551),Point(6.66707,0.75639),
+                   Point(6.51965,0.83761),Point(6.48852,0.87403),Point(6.30979,0.96109),
+                   Point(6.06682,1.06417),Point(5.68102,1.26576),Point(5.30557,1.44411),
+                   Point(4.89289,1.62405),Point(4.65846,1.72661),Point(4.49033,1.78429),
+                   Point(4.38711,1.87922),Point(4.34676,1.92387),Point(4.32198,1.90166),
+                   Point(4.30223,1.92090),Point(4.28663,1.90394),Point(4.29273,1.91721)]
+    let message = expanded.swipe(shifted,after:"yeah",phrasePrefix:["yeah"])
+    expect(message.first == "ig" && message.contains("if"),"shorthand after a shifted start: \(message)")
     let diagonal = Predictor.sample([Point(5.74,1.64),Point(7.70,0.34)])
     let hello = expanded.swipe(diagonal)
     expect(hello.first == "hi" && !hello.contains("GPU"),"keep irrelevant initialisms out of hi alternatives")
