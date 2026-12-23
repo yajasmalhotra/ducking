@@ -59,6 +59,20 @@ final class KeyboardUITests: XCTestCase {
             drag(328,684,198,740,540)
             check(phrase)
         }
+        // Replay the identical diagonal from the I/O boundary to N.
+        for (keys,expected) in [
+            ([(198.0,684.0),(285,684),(155,684),(308,797)],"turn on"),
+            ([(394.0,740.0),(373,684),(220,740)],"log in")
+        ] {
+            for (x,y) in keys { point(x,y).tap() }
+            point(222,852).tap()
+            drag(350,684,304,797,580)
+            let result = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            result.name = "Diagonal after "+expected
+            result.lifetime = .keepAlways
+            add(result)
+            check(expected)
+        }
         // Accept the first completion after one letter. K is itself
         // a protected shortcut and must still be a usable prefix.
         for (keys,expected,choiceX) in [

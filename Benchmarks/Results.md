@@ -1,5 +1,32 @@
 # Ducking keyboard benchmarks
 
+## Build 55 · Distinguishing neighboring keys on short swipes
+
+The same diagonal from the I/O gap to N inserted “turn on” and “log in” in the independent simulator app. A separate regression test checks precise strokes for “turn in” and “log on”. Ducking also uses the turn at A to distinguish the final S and D in “has” and “had”. The new model can reorder two existing choices. It adds 4,917 bytes and was trained on 15,544 comparisons. [Training and replay instructions](Human/README.md#comparing-neighboring-keys) include the two simulation seeds.
+
+| Recorded English gestures | Attempts | First in 54 | First in 55 | Top three in both |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,849 | 46,852 | 48,620 |
+| Test | 48,401 | 43,039 | 43,041 | 44,756 |
+| First range sample | 11,222 | 10,021 | 10,021 | 10,368 |
+| Third range sample | 9,871 | 9,002 | 9,002 | 9,270 |
+
+On the repeatedly evaluated public test set, four first choices improved and two regressed. Both losses changed “has” to “had”. The overall gain is small. Top-three membership was identical across the recorded and simulated runs.
+
+| Synthetic prompts across both seeds | Attempts | First in 54 | First in 55 |
+| --- | ---: | ---: | ---: |
+| Same subject, either tense | 2,304 | 1,796 | 1,807 |
+| Usual subjects for has and had | 1,536 | 1,467 | 1,467 |
+| Usual phrases for in and on | 2,304 | 2,158 | 2,169 |
+| Competing subject for has and had | 1,536 | 648 | 662 |
+| Competing phrase for in and on | 2,304 | 1,976 | 1,969 |
+
+The last two rows reuse the motions with the other prompt. Some reversed phrases are unlikely. Others are valid alternatives. In the separate idiom replay, “come in” became “come on” once, leaving 1,725 of 2,048 first choices correct. The 5,376 modern vocabulary and 4,750 specific word cases had identical results to Build 54.
+
+Across three runs of the same 4,000 development gestures on the Mac, median decoder time was 0.723 ms in Build 54 and 0.734 ms in Build 55. The corresponding 95th percentiles were 1.955 ms and 2.026 ms. Run-to-run timings overlap. These numbers exclude touch delivery and rendering.
+
+The independent iOS simulator app passed all 31 text checks, including opening Keyboard tools during a word. In dark mode, the keyboard top edge to Q measured 52 pt in both an empty field and during completion. Only the unframed four-square tools button appeared alongside the three predictions in those captures. Both Release targets and the Mac preview passed signature checks. We have not measured this build on a physical iPhone.
+
 ## Build 54 · Recovering common words after a shifted start or lift
 
 When a short swipe misses its first or last key, the ordinary search can lose the intended word completely. Ducking now compares up to two additional common words. A likely alternative gets the third slot. Changing the insertion requires stronger evidence. The same synthetic motion now produces “just as” or “please add” depending on the previous word. Another produces “salt and” or “ask anna”.

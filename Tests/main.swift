@@ -267,7 +267,7 @@ do {
 // prefixes. A global preference for one of the spellings fails this test.
 do {
     let rows = try String(contentsOfFile:"Tests/SwipeContext.tsv",encoding:.utf8).split(separator:"\n")
-    expect(rows.count == 13,"contrasting swipe fixtures")
+    expect(rows.count == 17,"contrasting swipe fixtures")
     for row in rows {
         let f = row.split(separator:"\t").map(String.init)
         precondition(f.count == 7 && f[3] != f[5])
@@ -280,6 +280,14 @@ do {
             expect(choices.first == f[i+1],"swipe \(f[0]) row \(f[1]) expected \(f[i]) \(f[i+1]) got \(choices)")
         }
     }
+}
+// A cursor passing the boundary is ambiguous. A deliberate path to
+// the other key must still win even with a more common phrase available.
+for (prefix,word) in [("turn","in"),("log","on"),("she","had"),("it","has")] {
+    let keys = Layout.path(word)
+    let stroke = Predictor.sample(keys)
+    let options = expanded.swipe(stroke,after:prefix,phrasePrefix:[prefix])
+    expect(options.first == word,"keep precise swipe for "+prefix+" "+word+" "+String(describing:options))
 }
 // A weak recovery can be offered without changing the insertion.
 // Landing simulation, seed 642917, rows 1050 and 398.

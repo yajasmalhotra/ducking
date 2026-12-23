@@ -1416,3 +1416,44 @@ for version in before54 after54 after54 before54 before54 after54; do
     (cd "$dir" && "$d/$version" --cold < "$d/latency.tsv") | tail -1
 done
 ```
+
+## Comparing neighboring keys
+
+This experiment compares two candidates already in the top three. For “in” and “on” the N provides a reference point for how far the thumb drifted near I and O. For “has” and “had” it uses the approach through H and A to interpret the lift near S and D. The eight-unit network reads 28 motion features. Training includes “us” and “is” and “if” and “of” for more examples of lateral drift. The keyboard uses the new comparison only for the first two pairs. Exact gestures, saved words and personal swipe corrections bypass it.
+
+Use the four-column training data from [Regenerate the weights](#regenerate-the-weights), calibration gestures from [Short swipe recognition](#short-swipe-recognition) and the English sentence file from [Short swipe alternatives](#short-swipe-alternatives). The offline collector prints motion features before the replay program prints the label. Use Python 3.10 or newer with NumPy.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+repo="$PWD"
+mkdir -p "$d/base55"
+git archive f4102d3 Engine | tar -x -C "$d/base55"
+awk -F '\t' 'BEGIN{OFS="\t"} {
+    n=split($4,a," ")/2; if(n<5)next
+    t="0"; for(i=1;i<n;i++)t=t" "($3*i/(n-1))
+    print $0,t,"gesture"
+}' "$d/train.tsv" > "$d/motion.tsv"
+python3 Training/brief.py --simulate "$d/english.txt" > "$d/natural.tsv"
+python3 Training/neighbors.py --simulate "$d/english.txt" > "$d/sim55.tsv"
+swiftc -O -D DUCKING_TRAIN_NEIGHBORS Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/neighbors"
+for sample in calibration motion natural sim55; do
+    awk -F '\t' '$1~/^(has|had|in|on|us|is|if|of)$/' "$d/$sample.tsv" |
+        "$d/neighbors" --cold --rows > "$d/$sample-55.log"
+done
+python3 Training/neighbors.py --fit "$d/fit55.txt" "$d/calibration-55.log" "$d/motion-55.log" "$d/natural-55.log" "$d/sim55-55.log"
+cmp "$d/fit55.txt" Engine/context.txt
+```
+
+The generator fixes the phrases before drawing each path. It tests both tenses with the same subjects. For the other groups it repeats each gesture after the competing prefix. These reversed examples stress the cost of relying on the prefix. Some combinations are intentionally unnatural. Both seeds informed development. The four new rows in `Tests/SwipeContext.tsv` use one-based row numbers from pairs, unseen and [repeatbrief](#short-swipes-with-a-shifted-start-or-lift).
+
+```sh
+(cd "$d/base55" && swiftc -O Engine/*.swift "$repo/Benchmarks/Human/Preference.swift" -o "$d/before55")
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/after55"
+python3 Benchmarks/Human/neighbors.py > "$d/pairs.tsv"
+python3 Benchmarks/Human/neighbors.py --seed 634311 > "$d/unseen.tsv"
+for sample in pairs unseen; do
+    (cd "$d/base55" && "$d/before55" --cold --rows < "$d/$sample.tsv") > "$d/before-$sample"
+    "$d/after55" --cold --rows < "$d/$sample.tsv" > "$d/after-$sample"
+    python3 Benchmarks/Human/neighbors.py --compare "$d/$sample.tsv" "$d/before-$sample" "$d/after-$sample"
+done
+```

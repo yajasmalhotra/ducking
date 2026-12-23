@@ -2729,6 +2729,36 @@ final class Predictor {
             }
             #endif
         }
+        // Both words must already be on the bar. Personal corrections
+        // and habitual spellings take precedence over the comparison.
+        #if DUCKING_TRAIN_NEIGHBORS
+        let checkNeighbors = true
+        #else
+        let checkNeighbors = language?.neighbors != nil
+        #endif
+        if checkNeighbors, preferCommon, !exact, points.count >= 5, learned.isEmpty,
+           let lead = best.first, let pair = NeighborSwipe(lead.text), let language,
+           let i = best.prefix(3).firstIndex(where:{ $0.text == pair.other }),
+           personal[lead.text] == nil, personal[pair.other] == nil,
+           habits?.frequent(lead.text) != true, habits?.frequent(pair.other) != true {
+            let x = pair.features(points,length:length,deviation:deviation)
+            #if DUCKING_TRAIN_NEIGHBORS
+            print("neighbors",lead.text,pair.other,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+            #else
+            func cues(_ word:String) -> NeighborSwipe.Cues {
+                let phrase = swipeContext.flatMap { language.evidence(word,after:$0) } ?? 0
+                return .init(phrase:min(6,max(-6,phrase)),association:language.classLift(word,after:prev),
+                             chat:chat[word] ?? 0)
+            }
+            if let decision = language.neighbors,
+               pair.replace(x,using:decision,previous:prev,before:phrasePrefix.dropLast().last,
+                            lead:cues(lead.text),alternative:cues(pair.other),gap:best[i].score-lead.score) {
+                var hit = best.remove(at:i)
+                hit.score = lead.score-0.1
+                best.insert(hit,at:0)
+            }
+            #endif
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -4533,6 +4563,99 @@ private struct SwipeFluency: Decodable {
     }
 }
 
+// Compare the left and right keys in a fixed order, independent of the
+// decoder's initial preference. For the tense pair the thumb turns at A.
+// For the two-key pairs, use the shared final key to estimate lateral bias.
+private struct NeighborSwipe {
+    let left, right: String
+    let isLeft: Bool
+    var other:String { isLeft ? right : left }
+    init?(_ word:String) {
+        switch word {
+        case "has","had": (left,right) = ("has","had")
+        case "in","on": (left,right) = ("in","on")
+        #if DUCKING_TRAIN_NEIGHBORS
+        // Additional examples of horizontal drift at the starting key.
+        case "us","is": (left,right) = ("us","is")
+        case "if","of": (left,right) = ("if","of")
+        #endif
+        default: return nil
+        }
+        isLeft = word == left
+    }
+
+    func features(_ points:[Point],length:Double,deviation:Double) -> [Double] {
+        let turn = left == "has"
+        let keys = Layout.path(left)
+        let shared = turn ? keys[0] : keys[1]
+        let boundary = turn ? keys[2] : keys[0]
+        let end = points.count-1
+        let p = points[turn ? end : 0], q = points[turn ? 0 : end]
+        let dx = p.x-boundary.x-0.5, dy = p.y-boundary.y
+        let bias = q.x-shared.x
+        let k = turn ? points.indices.min(by:{ points[$0].x < points[$1].x })! : end
+        let pivot = points[k]
+        let offset = pivot.x-(turn ? keys[1].x : shared.x)
+        let count = Double(end)
+        var values = [turn ? 1.0:0.0,left == "in" ? 1:0,left == "us" ? 1:0,left == "if" ? 1:0,
+                      dx,dy,bias,q.y-shared.y,dx-bias,dx-offset,offset,pivot.y-shared.y,
+                      Double(k)/count,log(count),abs(dx),abs(dy)]
+        for step in [1,2,max(1,end/6),max(1,end/3)] {
+            let near = points[turn ? end-step : step]
+            values += [near.x-p.x,near.y-p.y]
+        }
+        var dwell = 0.0, stretch = 0.0
+        for j in 0...end/2 {
+            let here = points[turn ? end-j : j]
+            dwell += max(0,1-p.distance(here)/0.5)
+            stretch = max(stretch,here.x-p.x)
+        }
+        values += [dwell/count,stretch,length,deviation]
+        return values
+    }
+
+    struct Cues {
+        let phrase, association, chat:Double
+    }
+
+    func replace(_ x:[Double],using model:SwipeDecision,previous:String,before:String?,
+                 lead:Cues,alternative:Cues,gap:Double) -> Bool {
+        let direction = isLeft ? 1.0 : -1.0
+        let score = model.score(x)
+        guard score.isFinite else { return false }
+        let movement = direction*score, crossing = direction*x[4]
+        if left == "has" {
+            // Keep agreement and explicit tense cues. When both tenses
+            // fit, measure the return from A as well as the lift itself.
+            let modifiers = ["both","all","also","already","just","still","ever","never","really","always"]
+            let subject = modifiers.contains(previous) ? before ?? previous : previous
+            guard lead.chat <= 0.8, !subject.isEmpty, !["we","i","you","they"].contains(subject),
+                  !["already","recently","just","ever","never","now","still","always"].contains(subject),
+                  alternative.association >= -0.25 || alternative.association >= lead.association else { return false }
+            if max(lead.association,alternative.association) < 0.4 { return movement > 1.8 }
+            let relative = direction*x[9]
+            if lead.phrase-alternative.phrase > 1 || lead.chat > 0.55 {
+                return movement > 1.5 && crossing > 0.14 && relative > 0.2
+            }
+            return movement > 1 && crossing > 0.05 && relative > 0.1 && crossing < 0.78
+        }
+        // For a particle such as "turn on", a familiar phrase can
+        // break a tie at I/O. A clear landing still takes precedence.
+        guard lead.chat <= 0.3, crossing > -0.2 else { return false }
+        if alternative.chat > 0.6 {
+            // Both "log in" and "log on" occur frequently. Only use
+            // the phrase cue in the narrow band where the motions tie.
+            if min(lead.association,alternative.association) > 1.4 {
+                return movement > -0.4 && crossing > -0.08
+            }
+            return movement > -1.2
+        }
+        if alternative.association > 1.4, alternative.association-lead.association > 1,
+           alternative.phrase-lead.phrase > 0.4 { return movement > -0.3 }
+        return movement > 1.1 && lead.association <= 0.5 && lead.phrase <= 0.5 && gap < 2.8
+    }
+}
+
 private struct SwipeDecision: Decodable {
     let weights: [[Double]]
     let bias: Double
@@ -4899,7 +5022,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -4915,7 +5038,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -4963,6 +5086,7 @@ private final class SwipeLanguage {
         finish = p.finish
         priority = p.priority
         drift = p.drift
+        neighbors = p.neighbors
         fluency = p.fluency
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
