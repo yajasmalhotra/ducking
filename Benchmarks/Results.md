@@ -1,5 +1,24 @@
 # Ducking keyboard benchmarks
 
+## Build 69 · Off-center short swipes
+
+The same imprecise swipe can now give “bread and” or “ask anne”. Ducking compares up to two nearby common words with the original leader. The model measures how closely the shape matches after subtracting the average offset. It also checks the unadjusted path, motion, word frequency and preceding phrase. A strongly conflicting motion keeps the challenger out of first place. The original leader stays on the bar when the new model promotes an alternative.
+
+The [paired replay](Human/README.md#off-center-short-swipes) compares Build 68 with Build 69 on the same gestures with Balanced activation and no personal history. First choices ignore case. The last two columns count cases with a correct word anywhere in the bar.
+
+| Input | Attempts | First before | First after | Fixed | Lost | Top 3 before | Top 3 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Recorded development | 52,565 | 46,857 | 46,868 | 11 | 0 | 48,621 | 48,636 |
+| Recorded test | 48,401 | 42,990 | 43,011 | 22 | 1 | 44,732 | 44,751 |
+| Simulated pairs, additional seed | 4,320 | 3,756 | 3,757 | 1 | 0 | 4,149 | 4,149 |
+| Off-center pairs, additional seed | 4,320 | 3,307 | 3,312 | 5 | 0 | 3,725 | 3,732 |
+| Messaging checks | 4,200 | 3,274 | 3,274 | 0 | 0 | 3,951 | 3,951 |
+| Modern vocabulary | 5,376 | 4,611 | 4,611 | 0 | 0 | 5,010 | 5,010 |
+
+The recorded test gained 21 first choices overall, about 0.043 percentage points. “See tmr” became the intended “see the” in one recording. In another, “have found new” became “have found me” with “new” still second. Both recorded splits have been replayed during development. Neither contributed examples to the fitted weights. The additional simulated seeds were run after freezing the decision rules. On the wide set eight targets entered the bar and one dropped out (“time for”). The messaging and modern vocabulary checks were used during development.
+
+The new weights add 12,733 bytes. In three alternating optimized Mac replays of 4,320 off-center gestures (seed 4097129), median process CPU time per attempt went from 0.611 to 0.634 ms. Median peak process footprint was 24.4 MB before and 24.1 MB after. These include loading and printing and can vary with other builds on the Mac. They do not measure iPhone keyboard latency.
+
 ## Build 68 · Swiping into a sentence
 
 In an independent iOS text field the same T-to-O swipe inserted “too” between “go” and “far” and “to” between “go” and “work”. Ducking uses its existing local phrase model and spelling tables, which usually need to wait for the next word. During an insertion the next word is already available. Only short alternatives or spellings with indistinguishable paths can move ahead. The original reading stays on the bar.

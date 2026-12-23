@@ -442,7 +442,7 @@ do {
 // prefixes. A global preference for one of the spellings fails this test.
 do {
     let rows = try String(contentsOfFile:"Tests/SwipeContext.tsv",encoding:.utf8).split(separator:"\n")
-    expect(rows.count == 17,"contrasting swipe fixtures")
+    expect(rows.count == 22,"contrasting swipe fixtures")
     for row in rows {
         let f = row.split(separator:"\t").map(String.init)
         precondition(f.count == 7 && f[3] != f[5])
@@ -452,6 +452,9 @@ do {
         for i in [2,4] {
             let prefix = f[i].split(separator:" ").map(String.init)
             let choices = expanded.swipe(path,after:prefix.last!,phrasePrefix:prefix)
+            if f[0] == "wide69", i == 2 {
+                expect(choices.count == 3 && choices.contains(f[5]),"keep the other reading accessible for "+f[2])
+            }
             expect(choices.first == f[i+1],"swipe \(f[0]) row \(f[1]) expected \(f[i]) \(f[i+1]) got \(choices)")
         }
     }

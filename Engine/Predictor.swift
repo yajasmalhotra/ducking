@@ -2930,6 +2930,135 @@ final class Predictor {
             best.removeAll { $0.text == form }
             best.insert((form,lead.score-0.12,lead.prior),at:0)
         }
+        // The endpoint buckets can miss a common word when a thumb
+        // carries past a key. Recheck up to two short shapes, including
+        // readings outside the three displayed candidates.
+        #if DUCKING_TRAIN_COMMON
+        func checkCommon(_ word:String) -> Bool { true }
+        #else
+        func checkCommon(_ word:String) -> Bool {
+            guard language?.shortChoice != nil else { return false }
+            if word == "if", ["cool","fine","okay","ok","alright","great","nice","works","good"].contains(prev) {
+                return false
+            }
+            guard word.utf8.count <= 5, (chat[word] ?? 0) <= 0.2, (context?[word] ?? 0) <= 4,
+                  word != "idc", word != "ik",
+                  !(word == "if" && Self.conditionalCues.contains(prev)),
+                  !prev.isEmpty || (word.utf8.count >= 3 && (spoken[word] ?? 0) < 2),
+                  (language?.classLift(word,after:prev) ?? 0) <= 0.5 else { return false }
+            return (swipeContext.flatMap { language?.evidence(word,after:$0) } ?? 0) <= 1.45
+        }
+        #endif
+        if preferCommon, !exact, !recovered, learned.isEmpty, best.count >= 3,
+           points.count >= 5, length < 16, let language, let lead = best.first,
+           (2...5).contains(lead.text.utf8.count), personal[lead.text] == nil,
+           !Self.frequentMessages.contains(lead.text),
+           !Self.deliberateOnly.contains(lead.text), habits?.frequent(lead.text) != true,
+           (chat[lead.text] ?? 0) < 0.6,
+           (terms[lead.text] == nil || Self.shorthand.contains(lead.text)), checkCommon(lead.text) {
+            var choices = [(word:String, cost:Double, path:[Point])]()
+            lazy var originalPath = VisitRanker.path(lead.text)
+            for item in shortPaths {
+                let word = item.word
+                guard word.utf8.count <= 3, word != lead.text, word != "hi",
+                      a.distance(item.path[0]) <= 1.85, b.distance(item.path[23]) <= 1.85,
+                      personal[word] == nil else { continue }
+                var cost = 0.0
+                for j in stride(from:0,to:24,by:3) { cost += trail[j].distance(item.path[j]) }
+                guard cost < 9 else { continue }
+                cost -= 0.28*(spoken[word] ?? 0)
+                if choices.count == 2 && cost >= choices[1].cost { continue }
+                if VisitRanker.path(word) == originalPath { continue }
+                if let first = choices.first, cost < first.cost { choices.insert((word,cost,item.path),at:0) }
+                else if choices.count < 2 { choices.append((word,cost,item.path)) }
+                else { choices[1] = (word,cost,item.path) }
+                if choices.count > 2 { choices.removeLast() }
+            }
+            // A consistent offset across the stroke is different from
+            // missing a turn. Measure the shape after removing that offset.
+            func evidence(_ word:String, path:[Point]) -> [Double] {
+                let keys = Layout.path(word)
+                var dx = 0.0, dy = 0.0, squared = 0.0
+                for i in 0..<24 {
+                    let x = trail[i].x-path[i].x, y = trail[i].y-path[i].y
+                    dx += x
+                    dy += y
+                    squared += x*x+y*y
+                }
+                dx /= 24
+                dy /= 24
+                let shift = dx*dx+dy*dy
+                let variance = max(0,squared/24-shift)
+                let fit = Self.flexibleFit(trail,keys:keys)
+                let phrase = swipeContext.flatMap { language.evidence(word,after:$0) } ?? 0
+                let x = a.x-path[0].x, y = a.y-path[0].y
+                let u = b.x-path[23].x, v = b.y-path[23].y
+                return [Double(keys.count),fit,shift.squareRoot(),variance.squareRoot(),
+                        hypot(x,y),hypot(u,v),hypot(u-x,v-y),
+                        max(-36,sequenceReading?.likelihood(word) ?? -36),
+                        max(-36,temporalReading?.likelihood(word) ?? -36),
+                        min(6,max(-6,phrase)),language.classLift(word,after:prev),
+                        context?[word] ?? 0,chat[word] ?? 0,spoken[word] ?? 0,
+                        language.candidates[word] ?? -12]
+            }
+            lazy var original = evidence(lead.text,path:Self.sample(Layout.path(lead.text)))
+            #if !DUCKING_TRAIN_COMMON
+            var winner:Match?, margin = -1.35, promote = false
+            #endif
+            for item in choices {
+                let word = item.word
+                let rank = best.firstIndex { $0.text == word }
+                let gap = rank.map { min(4,best[$0].score-lead.score) } ?? 4
+                let alternate = evidence(word,path:item.path)
+                var x = [length,deviation,Double(points.count),lead.score,gap,Double(rank ?? 18),
+                         item.cost,Self.shorthand.contains(lead.text) ? 1:0,prev.isEmpty ? 1:0,
+                         lead.text.first == word.first ? 1:0,lead.text.last == word.last ? 1:0]
+                x += original + alternate
+                x += zip(alternate,original).map(-)
+                #if DUCKING_TRAIN_COMMON
+                print("compare",lead.text,word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                guard let model = language.shortChoice else { break }
+                let score = model.score(x)
+                guard score > margin else { continue }
+                margin = score
+                winner = nil
+                // Require a real phrase advantage between common words.
+                // An implausible reading such as a stray acronym can also
+                // lose to agreement between the path and frequency models.
+                let fit = 1, local = 7, temporal = 8, phrase = 9, association = 10, frequency = 13, prior = 14
+                let motion = max(alternate[local]-original[local],alternate[temporal]-original[temporal])
+                let contextual = alternate[phrase] > 1 && alternate[phrase]-original[phrase] > 1
+                    && alternate[association] >= 0
+                let rare = original[frequency] < 2 && original[prior] <= -9 && alternate[frequency] >= 5
+                let recover = rare && motion > 5 && alternate[phrase] >= 0 && alternate[association] >= 0
+                    && word.utf8.count == 3 && lead.text.utf8.count >= 3
+                if Self.shorthand.contains(lead.text), !recover && !(contextual && motion > -0.5) { continue }
+                if lead.text.utf8.count == 2 && (!contextual || score < 0.1 || alternate[fit]-original[fit] > 1.5) { continue }
+                // Keep an endpoint recovery as an alternative when both
+                // sequence models strongly favor the original gesture.
+                promote = motion >= -3 && !prev.isEmpty && ((score > 0.25 && (contextual ||
+                    (rare && alternate[phrase] > -0.5 && motion >= -2 && alternate[association] >= 0)))
+                    || (recover && score > -0.7))
+                if !promote {
+                    guard (rank ?? 18) >= 3, contextual || recover ||
+                          (rare && alternate[phrase] >= -0.25 && motion > 0) ||
+                          (score > 0 && alternate[phrase] > 0.5) else { continue }
+                }
+                let third = best[2]
+                if (rank ?? 18) >= 3 && (personal[third.text] != nil || habits?.frequent(third.text) == true ||
+                    Self.frequentMessages.contains(third.text) || third.text == "idc" || third.text == "ik" ||
+                    (chat[third.text] ?? 0) > 0 || (!promote && third.score-lead.score < 0.75)) { continue }
+                winner = (word,promote ? lead.score-0.12 : third.score,0)
+                #endif
+            }
+            #if !DUCKING_TRAIN_COMMON
+            if let hit = winner {
+                best.removeAll { $0.text == hit.text }
+                best.insert(hit,at:promote ? 0:2)
+            }
+            #endif
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -5280,7 +5409,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -5296,7 +5425,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -5345,6 +5474,7 @@ private final class SwipeLanguage {
         priority = p.priority
         drift = p.drift
         neighbors = p.neighbors
+        shortChoice = p.shortChoice
         fluency = p.fluency
         roles = p.roles
         doubles = (p.doubles ?? [:]).filter { key, pair in

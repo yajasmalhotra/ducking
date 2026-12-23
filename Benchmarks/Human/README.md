@@ -1611,3 +1611,37 @@ done
 ```
 
 For the original synthetic runs omit `--check` and change `--transfer` to `--challenge`. The two versions of each apostrophe pair share one motion. For recorded data the next prompt must confirm the preceding context, including the target. The swipes are real, the cursor placements are simulated and the supplied words are lowercased. A missing prefix can represent a fresh sentence or an unavailable part of the prompt. No next word is supplied during a normal end-of-message swipe.
+
+## Off-center short swipes
+
+Use the prepared public training split, the CC0 English text and the development and test files above. The Swift exporter uses the existing recognizers and prints comparison features before the final short-word decision. The training script fits a ten-unit hidden layer on 88,763 comparisons, including 1,151 where the nearby candidate was correct. Only comparisons with a correct answer on one side contribute. The training set includes shifted public training gestures, simulated phrases, names and intentional shorthand. No device history is used.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1
+swiftc -O -j 2 -D DUCKING_TRAIN_COMMON Engine/*.swift Benchmarks/Human/Short.swift -o "$d/export"
+awk -F '\t' 'length($1)<=6' "$d/train.tsv" | "$d/export" | gzip -1 > "$d/train.gz"
+python3 Training/short_choice.py --simulate "$d/english.txt" | "$d/export" | gzip -1 > "$d/sim.gz"
+python3 Training/short_choice.py --shifted < "$d/train.tsv" | "$d/export" | gzip -1 > "$d/shift.gz"
+python3 Training/short_choice.py --fit "$d/context.txt" "$d/train.gz" "$d/sim.gz" "$d/shift.gz"
+cmp "$d/context.txt" Engine/context.txt
+```
+
+For a paired comparison, run each binary with its own Engine directory. Count a first-choice hit when the first space-separated word in column three equals the target in column one. For top three, count any exact match in column three. Rejected gestures stay in the denominator. Use the same comparison for the prepared dev and test TSVs. The paired script varies speed, noise and corners in 30 pairs of phrases. Wide runs add a shared offset and a change of direction near lift. The numbers below are the final additional seeds. Earlier development runs used 623712 and 3927628 for standard motion, 746723 and 4097129 for wide motion. Five regression paths in Tests/SwipeContext.tsv use zero-based indices from seed 746723.
+
+```sh
+mkdir -p "$d/old"
+git archive 87375e1 Engine | tar -xf - -C "$d/old"
+swiftc -O -j 2 "$d"/old/Engine/*.swift Benchmarks/Human/Short.swift -o "$d/before"
+swiftc -O -j 2 Engine/*.swift Benchmarks/Human/Short.swift -o "$d/after"
+python3 Benchmarks/Human/short_choice.py --seed 27188220 > "$d/regular.tsv"
+python3 Benchmarks/Human/short_choice.py --wide --seed 27699412 > "$d/wide.tsv"
+python3 Benchmarks/Human/short.py check > "$d/messages-check.tsv"
+python3 Benchmarks/Human/modern.py > "$d/current.tsv"
+for group in dev test regular wide messages-check current; do
+    (cd "$d/old" && "$d/before" < "$d/$group.tsv") > "$d/$group.before"
+    "$d/after" < "$d/$group.tsv" > "$d/$group.after"
+    for version in before after; do
+        awk -F '\t' '{n=split($3,a," "); first+=($1==a[1]); for(i=1;i<=n;i++) if($1==a[i]) {bar++;break}} END {print FILENAME,NR,first,bar}' "$d/$group.$version"
+    done
+done
+```
