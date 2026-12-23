@@ -10,6 +10,15 @@ The extension uses UIKit’s keyboard-style input view, translucent keycaps, Swi
 - Start a swipe just to the F side of the F/G boundary, continue through O to D, then swipe morning. If Food wins narrowly and Good is an alternative, look for Good morning in the first suggestion slot. Tap to accept both words. Clear gestures should outweigh the phrase prior.
 - Use the delete key immediately after committing a swipe to undo the word. Suggestions append a space.
 
+## Editing and personalization
+
+- Hold Space until the key labels fade, then slide horizontally to move the insertion point. Drag Delete left for whole words and tap the undo arrow to restore the drag. Holding Delete in place repeats and accelerates. Double-tap Space after a word for a period.
+- Hold a letter for accents, numbers and punctuation. Slide over the menu to select an alternate and release. Email and URL fields have dedicated shortcuts and suppress automatic edits. Number and decimal pads use a separate layout when the host permits an extension.
+- Open **Personalize keyboard** in Ducking, or **Options → Personalize keyboard** in the Mac preview. Toggle previews, double-space periods and iPhone haptics. Add a personal word to protect it from automatic changes. Tap a suggestion to use its saved casing. Swipe indexing supports words of two or more English letters.
+- Tap **Calibrate touch** and type the highlighted letters without spaces. Cancel to keep the old profile or apply to replace it. The keyboard reads the new profile on its next appearance, once per calibration, so subsequent learning survives reopening. Clearing calibration also resets the adaptive profile.
+- Saved words and the initial calibration are stored locally in the shared App Group. The extension reads those settings without Full Access. Full Access is optional and can be tried if the system suppresses haptic feedback. It also grants network and shared-container write capabilities, as described in [Apple’s keyboard documentation](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard). Ducking has no network client.
+- On supported devices with [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) available, tap the wand to review the last sentence, up to 90 characters. Scroll the proposed text and tap the checkmark to apply it or the X to dismiss. Typing or moving the cursor cancels review. Large changes and changes to protected words, acronyms or numbers are discarded. The model can make mistakes. Ordinary typing and swipe never wait for generation.
+
 ## Touch learning and corrections
 
 - Ducking learns from recognized words, equal-length suggestions you choose and same-length corrections you continue typing after. It stores aggregate tap offsets and counts by key, side, speed and movement direction. Adjustments are capped at 24% of a key unit. Tap coordinates are transient. The keyboard estimates keyboard side from coordinates and cannot identify the physical thumb.
@@ -39,13 +48,13 @@ The Mac preview offers dictation in the sample field only. It has no shared keyb
 
 ## iPhone setup
 
-Open Ducking.xcodeproj with Xcode 26 or newer. Enable the same App Group for both targets. If you change the group identifier, update Ducking.entitlements and Shared/Transfer.swift together. Choose your team for both targets and set unique identifiers, keeping the keyboard identifier prefixed by the app identifier followed by a dot. Run Ducking on your iPhone. Follow the app’s Settings instructions and switch with the globe. Full Access is disabled. Use the host app’s Paste menu and system password AutoFill. Apps can block extensions. Test secure fields, clipboard managers, keyboard switching and credential providers on hardware before relying on them.
+Open Ducking.xcodeproj with Xcode 26 or newer. Enable the same App Group for both targets. If you change the group identifier, update Ducking.entitlements, Shared/Transfer.swift and Engine/Personal.swift together. Choose your team for both targets and set unique identifiers, keeping the keyboard identifier prefixed by the app identifier followed by a dot. Run Ducking on your iPhone. Follow the app’s Settings instructions and switch with the globe. Leave Full Access off to start. Use the host app’s Paste menu and system password AutoFill. Apps can block extensions. Test secure fields, clipboard managers, keyboard switching and credential providers on hardware before relying on them.
 
 ## Development
 
 Run `bash test.sh` on macOS for synthetic paths, completion, editing and contextual repair tests. Run `bash build-preview.sh` with a macOS 26 SDK or later and open Ducking Preview.app on macOS 26 or later. The iOS build requires Xcode and an iOS SDK. This is an unsigned development project, without distribution assets.
 
-Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War and Peace in [Peter Norvig’s big.txt](https://norvig.com/big.txt), plus heavily weighted sample phrases in training.txt. Rebuild with `python3 train.py /path/to/big.txt`. The model uses word counts, adjacent word counts, edit distance and sampled gesture geometry. It has no generative model or network service. The demo phrase is in training data. The tests are regression checks, not an accuracy estimate. Expect gaps with names, slang, fast overlapping taps, unusual punctuation, and languages other than English.
+Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War and Peace in [Peter Norvig’s big.txt](https://norvig.com/big.txt), plus heavily weighted sample phrases in training.txt. Rebuild with `python3 train.py /path/to/big.txt`. The model uses word counts, adjacent word counts, edit distance and sampled gesture geometry. The separate sentence review feature uses Apple Foundation Models only on request. The demo phrase is in training data. The tests measure regression cases. Real-world accuracy needs separate measurement. Expect gaps with names, slang, fast overlapping taps, unusual punctuation, and languages other than English.
 
 ## Reproducible checks
 
@@ -62,3 +71,5 @@ The GitHub iOS release check builds an unsigned archive. It does not upload anyt
 For an internal beta, sign in to Xcode with an Apple Developer Program team, register both identifiers and the shared App Group, and create the Ducking record in App Store Connect. On the signing Mac, set TEAM_ID and BUILD_NUMBER to the team identifier and next unused build number, then run `bash scripts/testflight.sh`. This runs the local tests and uploads an internal-only build with automatic signing. It does not invite testers or submit for public release.
 
 Test the keyboard in Notes and Messages with Full Access off. Check swipe alternatives, quick typing, acronym preservation, delete-to-undo, and dictation from the system microphone. Verify the optional voice draft handoff and expiration separately.
+
+Test a two-thumb rollover, a hold on E and a hold on P at the screen edge, Space tracking in both directions, Delete drag followed by undo, and accelerated Delete interrupted by changing apps. Check haptic timing and preview clipping in portrait and landscape. Confirm dictionary and calibration changes after switching keyboards. Try an email address, decimal input and a field with autocorrection disabled. If review is available, switch fields during generation and check that no stale edit appears.

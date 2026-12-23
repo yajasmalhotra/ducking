@@ -1,5 +1,6 @@
 #!/bin/bash
 set -eu
+export MACOSX_DEPLOYMENT_TARGET=26.0
 cd "$(dirname "$0")"
 root=$PWD
 temp=$(mktemp -d)

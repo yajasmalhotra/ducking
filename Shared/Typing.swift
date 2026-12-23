@@ -6,6 +6,17 @@ final class Typing: ObservableObject {
     @Published var shift = true
     @Published var symbols = false
     @Published var alternate = false
+    @Published private(set) var preferences = Preferences()
+    @Published var field: Field = .normal
+    @Published var returnLabel = "return"
+    @Published private(set) var review: String?
+    @Published private(set) var reviewing = false
+    @Published private(set) var reviewError = false
+    private var request: Task<Void,Never>?
+    private var personal = [String:String]()
+    private var completions = [String:String]()
+    private var lastSpace = -Double.infinity
+    var move: (Int) -> Void = { _ in }
     var context: () -> String? = { nil }
     var insert: (String) -> Void = { _ in }
     var erase: () -> Void = {}
@@ -57,10 +68,38 @@ final class Typing: ObservableObject {
             guard let url, let data = try? String(contentsOf:url,encoding:.utf8) else { return }
             let predictor = Predictor(data,directory:url.deletingLastPathComponent())
             DispatchQueue.main.async { [weak self] in
+                predictor.setPersonal(self?.preferences.words ?? [])
                 self?.model = predictor
                 self?.refresh()
             }
         }
+    }
+    private static func normalized(_ word:String) -> String {
+        word.lowercased().replacingOccurrences(of:"’",with:"'")
+    }
+    func apply(_ settings:Preferences) {
+        if let id = settings.calibrationID, defaults?.string(forKey:storageKey+".seed") != id.uuidString {
+            profile = settings.calibration ?? TouchProfile()
+            if let data = try? JSONEncoder().encode(profile) {
+                defaults?.set(data,forKey:storageKey)
+                defaults?.set(id.uuidString,forKey:storageKey+".seed")
+            }
+        }
+        preferences = settings
+        personal.removeAll()
+        completions.removeAll()
+        for word in settings.words.reversed() {
+            let token = Self.normalized(word)
+            personal[token] = word
+            var prefix = ""
+            for letter in token {
+                prefix.append(letter)
+                completions[prefix] = word
+            }
+        }
+        model?.setPersonal(settings.words)
+        endSession()
+        refresh()
     }
     func resetPreferences() {
         memory.clear()
@@ -88,6 +127,8 @@ final class Typing: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
+        cancelReview()
+        lastSpace = -.infinity
         capsLock = false
         previousTime = -.infinity
         snapshot = nil
@@ -118,6 +159,7 @@ final class Typing: ObservableObject {
     }
     private func format(_ word: String, upper: Bool) -> String {
         if capsLock { return word.uppercased() }
+        if let saved = personal[Self.normalized(word)] { return saved }
         if Predictor.protectedCase(word) && word.contains(where:{ $0.isUppercase }) { return word }
         if upper || word == "i" || word.hasPrefix("i'") {
             return word.prefix(1).uppercased() + word.dropFirst()
@@ -128,7 +170,8 @@ final class Typing: ObservableObject {
         let current = context()
         if external && snapshot == current && predictions == lastPredictions { return }
         lastPredictions = predictions
-        if external { resetWord() }
+        cancelReview()
+        if external { resetWord(); lastSpace = -.infinity }
         phrase = nil
         snapshot = current
         committed = false
@@ -141,6 +184,21 @@ final class Typing: ObservableObject {
         let (prev,partial) = tokens(text)
         replacing = partial
         guard predictions, current != nil else { options = []; return }
+        if !personal.isEmpty {
+            let token = String(text.reversed().prefix { $0.isLetter || $0.isNumber || "'’".contains($0) }.reversed())
+            let prefix = Self.normalized(token)
+            if !prefix.isEmpty, let match = personal[prefix] ?? completions[prefix] {
+                replacing = token
+                options = [capsLock ? match.uppercased() : match]
+                if partial == token && personal[prefix] == nil && !Predictor.protectedCase(partial) {
+                    let alternatives = model?.suggest(partial,after:prev) ?? []
+                    options += alternatives.filter { $0.lowercased() != match.lowercased() }.prefix(2).map {
+                        format($0,upper:partial.first?.isUppercase ?? shift)
+                    }
+                }
+                return
+            }
+        }
         if Predictor.protectedCase(partial) { options = [partial]; return }
         options = model?.suggest(partial,after:prev).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
@@ -155,17 +213,31 @@ final class Typing: ObservableObject {
         recent = separator == " " ? window : []
         var candidate = model.phraseSuggestion(window)
         if let split, let raw = window.last { candidate = (raw,split) }
-        guard let candidate, !memory.contains(candidate.original,candidate.replacement) else { return }
+        guard let candidate,
+              !candidate.original.split(separator:" ").contains(where:{ personal[Self.normalized(String($0))] != nil }),
+              !memory.contains(candidate.original,candidate.replacement) else { return }
         phrase = (candidate.replacement,candidate.original,separator)
         options = candidate.replacement.count > 12 ? [candidate.replacement] : [candidate.replacement]+Array(options.prefix(2))
     }
     private func proposal(_ word:String, previous:String) -> String? {
-        guard let model, !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        guard let model, personal[Self.normalized(word)] == nil, !skipCorrection, !Predictor.protectedCase(word) else { return nil }
         if let split = model.splitRun(word) { return split }
         return model.correction(word,after:previous,taps:taps,profile:profile)
     }
     func tap(_ raw: String, at point: Point? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
         shiftTime = -.infinity
+        if raw == " ", preferences.doubleSpace, !field.literal, now >= lastSpace, now-lastSpace < 0.34,
+           let text = context(), text == snapshot, text.last == " ", let end = text.dropLast().last,
+           end.isLetter || end.isNumber || ")]’”".contains(end), canReplace() {
+            lastSpace = -.infinity
+            erase()
+            insert(". ")
+            resetWord()
+            refresh()
+            undo = (" ",". ","","")
+            return
+        }
+        lastSpace = raw == " " ? now : -.infinity
         if context() != snapshot { resetWord() }
         if let confirmation, predictions { record(confirmation.taps,word:confirmation.word) }
         confirmation = nil
@@ -180,7 +252,7 @@ final class Typing: ObservableObject {
         // model even sees it. Only repair this session's own verified suffix.
         if raw.count == 1, raw.first?.isLetter == true, literalKeys.count < 32 {
             literalKeys += shift && !symbols ? raw.uppercased() : raw
-            if predictions && literalKeys.count > 1 && Predictor.shorthand.contains(literalKeys.lowercased()) {
+            if predictions && (personal[literalKeys.lowercased()] != nil || (literalKeys.count > 1 && Predictor.shorthand.contains(literalKeys.lowercased()))) {
                 key = raw
                 let prefix = String(literalKeys.dropLast())
                 if typed != prefix, typed.count == prefix.count, let text = context(),
@@ -215,7 +287,7 @@ final class Typing: ObservableObject {
                 let clean = prefix.last.map { $0.isWhitespace || $0 == "(" } ?? true
                 if clean && partial == typed && !Predictor.protectedCase(typed) {
                     if key != "\n" { history = recent+[typed] }
-                    let recognized = model.recognizes(typed)
+                    let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
                     if recognized { learn(typed) }
                     if let next = proposal(typed,previous:previous),
                        !memory.contains(typed,next), context() == before {
@@ -250,16 +322,44 @@ final class Typing: ObservableObject {
         refresh()
         if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
     }
-    func backspace() {
-        if let old = undo, context() == snapshot, snapshot?.hasSuffix(old.replacement) == true, canReplace() {
-            memory.remember(old.from,old.edit)
-            for _ in old.replacement { erase() }
-            insert(old.original)
-            resetWord()
-            skipCorrection = true
-            refresh()
-            return
+    func moveCursor(_ delta:Int) {
+        guard delta != 0 else { return }
+        endSession()
+        move(delta)
+        refresh()
+    }
+    func deleteWord(continuing:Bool = false) {
+        lastSpace = -.infinity
+        guard let before = context() else { return }
+        let removed = String(before.suffix(Editing.deletionCount(before)))
+        guard !removed.isEmpty else { return }
+        // Restore a whole Delete drag with one tap. Never accumulate across
+        // gestures or unrelated document changes.
+        let prior = continuing && before == snapshot && undo?.replacement == "" ? undo?.original ?? "" : ""
+        resetWord()
+        for _ in removed { erase() }
+        refresh()
+        let expected = String(before.dropLast(removed.count))
+        if let snapshot, snapshot == expected || (!expected.isEmpty && snapshot.hasSuffix(expected)) {
+            undo = (removed+prior,"","","")
         }
+    }
+    var canUndo: Bool { undo != nil }
+    @discardableResult func undoLast() -> Bool {
+        guard let old = undo, let current = context(), current == snapshot,
+              old.replacement.isEmpty || (current.hasSuffix(old.replacement) && canReplace()) else { return false }
+        lastSpace = -.infinity
+        if !old.from.isEmpty { memory.remember(old.from,old.edit) }
+        for _ in old.replacement { erase() }
+        insert(old.original)
+        resetWord()
+        skipCorrection = true
+        refresh()
+        return true
+    }
+    func backspace() {
+        lastSpace = -.infinity
+        if undo?.from.isEmpty == false && undoLast() { return }
         resetWord()
         if committed && context() == snapshot && snapshot?.hasSuffix(replacing) == true {
             for _ in replacing { erase() }
@@ -267,6 +367,7 @@ final class Typing: ObservableObject {
         refresh()
     }
     func swipe(_ points: [Point], fallback: String) {
+        lastSpace = -.infinity
         resetWord()
         let text = context() ?? ""
         let prev = predictions ? tokens(text+" ").0 : ""
@@ -314,6 +415,7 @@ final class Typing: ObservableObject {
         shift = capsLock
     }
     func choose(_ word: String) {
+        lastSpace = -.infinity
         if let phrase, phrase.label == word {
             let suffix = phrase.original+phrase.separator
             guard let text = context(), text == snapshot, text.hasSuffix(suffix), canReplace() else {
@@ -361,5 +463,43 @@ final class Typing: ObservableObject {
         repair = nil
         commit(word)
         options = []
+    }
+
+    var canReview: Bool {
+        predictions && !field.literal && snapshot.flatMap(SentenceReview.snippet) != nil
+    }
+    func cancelReview() {
+        request?.cancel()
+        request = nil
+        if reviewing { reviewing = false }
+        if reviewError { reviewError = false }
+        if review != nil { review = nil }
+    }
+    func proofread() {
+        guard canReview, SentenceReview.available, let before = snapshot, before == context(),
+              canReplace(), let source = SentenceReview.snippet(before) else { return }
+        cancelReview()
+        reviewing = true
+        request = Task { @MainActor [weak self] in
+            let answer = try? await SentenceReview.generate(source)
+            guard !Task.isCancelled, let self else { return }
+            self.reviewing = false
+            guard self.snapshot == before, self.context() == before, self.canReview else { return }
+            guard let answer else { self.reviewError = true; return }
+            self.review = SentenceReview.checked(answer,source:source,dictionary:Set(self.personal.keys)) ?? ""
+        }
+    }
+    func acceptReview() {
+        guard let review, !review.isEmpty, canReview, let before = snapshot, before == context(),
+              canReplace(), let source = SentenceReview.snippet(before) else { cancelReview(); return }
+        let ending = String(before.reversed().prefix { $0.isWhitespace }.reversed())
+        let original = source + ending
+        guard before.hasSuffix(original) else { cancelReview(); return }
+        for _ in original { erase() }
+        insert(review + ending)
+        resetWord()
+        lastSpace = -.infinity
+        refresh()
+        undo = (original,review+ending,"","")
     }
 }

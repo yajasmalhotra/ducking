@@ -17,6 +17,7 @@ private struct Globe: UIViewRepresentable {
 final class KeyboardController: UIInputViewController {
     private let typing = Typing(url:Bundle.main.url(forResource:"model",withExtension:"tsv"))
     private var host: UIHostingController<Board>?
+    private var document: UUID?
     private var height: NSLayoutConstraint?
     override func loadView() {
         // Let UIKit composite its keyboard material with the host surface.
@@ -42,6 +43,7 @@ final class KeyboardController: UIInputViewController {
                 startingAt:0,wrap:false,language:"en_US").location == NSNotFound
         }
         typing.insert = { [weak self] in self?.textDocumentProxy.insertText($0) }
+        typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
         typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         let child = UIHostingController(rootView:Board(typing:typing))
         host = child
@@ -61,6 +63,7 @@ final class KeyboardController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         typing.symbols = false
+        typing.apply(.load())
         host?.rootView = Board(typing:typing,switcher:needsInputModeSwitchKey ? AnyView(Globe(controller:self)) : nil)
         update()
     }
@@ -76,7 +79,33 @@ final class KeyboardController: UIInputViewController {
     override func selectionDidChange(_ textInput: UITextInput?) { update() }
     private func update() {
         let proxy = textDocumentProxy
-        let literal = proxy.keyboardType == .emailAddress || proxy.keyboardType == .URL
+        let field: Field
+        switch proxy.keyboardType {
+        case .emailAddress: field = .email
+        case .URL: field = .url
+        case .numberPad, .asciiCapableNumberPad: field = .number
+        case .decimalPad: field = .decimal
+        default: field = .normal
+        }
+        if document != proxy.documentIdentifier || typing.field != field {
+            document = proxy.documentIdentifier
+            typing.endSession()
+            typing.symbols = false
+            typing.field = field
+        }
+        let label: String
+        switch proxy.returnKeyType {
+        case .go: label = "go"
+        case .search, .google, .yahoo: label = "search"
+        case .next: label = "next"
+        case .send: label = "send"
+        case .done: label = "done"
+        case .join: label = "join"
+        case .continue: label = "continue"
+        default: label = "return"
+        }
+        if typing.returnLabel != label { typing.returnLabel = label }
+        let literal = field.literal
         typing.capitalize = !literal && proxy.autocapitalizationType != UITextAutocapitalizationType.none
         typing.predictions = !literal && proxy.autocorrectionType != .no
         typing.refresh(external:true)

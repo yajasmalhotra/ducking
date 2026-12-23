@@ -60,6 +60,22 @@ final class Predictor {
         let prior: Double
     }
     private var strokes = Array(repeating:[Stroke](),count:26*26)
+    private var personal = [String:String]()
+    private var extra = [Int:[Stroke]]()
+    func setPersonal(_ words:[String]) {
+        personal.removeAll()
+        extra.removeAll()
+        for word in words {
+            let text = word.lowercased()
+            guard text.utf8.count > 1, text.utf8.allSatisfy({ (97...122).contains($0) }),
+                  let a = text.utf8.first, let b = text.utf8.last else { continue }
+            personal[text] = word
+            let bucket = Int(a-97)*26+Int(b-97)
+            if !strokes[bucket].contains(where:{ $0.text == text }) {
+                extra[bucket,default:[]].append(Stroke(text:text,prior:8))
+            }
+        }
+    }
     private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
     private static let keys = alphabet.map { Layout.centers[$0]! }
     private func index(_ text: String, prior: Double) {
@@ -169,7 +185,9 @@ final class Predictor {
         for (i,start) in Self.keys.enumerated() where start.distance(a) < 1.45 {
             for (j,end) in Self.keys.enumerated() where end.distance(b) < 1.45 {
                 let endpoints = (start.distance(a)+end.distance(b))*0.94
-                for stroke in strokes[i*26+j] {
+                let bucket = i*26+j
+                let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
+                for stroke in candidates {
                     let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
                     let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language
                     let limit = best.count < 3 ? Double.infinity : best[2].score-bias
@@ -188,7 +206,9 @@ final class Predictor {
                 }
             }
         }
-        return best.map { known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text }
+        return best.map {
+            personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
+        }
     }
     // Keep both gestures in the decision. A frequent phrase alone cannot
     // override a clearly better first path.

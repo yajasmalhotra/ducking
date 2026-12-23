@@ -3,6 +3,7 @@ import SwiftUI
 @main struct DuckingApp: App {
     @StateObject private var speech = Dictation()
     @Environment(\.scenePhase) private var scene
+    @State private var showingSettings = false
     @State private var shared = false
     @State private var draft = ""
     var body: some Scene {
@@ -13,6 +14,13 @@ import SwiftUI
                         Text("1. Open Settings → General → Keyboard → Keyboards.")
                         Text("2. Tap Add New Keyboard and choose Ducking.")
                         Text("3. Tap the field below. Hold the globe key and select Ducking.")
+                    }
+                    Section {
+                        Button { showingSettings = true } label: {
+                            Label("Personalize keyboard",systemImage:"slider.horizontal.3")
+                        }
+                    } footer: {
+                        Text("Add your words, calibrate touch, and adjust haptics and previews.")
                     }
                     Section("Dictate in any supported field") {
                         Label("Tap the iPhone microphone below the keys to dictate where you’re typing.",systemImage:"mic.fill")
@@ -25,7 +33,7 @@ import SwiftUI
                     } header: {
                         Text("Practice")
                     } footer: {
-                        Text("Double-tap Shift for caps lock. Delete immediately after an automatic correction to restore your spelling. Hold 123 to reset touch learning or correction memory.")
+                        Text("Hold Space and slide to move the cursor. Drag Delete left to erase words. Hold a letter for accents and symbols. Tap Undo to restore a correction. Hold 123 to reset learning.")
                     }
                     Section {
                         TextField("Speak or type a message",text:$speech.text,axis:.vertical)
@@ -65,7 +73,7 @@ import SwiftUI
                         Text("Use this editor if you want to review a draft before sending it. Speech in this editor stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.")
                     }
                     Section("Privacy") {
-                        Text("The keyboard stores tap statistics and up to 128 fingerprints of your correction preferences locally. It doesn’t save the text of those edits. It never records audio, reads the clipboard or requests Full Access. Apple handles system dictation.")
+                        Text("The keyboard stores tap statistics and up to 128 fingerprints of your correction preferences locally. It doesn’t save the text of those edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Ducking has no network service and never records audio in the keyboard or reads the clipboard. Apple handles system dictation.")
                         Text("Use the app’s Paste menu for copied text. iOS switches keyboards in secure fields.")
                     }
                     Section("Vocabulary") {
@@ -75,6 +83,7 @@ import SwiftUI
                     }
                 }.navigationTitle("Ducking")
             }
+            .sheet(isPresented:$showingSettings) { Personalization() }
             .onChange(of:scene,initial:true) { _, phase in
                 if phase == .background { speech.cancel() }
                 if phase == .active {
