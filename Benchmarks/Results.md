@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 50 · Completing unfinished words after a slip
+
+Type “vibe cdoi” to see **coding** or “parallel suabge” to see **subagents**. The keyboard keeps the literal and uses the existing local language model to rank continuations. You choose whether to finish the word. No new model weights or typing history are required.
+
+[Replay steps](Human/README.md#finishing-a-word-after-a-typing-mistake) compare d349d28 and Build 50. We used only the text of the public [FUTO swipe-1 prompts](https://huggingface.co/datasets/futo-org/swipe.futo.org) here. For each English word of at least five letters with preceding context, we took roughly two thirds of the word, at least four letters, and simulated one mistake near the middle. We counted the intended word in either of the two slots beside the literal. We inspected failures on both splits during development. These are simulated mistakes with correct preceding text, and the numbers do not measure real tap accuracy or how often people would accept a suggestion.
+
+| Public test prompts | Examples | Visible in 49 | Visible in 50 |
+| --- | ---: | ---: | ---: |
+| Neighboring key | 21,290 | 8 | 7,545 |
+| Swapped letters | 20,280 | 0 | 8,926 |
+| Repeated key | 21,290 | 1,809 | 11,984 |
+| Missed key | 21,290 | 249 | 2,322 |
+| All simulated slips | 84,150 | 2,066 (2.46%) | 30,777 (36.57%) |
+| Correct prefixes | 21,290 | 15,077 | 15,077 |
+
+No previously visible target disappeared in either split. Other suggestions changed on 267 clean test prefixes. Development improved from 2,179 to 33,077 of 90,104 simulated slips. A separate set of 53 hand-picked phrases and controls improved from 7 to 131 of 212 slips. Missed keys remain hard, especially when three letters leave many plausible words. The broader search needs four typed letters.
+
+In three runs per build on this Mac, sampling every eleventh input from the first test row (9,586 refreshes), median refresh time rose from 0.074 to 0.083 ms. The median 95th percentile went from 0.153 to 0.171 ms. These timings include the simulated field and prediction update and exclude drawing and keyboard host latency.
+
+Seven additions to the vocabulary recovered 365 first choices across 448 simulated swipes on those terms. No first choices changed on the 1,600 controls. The 48,401 recorded test gestures held at 43,026 first choices and 44,709 top three. Development held at 46,833 first choices out of 52,565. One development swipe for “pioneer” dropped out of the top three when “pinger” replaced “pointer” in first place.
+
+The regression suite passed, including 255 texting terms. An independent simulator host app passed all 26 interaction checks. With “vibe cdoi” in the field, it confirmed the original text, tapped the middle suggestion and received “vibe coding”. The simulator, signed iPhone release and Mac preview built successfully. We did not run this release on a physical iPhone.
+
 ## Build 49 · Review after mixed input
 
 In a replay of 9,614 uncertain swipes, local Review proposed the correct word 41 times, up from 19. Suggestions against an already correct word fell from 21 to four. Two other proposals changed one wrong word to another. For example, it can preserve a second reading of “to” until the user finishes “go to far away”. No change is applied without a tap.

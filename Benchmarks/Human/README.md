@@ -1267,3 +1267,31 @@ done
 ```
 
 The expanded replay also retains a second spelling in the suggestion bar when both spellings have the same path and appear in the trained double-letter table. The neighboring word must support this spelling. Ordinary first-choice ranking at lift is unchanged. This replay omits Apple’s optional generative pass, other uncertain words, cursor actions and the display threshold for the inline suggestion. `bash test.sh` exercises mixed editing and undo. The simulator host checks a delayed suggestion through actual keyboard input.
+
+
+## Finishing a word after a typing mistake
+
+Use the dev and test TSVs from the [public replay](#public-qwerty-replay) and Python 3.10 or later. The input here is a fragment of a word from each prompt. No gesture, acceptance, or keyboard history is passed to the predictor. The runner asks the same Typing class used by the keyboard for the options beside the literal. Refresh time covers reading the simulated field and updating the predictions, excluding UI rendering and printing.
+
+```sh
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Completions.swift -o "$d/completions"
+python3 Benchmarks/Human/completions.py > "$d/fragments"
+"$d/completions" < "$d/fragments" > "$d/strip"
+python3 Benchmarks/Human/completions.py --score "$d/strip"
+for split in dev test; do
+    python3 Benchmarks/Human/completions.py --prompts "$d/$split.tsv" > "$d/fragments"
+    "$d/completions" < "$d/fragments" > "$d/strip"
+    python3 Benchmarks/Human/completions.py --prompts "$d/$split.tsv" --score "$d/strip"
+done
+```
+
+The separate swipe check uses the same seed for each build. The new group contains seven added terms and “kibble”, an existing low-frequency control. Compare the first word on each row. The last three groups check nearby words, more specific words including “subagent”, and short messages including “hi”, “ig” and “if”.
+
+```sh
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/swipes"
+python3 Benchmarks/Human/idioms.py > "$d/idioms.tsv"
+"$d/swipes" --cold --rows < "$d/idioms.tsv" > "$d/swipe-rows"
+paste "$d/idioms.tsv" "$d/swipe-rows" | awk -F '\t' 'NF>12 {n[$7]++; hits[$7]+=($1==$12)} END {for (i in n) print i,hits[i],n[i]}'
+```
+
+To reproduce the baseline, use the same runners with the Engine and Shared sources from d349d28. Run the binaries from that checkout so they read its vocabulary and models.

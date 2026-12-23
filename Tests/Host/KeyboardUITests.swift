@@ -74,6 +74,19 @@ final class KeyboardUITests: XCTestCase {
             point(choiceX,634).tap()
             check(expected)
         }
+        // A transposition in an unfinished word. Confirm that no text
+        // changes before selecting the middle suggestion.
+        for (x,y) in [(223.0,797.0),(328,684),(263,797),(111,684),(222,852),
+                      (176,797),(133,740),(373,684),(328,684)] {
+            point(x,y).tap()
+        }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"vibe cdoi")
+        let partial = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        partial.name = "Recovering coding after a swapped pair"
+        partial.lifetime = .keepAlways
+        add(partial)
+        point(220,634).tap()
+        check("vibe coding")
         // An uninterrupted T to O stroke should stay "to" even though
         // it passes Y and the dictionary also admits "typo".
         drag(198,684,373,684,840)

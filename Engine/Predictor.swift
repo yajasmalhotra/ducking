@@ -432,7 +432,9 @@ final class Predictor {
             let factor = text.utf8.count <= 3 || prior < 0 ? 0.75 : 0.63
             return max(prior,(1-factor)*max(0,prior)+factor*broad)
         }
-        for w in words { index(w.text,prior:adjusted(w.text,w.prior)) }
+        for w in words {
+            index(w.text,prior:adjusted(w.text,Self.specialistTerms.contains(w.text) ? -3 : w.prior))
+        }
         // Include conversational two-letter words such as "hi". Other
         // two-letter subtitle fragments stay out even in full vocabulary mode.
         for w in Self.everyday.union(recognized.keys).sorted() where !known.contains(w) && terms[w] == nil {
@@ -574,13 +576,17 @@ final class Predictor {
         return best + 0.38*ends
     }
 
+    // Recognize these less familiar senses in text, but require the
+    // same swipe evidence as the wider vocabulary (pinger vs pioneer).
+    private static let specialistTerms:Set<String> = ["pinger","pingers"]
+
     // A zero bonus marks a full-vocabulary entry. Short technical terms
     // compete only when common in conversation or personally learned.
     private func everydayBonus(_ word:String) -> Double {
         if personal[word] != nil { return 0.32 }
         if Self.shorthand.contains(word) { return 0.23 }
         if common.contains(word) { return 0.24 }
-        if word.utf8.count >= 4, let term = terms[word] {
+        if word.utf8.count >= 4, !Self.specialistTerms.contains(word), let term = terms[word] {
             // Unfamiliar acronyms make poor suggestions for short paths.
             // A lowercase vendor prefix (e.g. vLLM) still precedes an
             // initialism. Keep plural forms such as APIs available.
@@ -3175,6 +3181,59 @@ final class Predictor {
         return words
     }
 
+    // Match one slip in the typed part of a longer word. Stop at the
+    // first mismatch. The untyped suffix costs nothing and may be long.
+    // The caller checks ASCII a-z before indexing the keyboard.
+    private static func prefixSlip(_ input:[UInt8],_ word:String) -> Double? {
+        var text = word
+        return text.withUTF8 { bytes -> Double? in
+            let n = input.count
+            guard bytes.count >= n else { return nil }
+            var i = 0
+            while i < n && input[i] == bytes[i] { i += 1 }
+            guard i < n else { return nil }
+            func matches(_ start:Int,_ shift:Int) -> Bool {
+                for k in start..<n where input[k] != bytes[k+shift] { return false }
+                return true
+            }
+            if i > 0 && input[i] == input[i-1] && matches(i+1,-1) { return 0.65 }
+            guard bytes.count > n else { return nil }
+            if i+1 < n && input[i] == bytes[i+1] && input[i+1] == bytes[i] && matches(i+2,0) {
+                return 0.45
+            }
+            guard i > 0 else { return nil }
+            if bytes.count > n+1 && matches(i,1) { return 1.45 }
+            if (97...122).contains(bytes[i]), keys[Int(input[i]-97)].distance(keys[Int(bytes[i]-97)]) < 1.3,
+               matches(i+1,0) { return 1.1 }
+            return nil
+        }
+    }
+
+    // Reuse the three-key index. Only the first three positions can
+    // require a different bucket, even when a much later tap is wrong.
+    private func nearbyCompletions(_ input:[UInt8], visit:(String,Double,Double)->Void) {
+        let a = Int(input[0]-97), b = Int(input[1]-97), c = Int(input[2]-97), d = Int(input[3]-97)
+        var seen = Set<Int>()
+        func scan(_ x:Int,_ y:Int,_ z:Int) {
+            let key = 26+26*26+(x*26+y)*26+z
+            guard seen.insert(key).inserted else { return }
+            for item in completionsByStart[key] where item.frequency >= 1.3 {
+                let word = strokes[Int(item.bucket)][Int(item.index)].text
+                if let slip = Self.prefixSlip(input,word) { visit(word,Double(item.frequency),slip) }
+            }
+        }
+        scan(a,b,c)
+        scan(b,a,c)
+        scan(a,c,b)
+        scan(a,b,d)
+        if a == b { scan(a,c,d) }
+        for k in 0..<26 {
+            scan(a,k,b)
+            scan(a,b,k)
+            if Self.keys[k].distance(Self.keys[b]) < 1.3 { scan(a,k,c) }
+        }
+    }
+
     // A word predicted before the first key should stay available as
     // matching letters arrive. One-edit repairs can compete for the same slots.
     private func partialWords(_ s:String,after prev:String,prefix:[String],
@@ -3224,6 +3283,36 @@ final class Predictor {
                     }
                     offer(w.text,w.prior,min(0.7,chat[w.text] ?? 0),penalty + (exact ? 0.7 : 0))
                 }
+            }
+        }
+        // Preserve exact input, abbreviations and saved spellings. A
+        // contextual continuation can compete with generic guesses. A
+        // broader search fills spare slots only, never displacing a repair.
+        if count >= 3, !exact, !Self.shorthand.contains(s), personal[s] == nil,
+           s.utf8.allSatisfy({ (97...122).contains($0) }) {
+            let input = Array(s.utf8)
+            for (word,cue) in chat where cue >= 0.6 && !best.contains(where:{ $0.text == word }) {
+                if let slip = Self.prefixSlip(input,word) {
+                    offer(word,spoken[word].map { $0+3.8 } ?? 4.8,cue,slip+0.17*Double(word.utf8.count-count))
+                }
+            }
+            if count >= 4 && best.count < 2 {
+                // Keep direct repairs already ranked for the full input.
+                for w in repairs where best.count < 2 && !best.contains(where:{ $0.text == w.text }) {
+                    if Self.prefixSlip(input,w.text) != nil && !Self.fragments.contains(w.text) {
+                        best.append((w.text,w.prior))
+                    }
+                }
+                if best.count == 2 { return best.map { $0.text } }
+                let kept = best
+                best.removeAll(keepingCapacity:true)
+                nearbyCompletions(input) { word,prior,slip in
+                    guard !kept.contains(where:{ $0.text == word }), !Self.fragments.contains(word),
+                          word.utf8.allSatisfy({ (97...122).contains($0) }),
+                          terms[word] != nil || recognized[word] != nil || known.contains(word) else { return }
+                    offer(word,prior,chat[word] ?? 0,slip+0.25*Double(word.utf8.count-count))
+                }
+                best = kept+best.prefix(2-kept.count)
             }
         }
         return best.map { $0.text }

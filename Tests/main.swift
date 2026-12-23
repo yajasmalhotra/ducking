@@ -558,6 +558,31 @@ do {
         typing.choose(word)
         expect(text == context+" "+word+" ","accept only the completion for "+word)
     }
+    // A single bad tap in a prefix should still leave a usable
+    // continuation. Only the selection replaces the original fragment.
+    for (context,partial,word) in [("vibe","cdoi","coding"),("vibe","cofi","coding"),
+                                  ("vibe","coi","coding"),("vibe","coddi","coding"),
+                                  ("parallel","suabge","subagents"),("ive","nevve","never"),
+                                  ("take a","breea","break"),("catch a","traai","train")] {
+        let prefix = context+" "
+        _ = typeLine(partial,prefix:prefix)
+        expect(text == prefix+partial && typing.displayedOptions.first == partial,"preserve "+partial)
+        expect(typing.displayedOptions.contains(word),"recover "+word+" after "+partial)
+        typing.choose(word)
+        expect(text == prefix+word+" ","accept "+word+" after "+partial)
+    }
+    _ = typeLine("cdoi",prefix:"vibe ")
+    expect(typing.highlightedOption == "coding","highlight a contextual repair")
+    typing.tap(" ")
+    expect(text != "vibe coding ","space does not commit an unfinished completion")
+    _ = typeLine("CDOI",prefix:"vibe ")
+    expect(typing.displayedOptions == ["CDOI"],"preserve an uppercase initialism")
+    for raw in ["ig","idk","frfr","iykyk","fam"] {
+        expect(typeLine(raw+" ",prefix:"aura ") == "aura "+raw+" ","protect "+raw)
+    }
+    for raw in ["cdoé","co'i","co’ii","ābcd","abßd","ca👋r","🦆"] {
+        _ = expanded.suggest(raw,after:"vibe",phrasePrefix:["vibe"])
+    }
     _ = typeLine("k",prefix:"let me ")
     expect(typing.highlightedOption == "know" && text == "let me k","highlight a continuation without editing")
     typing.tap(" ")
@@ -588,6 +613,7 @@ for (cue,end) in [("vibe","coding"),("agentic","workflows"),("context","window")
 }
 for term in ["skibidi","ragefarming","doomspending","deinfluencer","vibecode","screenshotted","fandom",
              "tasteslop","frictionmaxxing","algospeak","moodboard","compaction","vibecoders",
+             "birthdayzilla","bridezilla","wildflowering","turbodating","pinger","pingers","larper",
              "friendslop","firewave","tokenmaxxing","nonnamaxxing","swicy","fricy","carspreading"] {
     expect(expanded.recognizes(term),"recognizes "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
