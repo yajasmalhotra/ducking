@@ -14,7 +14,8 @@ concurrency:
 jobs:
   archive:
     runs-on: macos-26-intel
-    timeout-minutes: 20
+    # Intel runners can take 15 minutes for tests plus over 5 for the archive.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, supports SHA-256 repositories
         with:
