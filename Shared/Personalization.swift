@@ -187,8 +187,8 @@ struct Personalization: View {
                 }
                 Section("Sentence review") {
                     Text(SentenceReview.available
-                         ? "Tap the wand to review the last sentence with Apple’s on-device model. Ducking includes close alternatives from recent swipes. Tap the checkmark to apply the edit."
-                         : "The wand can check questions and reconsider recent swipes locally. Apple’s language model is unavailable here.")
+                         ? "Choose Review in Keyboard Tools to check the last sentence with Apple’s on-device model. Ducking includes close alternatives from recent swipes. Tap the checkmark to apply the edit."
+                         : "Review in Keyboard Tools can check questions and reconsider recent swipes locally. Apple’s language model is unavailable here.")
                 }
             }
             .navigationTitle("Personalize")

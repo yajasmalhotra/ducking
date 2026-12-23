@@ -1997,20 +1997,21 @@ expect(grid.resolve(Point(10.09,0.4)) == .key("p"),"extended right margin")
 expect(grid.resolve(Point(0.01,1.4)) == .key("a") && grid.resolve(Point(9.99,1.9)) == .key("l"),"second row edges")
 expect(grid.resolve(Point(1.4,2.25)) == .key("z") && grid.resolve(Point(8.59,2.85)) == .key("m"),"wider Z and M targets")
 expect(grid.resolve(Point(1.25,2.3)) == .shift && grid.resolve(Point(8.75,2.4)) == .delete,"retain shift and delete")
-expect(SuggestionBar.height == 44 && SuggestionBar.keyboardHeight(compact:false) == 255 &&
-       SuggestionBar.keyboardHeight(compact:true) == 210, "native portrait spacing and compact layout")
+expect(SuggestionBar.height == 44 && SuggestionBar.portraitReserve == 48 &&
+       SuggestionBar.keyboardHeight(compact:false) == 272 &&
+       SuggestionBar.keyboardHeight(compact:true) == 210, "reserve a full prediction strip and four 56 pt key rows")
+expect(abs(SuggestionBar.portraitReserve+TapGrid.vertical-52) < 0.2,"native top edge to first keycap")
 func visibleShortcut(_ choice:SuggestionBar.Shortcut, paste:Bool = false, snippets:Bool = false,
-                     review:Bool = true, undo:Bool = false, emoji:Bool = false) -> SuggestionBar.Action? {
-    choice.visible(pasteEnabled:paste,hasSnippets:snippets,canReview:review,canUndo:undo,emoji:emoji)
+                     undo:Bool = false) -> SuggestionBar.Action? {
+    choice.visible(pasteEnabled:paste,hasSnippets:snippets,canUndo:undo)
 }
-expect(visibleShortcut(.automatic,paste:true,undo:true) == .undo, "undo gets priority")
-expect(visibleShortcut(.automatic,paste:true) == .paste && visibleShortcut(.automatic) == .review,
-       "automatic shortcut respects Full Access")
-expect(visibleShortcut(.automatic,emoji:true) == nil, "make room for emoji")
+expect(visibleShortcut(.automatic,paste:true,undo:true) == .undo, "undo after an edit")
+expect(visibleShortcut(.automatic,paste:true,snippets:true) == nil && visibleShortcut(.automatic) == nil,
+       "only the tools button by default, even with Full Access")
+expect(SuggestionBar.Shortcut(rawValue:"review") == nil, "old wand pin cannot restore the wand")
 expect(visibleShortcut(.snippets,snippets:true,undo:true) == .snippets &&
-       visibleShortcut(.review,paste:true,emoji:true) == .review, "pin stays in place")
-expect(visibleShortcut(.paste) == nil && visibleShortcut(.snippets) == nil &&
-       visibleShortcut(.review,review:false) == nil, "unavailable shortcuts stay hidden")
+       visibleShortcut(.paste,paste:true) == .paste, "manual shortcuts remain available")
+expect(visibleShortcut(.paste) == nil && visibleShortcut(.snippets) == nil, "unavailable shortcuts stay hidden")
 expect(visibleShortcut(.hidden,paste:true,snippets:true,undo:true) == nil, "hide all shortcuts")
 expect(SuggestionBar.widths(available:390,ideal:[52,65,41]) == [130,130,130],"equal short suggestions")
 let flexible = SuggestionBar.widths(available:360,ideal:[170,95,58])

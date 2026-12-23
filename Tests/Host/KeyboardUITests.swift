@@ -167,5 +167,17 @@ final class KeyboardUITests: XCTestCase {
         add(delayed)
         point(110,634).tap()
         check("go too far away")
+
+        // The bare grid now occupies the former wand position. Exercise it
+        // from a nonempty field, where Review used to start immediately.
+        point(220,740).tap()
+        point(418,633).tap()
+        let tools = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        tools.name = "Tools at the right edge"
+        tools.lifetime = .keepAlways
+        add(tools)
+        point(34,631).tap()
+        point(373,684).tap()
+        check("go")
     }
 }

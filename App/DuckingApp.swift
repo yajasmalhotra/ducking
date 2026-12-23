@@ -153,7 +153,7 @@ import SwiftUI
                 Label("Tap Undo to restore an edit.",systemImage:"arrow.uturn.backward")
             }
             Section("Keyboard tools") {
-                Text("Tap the four squares beside suggestions for Paste, snippets, proofreading and cursor controls. Choose a shortcut with the pin button.")
+                Text("Tap the four squares to the right of suggestions for Review, Paste, snippets and cursor controls. Use the pin to choose a shortcut.")
             }
             Section("Privacy") {
                 Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Ducking has no network service and never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")

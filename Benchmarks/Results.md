@@ -1,5 +1,11 @@
 # Ducking keyboard benchmarks
 
+## Build 52 · Suggestion bar spacing
+
+In the independent 440 × 956 pt simulator host, the top edge to the Q keycap measured 35 pt in Build 51 and 52 pt in Build 52, matching the stock keyboard screenshot from the same simulator size. The first keycap stayed at y = 661 pt. The four-square button has a plain icon and a 44 × 44 pt target on the right. Review remains in Keyboard tools. At the default setting, the three ordinary suggestion columns each gained about 15 pt of width when Review was previously visible.
+
+All 28 simulator interactions passed, including choosing “morning” on the right, opening the tools panel from a nonempty field and continuing to type. We checked dark mode in Practice and the independent app. The first Practice launch after installing over the previous build showed an extra 17 pt of space above the labels. Reopening Practice restored the expected position. The signed device and simulator builds, Mac preview and regression suite passed. Physical phone spacing remains unverified.
+
 ## Build 51 · Context after a missed letter
 
 Typing “good mon” keeps “mon” and “money” visible, and now offers **morning** in the last slot. Try the same three taps after “save”. The new model can also offer **knows** after “he knw” and **known** after “has been knw”. It runs on the device and does not change what Space accepts.

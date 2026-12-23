@@ -411,7 +411,8 @@ struct Board: View {
             let best = word == highlighted
             Button { typing.choose(word) } label: {
                 Text(word == typing.literal ? "“"+word+"”" : word)
-                    .font(.system(size:18,weight:best ? .semibold : .regular))
+                    .font(.system(size:18,weight:best ? .medium : .regular))
+                    .foregroundStyle(ink.opacity(best ? 1 : (dark ? 0.75 : 0.88)))
                     .lineLimit(1).fixedSize(horizontal:true,vertical:false)
                     .padding(.horizontal,8)
                     .frame(minWidth:SuggestionBar.minimumWidth,maxWidth:.infinity,maxHeight:.infinity)
@@ -419,7 +420,7 @@ struct Board: View {
             }
             .background {
                 if best {
-                    Color.clear.frame(height:28)
+                    Color.clear.frame(height:32)
                         .glassEffect(.regular.tint(accent.opacity(dark ? 0.16 : 0.08)),
                                      in:RoundedRectangle(cornerRadius:10,style:.continuous))
                         .padding(.horizontal,4).allowsHitTesting(false)
@@ -428,8 +429,8 @@ struct Board: View {
             .accessibilityAddTraits(best ? .isSelected : [])
             .overlay(alignment:.leading) {
                 if i > 0 {
-                    Rectangle().fill(.secondary.opacity(0.32))
-                        .frame(width:1,height:21).allowsHitTesting(false)
+                    Rectangle().fill(ink.opacity(dark ? 0.10 : 0.09))
+                        .frame(width:1,height:24).allowsHitTesting(false)
                 }
             }
         }
@@ -505,17 +506,10 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Dismiss dictation")
             } else {
-                Button {
-                    stopGestures()
-                    choosingShortcut = false
-                    toolsHint = nil
-                    toolsOpen = true
-                } label: {
-                    Image(systemName:"square.grid.2x2.fill")
-                        .font(.system(size:15)).frame(width:28,height:28)
-                        .glassEffect(.regular.interactive(),in:.circle)
-                        .frame(width:44,height:44).contentShape(Rectangle())
-                }.accessibilityLabel("Keyboard tools")
+                if let action = shortcut.visible(pasteEnabled:allowPaste,
+                        hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo) {
+                    shortcutButton(action)
+                }
                 if typing.options.isEmpty { Color.clear }
                 else {
                     let words = typing.displayedOptions
@@ -535,11 +529,16 @@ struct Board: View {
                             .frame(width:46,height:44).contentShape(Rectangle())
                     }.accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
                 }
-                if let action = shortcut.visible(pasteEnabled:allowPaste,
-                        hasSnippets:!typing.preferences.snippets.isEmpty,canReview:typing.canReview,
-                        canUndo:typing.canUndo,emoji:typing.emojiSuggestion != nil) {
-                    shortcutButton(action)
-                }
+                Button {
+                    stopGestures()
+                    choosingShortcut = false
+                    toolsHint = nil
+                    toolsOpen = true
+                } label: {
+                    Image(systemName:"square.grid.2x2.fill")
+                        .font(.system(size:17))
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Keyboard tools")
             }
         }.frame(maxWidth:.infinity).frame(height:stripHeight)
     }
@@ -568,10 +567,6 @@ struct Board: View {
             Button { typing.undoLast() } label: {
                 Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
             }.accessibilityLabel("Undo last edit")
-        case .review:
-            Button { typing.proofread() } label: {
-                Image(systemName:"wand.and.stars").frame(width:44,height:44)
-            }.accessibilityLabel("Proofread last sentence on device")
         }
     }
 
@@ -623,7 +618,6 @@ struct Board: View {
                         pin(.hidden,"None","eye.slash")
                     }
                     HStack(spacing:10) {
-                        pin(.review,"Review","wand.and.stars")
                         pin(.snippets,"Snippets","text.badge.plus")
                         #if os(iOS)
                         pin(.paste,"Paste","clipboard")

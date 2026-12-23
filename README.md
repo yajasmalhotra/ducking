@@ -28,7 +28,7 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 
 ## Try it
 
-- Tap the four squares to open **Keyboard tools**. Use the pin to choose Automatic, Review, Snippets, Paste (on iOS) or None. A pinned action only appears when available. Automatic prioritizes undo, then Paste with Full Access, then review when there’s room. Tools remain available even when the shortcut is hidden.
+- Tap the four squares at the right of the suggestions to open **Keyboard tools**. Review lives in this menu. Automatic shows Undo after an edit and otherwise leaves the left side free for words. Use the pin to choose Snippets, Paste (on iOS) or None instead.
 - Tap the emoji beside the suggestions to replace a typed or swiped word like “pizza” with 🍕. Press Space first when typing to keep both. Matching runs locally and you can turn off Emoji suggestions in the app.
 - The suggestion bar gives longer words extra space. Swipe across it to see more when full words exceed the available width.
 - Tap hellp and choose Hello. Swipe world and use 123 for punctuation. Double-tap Shift for caps lock.
@@ -52,11 +52,11 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 - The highlighted suggestion is the best current match. Tap it to confirm a swipe or accept a prediction. After typing “as soon ”, try accepting “as possible” and undoing it.
 - Under **Personalize keyboard → Swipe trail**, pick a color, set the width from 2 to 10 points or hide the line. Reduce Motion disables the fade. Recognition uses the original samples.
 - Try typing “go ”, swiping T to O and tapping “far away ”. Once the second word is finished, look for **too far away** in the suggestion bar. Tap to apply, or keep typing to leave the text alone. Undo restores the original spacing. [See the replay results](Benchmarks/Results.md#build-49--review-after-mixed-input).
-- Choose **Keyboard tools → Review** or tap the wand to review up to 90 characters. Ducking can revisit uncertain swipes within the last six words, even when you mix typing and swiping. Its local model checks up to two neighboring words on either side. It keeps tapped words fixed while scoring alternate swipes. On supported devices [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) gets the sentence and up to three alternative readings on request. The local fallback can also punctuate direct questions. Check the preview before applying. Typing or moving the cursor cancels review. The model can make mistakes.
+- Choose **Keyboard tools → Review** to review up to 90 characters. Ducking can revisit uncertain swipes within the last six words, even when you mix typing and swiping. Its local model checks up to two neighboring words on either side. It keeps tapped words fixed while scoring alternate swipes. On supported devices [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) gets the sentence and up to three alternative readings on request. The local fallback can also punctuate direct questions. Check the preview before applying. Typing or moving the cursor cancels review. The model can make mistakes.
 
 ## Paste, snippets and AutoFill
 
-- On iPhone with Full Access on, tap the system Paste icon to insert clipboard text. Otherwise, use the host app’s Paste menu. Ducking does not poll the clipboard or keep clipboard history.
+- On iPhone with Full Access on, choose **Keyboard tools → Paste** or pin Paste to insert clipboard text. Otherwise, use the host app’s Paste menu. Ducking does not poll the clipboard or keep clipboard history.
 - In **Personalize keyboard → Saved snippets**, save up to 16 reusable replies of 1,024 UTF-8 bytes each. Tap a saved reply to edit it or the trash icon to delete it. Reopen the keyboard and choose **Keyboard tools → Snippets**. These replies stay in the protected shared preferences file and work without Full Access. Do not store secrets here.
 - [Choose your password provider in iOS](https://support.apple.com/en-gb/guide/iphone/iphf9219d8c9/ios) under **Settings → General → AutoFill & Passwords**. The host and iOS supply AutoFill. Secure fields switch to the system keyboard. In marked sign-in fields, Ducking disables suggestions, learning and its clipboard tools. If necessary, hold the globe and select Apple’s keyboard. Ducking has no credential store or direct access to vaults.
 
