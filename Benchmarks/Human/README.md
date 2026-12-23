@@ -1086,7 +1086,7 @@ for s in calibration sim natural; do
     awk -F '\t' 'length($1)<=5' "$d/$s.tsv" | "$d/collect-brief" --rows --cold > "$d/$s.brief"
 done
 python3 Training/brief.py --fit "$d/brief.txt" "$d/calibration.brief" "$d/sim.brief" "$d/natural.brief"
-cmp Engine/context.txt "$d/brief.txt"
+git show 27a36f5:Engine/context.txt | cmp - "$d/brief.txt"
 ```
 
 The collector logs the existing 50 pair features, 15 measurements for each word and 15 differences. These include two sequence likelihoods, context, endpoint errors, time near each endpoint and coverage of interior keys. Both words must have distinct paths and two to four letters, with at least one word of three or more letters. Only fit when the original choice survived the remaining passes and one of the two options was correct. The 24 hidden units train on 34,041 comparisons including 2,059 whose target was the alternative. Exact coefficients can depend on the numerical libraries.
@@ -1104,3 +1104,41 @@ done
 ```
 
 Each seed pairs 96 predetermined prompts with 48 movements per prompt. Paired prompts share the random seed so their motion conditions are comparable. The second seed tests new movements on the same prompts. It cannot measure generalization to new phrases. Use the public recordings separately. The additional recorded split `blind.tsv` was first used with Build 44.
+
+## Recovering missing words from key order
+
+Use the same public recordings, motion files, calibration data, synthetic training files and Python environment as [Reading rounded turns](#reading-rounded-turns). Use the Build 45 resources to generate training rows, then run the release replay with the current resources. All paths under `d` are absolute. Only enable feature logging on public or simulated inputs.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+mkdir -p "$d/b45"
+git archive 27a36f5 Engine | tar -x -C "$d/b45"
+swiftc -O -D DUCKING_TRAIN_SEARCH Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect-search"
+python3 Benchmarks/Human/pace.py < "$d/calibration.tsv" > "$d/swift.tsv"
+for s in calibration varied extra sim swift; do
+    awk -F '\t' 'length($1)>=3 && length($4)>100' "$d/$s.tsv" |
+        (cd "$d/b45" && "$d/collect-search" --rows --cold) > "$d/$s.search"
+done
+python3 Training/search.py "$d/search.txt" "$d/calibration.search" "$d/varied.search" \
+    "$d/extra.search" "$d/sim.search" "$d/swift.search"
+cmp Engine/context.txt "$d/search.txt"
+```
+
+The additional training replay uses the same calibration paths at 21–52% of their original duration, retaining both endpoints and limiting interior samples to 60, 90 or 120 Hz. Use the public training split only. The scorer uses the shared 50 comparison features plus 16 values covering key sequence evidence, confidence in the original third choice, rank, and sampling density. Calibration retains cases where either the original first choice or the candidate outside the top three is correct. There were 10,468 comparisons with 1,482 positive targets.
+
+```sh
+swiftc -O "$d"/b45/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/previous"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/updated"
+for s in dev test; do
+    python3 Benchmarks/Human/pace.py --seed 347093 < "$d/$s-motion.tsv" > "$d/speed-$s.tsv"
+done
+python3 Benchmarks/Human/search.py > "$d/slips.tsv"
+python3 Benchmarks/Human/search.py --seed 852913 > "$d/retry.tsv"
+for s in dev-motion test-motion sample unseen blind speed-dev speed-test slips retry; do
+    (cd "$d/b45" && "$d/previous" --rows --cold < "$d/$s.tsv" > "$d/old-$s.log")
+    "$d/updated" --rows --cold < "$d/$s.tsv" > "$d/new-$s.log"
+    grep '^gesture correct' "$d/old-$s.log" "$d/new-$s.log"
+done
+```
+
+The speed variants remove samples and compress elapsed time. They preserve motion errors from the recorded gesture and cannot predict how a person changes their movements at speed. The off-center simulations use 128 predetermined prompts per seed, each with 24 displaced landings and 24 displaced lifts. Group by column seven to separate new vocabulary from existing words. The second seed changes the motion on the same prompts.

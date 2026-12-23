@@ -431,6 +431,7 @@ FaceID
 FaceTime
 FaceTiming
 facts
+FAFO
 fam
 fancam
 fandom
@@ -454,7 +455,7 @@ fibermaxxing
 FIFA
 Figma
 finetuned
-fineTuning
+finetuning
 finna
 fintech
 fir
@@ -534,6 +535,8 @@ givin
 glaze
 glazed
 glazing
+glowup
+glowups
 GLP
 Gmail
 GMT
@@ -734,6 +737,7 @@ lassi
 latency
 LAX
 lemme
+letterboxing
 LGBTQ
 LGBTQIA
 lil
@@ -796,6 +800,8 @@ MCP
 MD
 meetings
 meme
+memecoin
+memecoins
 memes
 mentions
 mera
@@ -867,6 +873,8 @@ naw
 NBA
 nbd
 NDA
+neckbeard
+neckbeards
 needn't
 nerfed
 Netflix
@@ -1012,6 +1020,8 @@ probs
 profiles
 projects
 prolly
+promposal
+promposals
 prompt
 prompted
 prompting
@@ -1092,6 +1102,10 @@ Revyl
 RFC
 RFID
 RFP
+rickroll
+rickrolled
+rickrolling
+rickrolls
 rides
 rideshare
 rideshares
@@ -1169,11 +1183,13 @@ settings
 SF
 SFO
 SFU
+shapewear
 shares
 shayad
 sheesh
 shid
 shii
+shishito
 sho
 Shopify
 shortcuts
@@ -1282,6 +1298,8 @@ sumthin
 sumthing
 sup
 Supabase
+superfood
+superfoods
 superintelligence
 supper
 sus

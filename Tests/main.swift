@@ -247,6 +247,62 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Off-center and quick synthetic strokes. An independent key sequence
+// can recover a word that was missing from all three geometric choices.
+do {
+    // search.py, row 2607
+    let developer = [
+        Point(2.55088,1.44444),Point(2.61694,1.44032),Point(2.55445,1.14497),Point(2.40703,0.79815),
+        Point(2.99363,1.04091),Point(3.94656,1.87056),Point(4.07990,2.08339),Point(3.43281,0.99055),
+        Point(4.51662,0.86483),Point(6.64263,1.23658),Point(8.21025,1.38034),Point(8.80285,1.28227),
+        Point(8.84338,0.71254),Point(9.12673,0.45465),Point(9.18661,0.37285),Point(7.71070,0.47688),
+        Point(4.46739,0.47819),Point(3.05001,0.49807),Point(3.18619,0.20930),Point(3.55922,0.19465),
+        Point(3.85657,0.11333),
+    ]
+    let recovered = expanded.swipe(developer,after:"the",phrasePrefix:["the"])
+    expect(recovered.first == "developer" && recovered.contains("door"),"recover developer and preserve door")
+    // search.py, row 1373
+    let carrier = [
+        Point(3.76718,2.21940),Point(3.68936,2.24718),Point(3.42351,2.19309),Point(2.86586,2.17310),
+        Point(2.21625,1.96507),Point(1.79558,1.82817),Point(1.64230,1.79418),Point(1.73211,1.62938),
+        Point(1.99747,1.42909),Point(2.34393,1.06486),Point(2.92554,0.82710),Point(3.78002,0.82075),
+        Point(3.77891,0.77257),Point(3.79987,0.81935),Point(3.83203,0.85613),Point(4.63988,0.77443),
+        Point(5.47680,0.58201),Point(6.08148,0.68132),Point(6.04913,0.74481),Point(5.32032,0.82196),
+        Point(4.34683,0.75908),Point(3.70524,0.81205),Point(3.21973,0.88931),Point(3.18352,0.95643),
+        Point(3.38511,0.96371),Point(3.67261,0.84179),Point(4.01929,0.87269),Point(4.39498,0.98639),
+        Point(4.49508,1.00593),
+    ]
+    let offered = expanded.swipe(carrier,after:"a",phrasePrefix:["a"])
+    expect(offered.first == "father" && offered.last == "carrier","offer an uncertain path without changing the winner")
+    // turns.py, row 996
+    let layer = [
+        Point(8.83100,1.15438),Point(8.62334,1.09515),Point(8.09048,1.24138),Point(7.04669,1.32617),
+        Point(5.79005,1.41991),Point(3.73972,1.37631),Point(2.26283,1.37987),Point(2.58031,1.13337),
+        Point(3.74675,0.55611),Point(4.65511,0.29399),Point(4.32010,0.31063),Point(3.47173,0.10528),
+        Point(2.93414,0.24493),Point(2.70242,0.24303),Point(2.69259,0.26158),Point(2.71070,0.22690),
+        Point(2.66178,0.20874),Point(2.68908,0.23996),Point(2.69979,0.26737),Point(2.68189,0.32380),
+        Point(2.70923,0.26643),Point(2.90740,0.27541),Point(3.08458,0.33959),Point(3.12025,0.37378),
+    ]
+    expect(expanded.swipe(layer,after:"a",phrasePrefix:["a"]).first == "layer","protect a clear layer")
+    // compact.py, row 364
+    let quiz = [
+        Point(1.28397,0.40398),Point(1.24540,0.38075),Point(1.34170,0.41587),Point(1.38413,0.40156),
+        Point(1.42158,0.40419),Point(1.59639,0.45660),Point(2.03538,0.48648),Point(2.74761,0.52397),
+        Point(3.80351,0.59769),Point(5.13670,0.78116),Point(6.26730,0.89708),Point(7.01938,1.00435),
+        Point(7.38820,0.95896),Point(7.55587,0.98862),Point(7.55604,0.96436),Point(7.70157,1.02366),
+        Point(7.81587,1.06408),Point(7.90344,1.06301),Point(8.04182,1.18077),Point(7.99460,1.15234),
+        Point(8.03026,1.17306),Point(8.06524,1.21496),Point(8.01403,1.19970),Point(7.84294,1.24497),
+        Point(7.65284,1.35050),Point(7.17723,1.41460),Point(6.54373,1.65318),Point(5.67295,1.84013),
+        Point(4.32210,2.14747),Point(3.16964,2.43523),Point(2.46342,2.63308),Point(2.20399,2.72602),
+        Point(2.16461,2.69355),Point(2.14338,2.71760),Point(2.06112,2.70136),
+    ]
+    expect(expanded.swipe(quiz,after:"a",phrasePrefix:["a"]).first == "quiz","protect a clear quiz")
+    for word in ["rickrolling","memecoin","shapewear","superfood","promposal","letterboxing","neckbeards","shishito"] {
+        expect(expanded.recognizes(word) && expanded.swipe(Layout.path(word)).first == word,"current vocabulary "+word)
+    }
+    expect(expanded.spelling("fafo") == "FAFO","canonical FAFO casing")
+    expect(expanded.spelling("finetuning") == "finetuning","no internal capital in finetuning")
+}
 // Noisy short gestures from Benchmarks/Human/brief.py (default seed).
 do {
     func choices(_ stroke:[Point], _ words:[String]) -> [String] {

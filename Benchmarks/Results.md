@@ -1,5 +1,38 @@
 # Ducking keyboard benchmarks
 
+## Build 46 · Finding words missing from all three suggestions
+
+On 48,401 [FUTO swipe-1](https://huggingface.co/datasets/futo-org/swipe.futo.org) test gestures, the first choice improved by 296 words. The top three improved by 340. Words of seven or more letters accounted for 196 of the net first-choice gains. The new search recovered “connectivity” from “coercivity”, “spring” from “sorting” and “consecutive” from “conceptions”. The nine regressions included “boundary” becoming “bounty” and “international” becoming “intentional”.
+
+[Replay steps](Human/README.md#recovering-missing-words-from-key-order) compare 27a36f5 against the new decoder using each build's vocabulary. Both use an empty personal history and the same preceding words. Rejections count as misses. The original recordings and the faster simulations share prompts and paths. The faster variants keep fewer samples and exclude single letters and invalid timing.
+
+| Recorded gestures | Attempts | First, 45 → 46 | Top three, 45 → 46 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,402 → 46,717 | 48,086 → 48,441 | 321 | 6 |
+| Test | 48,401 | 42,596 → 42,892 | 44,254 → 44,594 | 305 | 9 |
+| First range sample | 11,222 | 9,928 → 9,995 | 10,263 → 10,338 | 67 | 0 |
+| Second range sample | 11,604 | 10,118 → 10,175 | 10,490 → 10,556 | 58 | 1 |
+| Third range sample | 9,871 | 8,935 → 8,980 | 9,188 → 9,242 | 47 | 2 |
+| Faster development replay | 52,472 | 45,372 → 45,610 | 47,316 → 47,596 | 239 | 1 |
+| Faster test replay | 48,355 | 41,521 → 41,736 | 43,478 → 43,729 | 219 | 4 |
+
+The search uses the temporal network's 32 frames to identify the keys the thumb may have visited, in order. It tests possible starting and ending keys against the existing dictionary buckets and scores at most 72 matching paths. Both key sequence networks then evaluate the most promising words. A small learned model checks these against the original result, taking the preceding words and sampling density into account. Uncertain alternatives can go into the third slot. A strong match can take first place and leave the original in second. A clipped “developer” gesture that had offered “door”, “supper” and “despite” now offers “developer”, “door” and “supper”.
+
+[Merriam-Webster's September 2026 additions](https://www.globenewswire.com/news-release/2026/09/15/3361828/0/en/1-400-new-words-and-definitions-added-to-merriam-webster.html/) informed 18 supplemental spellings including FAFO, promposal, shishito, rickrolling and memecoin. Several spellings are common informal variants or inflections. The date is the dictionary update. Many of the words have been in use for years.
+
+| Off-center simulation | Attempts | First, 45 → 46 | Top three, 45 → 46 |
+| --- | ---: | ---: | ---: |
+| Vocabulary group, first seed | 768 | 44 → 685 | 46 → 724 |
+| Vocabulary group, second seed | 768 | 44 → 681 | 47 → 718 |
+| Other groups, first seed | 5,376 | 4,650 → 4,651 | 4,941 → 4,943 |
+| Other groups, second seed | 5,376 | 4,568 → 4,572 | 4,886 → 4,895 |
+
+Most of the improvement on these simulations came from vocabulary coverage. The second seed also produced three new misses including “proposals” becoming “promposals”. Both short-word groups were unchanged. The original rapid-swipe and rounded-turn checks retained their first-choice scores. On a separate run of the short-word benchmark, two long control strokes for “keyword” became “letter” and “jerries”. One “battery” became “barrett” on the drift benchmark.
+
+The new weights add 16,895 bytes to the bundled model. After the other replays finished, three interleaved runs per version on the same 4,000 development gestures measured 0.646 → 0.653 ms median decoding time, 1.764 → 1.840 ms at the 95th percentile and 22.3 → 22.6 MiB median peak process footprint on the Mac. An earlier measurement during concurrent work varied substantially. These timings exclude UI rendering and do not measure iPhone latency.
+
+The release passed 24 typing checks in an independent simulator app. The signed iPhone build, simulator build, Mac preview, audio conversion and regression tests passed. On the first run under concurrent build load, a vocabulary preparation check timed out and its dependent prediction check failed. Both passed on rerun with the same ten-second timeout. No physical phone was connected.
+
 ## Build 45 · Close calls on short swipes
 
 [Replay instructions](Human/README.md#short-swipe-alternatives) compare Build 44 (4a84d98) and Build 45 with no personal history. The [FUTO swipe-1 recordings](https://huggingface.co/datasets/futo-org/swipe.futo.org) include up to two preceding words from the prompt. Rejected swipes count as misses. The range samples were also evaluated on earlier builds.

@@ -8,6 +8,8 @@ For a short swipe that ends between keys, Ducking uses an on-device neural netwo
 
 Try swiping “our son” and “sometime soon”. The letters trace the same path, so Ducking can use the previous word to choose the spelling. For different paths like “at” and “art”, it also checks how close your thumb came to the middle key and how long it stayed there.
 
+If a word is missing from all three suggestions, Ducking can now use the order of keys along your swipe to find it. A strong match can take first place. A weaker one can appear on the right without changing your text. [See how this works on recorded swipes](Benchmarks/Results.md).
+
 For a longer swipe, Ducking checks the turns in the middle of the word. Try swiping “most of these” with a rounded turn through S. When both on-device models see the extra movement, “these” can beat the more predictable “the”. Ducking also recognizes “timeboxing”, “copium”, “isekai” and “roguelike”.
 
 When a swipe could mean “developer” or “developed”, Ducking checks the preceding word and the last part of the stroke together. Try the same loose swipe after “a” and “we”. An ambiguous ending can change with the sentence. A precise swipe still wins.

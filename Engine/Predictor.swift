@@ -2240,6 +2240,108 @@ final class Predictor {
             }
             #endif
         }
+        // The geometric shortlist can miss the entire word when a user
+        // cuts several corners or slips on the first or last letter.
+        #if DUCKING_TRAIN_SEARCH
+        let useSearch = true
+        #else
+        let useSearch = language?.search != nil && best.first.map {
+            $0.score >= 1.3 && (chat[$0.text] ?? 0) < 0.6
+        } == true
+        #endif
+        if useSearch, preferCommon, learned.isEmpty, !exact, best.count >= 3,
+           let lead = best.first, let language, points.count >= 11, length > 4.2,
+           deviation > 0.82, personal[lead.text] == nil, terms[lead.text] == nil,
+           !Self.shorthand.contains(lead.text), habits?.frequent(lead.text) != true,
+           let reading = temporalReading, let current = reading.likelihood(lead.text),
+           current < -1.5 {
+            let masks = reading.alignmentMasks()
+            let top = best.prefix(3)
+            var hypotheses = [(hit:Match,score:Double,raw:Double)]()
+            var examined = 0
+            search: for (bucket,_) in nearby {
+                let start = bucket/26, end = bucket%26
+                guard masks.start & (1 << start) != 0, masks.end & (1 << end) != 0 else { continue }
+                for stroke in strokes[bucket] {
+                    let word = stroke.text, count = word.utf8.count
+                    guard (4...16).contains(count), count >= 6 || stroke.bonus > 0,
+                          masks.accepts(word), !top.contains(where:{ $0.text == word }),
+                          !Self.shorthand.contains(word), personal[word] == nil, terms[word] == nil,
+                          !Self.deliberateOnly.contains(word), !isSpellingFragment(word,of:lead.text),
+                          count >= 6 || common.contains(word) else { continue }
+                    examined += 1
+                    if examined > 72 { break search }
+                    guard let raw = reading.likelihood(word), raw > current+0.5, raw > -Double(2*count+3) else { continue }
+                    let score = raw + 0.28*stroke.prior + (common.contains(word) ? 0.75:0)
+                    let hit:Match = (word,lead.score,stroke.prior)
+                    if let i = hypotheses.firstIndex(where:{ $0.score < score }) {
+                        hypotheses.insert((hit,score,raw),at:i)
+                        if hypotheses.count > 3 { hypotheses.removeLast() }
+                    } else if hypotheses.count < 3 {
+                        hypotheses.append((hit,score,raw))
+                    }
+                }
+            }
+            if !hypotheses.isEmpty, let local = sequenceReading,
+               let baseline = local.likelihood(lead.text) {
+                let third = best[2]
+                let original = max(-80,current), old = max(-80,baseline)
+                #if !DUCKING_TRAIN_SEARCH
+                var choice:Match?, margin = -1.45
+                #endif
+                for (index,item) in hypotheses.enumerated() {
+                    let alt = item.hit, word = alt.text
+                    guard let other = local.likelihood(word), other >= baseline-8 else { continue }
+                    let prior = max(-80,other)
+                    let rank = best.firstIndex(where:{ $0.text == word })
+                    let gap = rank.map { min(6,best[$0].score-lead.score) } ?? 6
+                    var x = comparison(lead,(word,lead.score+gap,alt.prior),rank:rank ?? 18).features
+                    x += [original,item.raw,item.raw-original,old,prior,prior-old,Double(index),
+                          item.score-hypotheses[0].score,Double(hypotheses.count),
+                          min(6,third.score-lead.score),common.contains(third.text) ? 1:0,
+                          max(-80,reading.likelihood(third.text) ?? -80),
+                          max(-80,local.likelihood(third.text) ?? -80),
+                          Double(lead.text.utf8.count),Double(word.utf8.count),
+                          min(8,Double(points.count)/Double(word.utf8.count))]
+                    #if DUCKING_TRAIN_SEARCH
+                    print("search",lead.text,third.text,word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                    #else
+                    guard let selector = language.search,
+                          !["fuck","shit","dick","cock","cunt","porn","slut"].contains(word) else { continue }
+                    // Sparse motion and a much worse geometric fit can give
+                    // false confidence to a common word with fewer turns.
+                    let rate = Double(points.count)/max(x[63],x[64])
+                    var value = selector.score(x) - 1.8*min(1,max(0,(8-rate)/3))
+                    if common.contains(lead.text) || lead.prior > 2 { value -= 0.75 }
+                    if !common.contains(word) && alt.prior < 0 { value -= 1 }
+                    if other < baseline { value -= 0.9 }
+                    if x[9] < 1.85 && x[25] > x[9]+0.30 { value -= 3.75 }
+                    // For a short common word, keep the original when
+                    // the thumb landed much closer to its endpoint. Sparse
+                    // traces sharing both endpoints can also lose a turn.
+                    if common.contains(lead.text), x[63] <= 5, x[64] <= 5,
+                       max(x[29]-x[13],x[30]-x[14]) > 0.55 ||
+                       (rate < 7 && x[7] == 1 && x[8] == 1 && x[25] > x[9]) {
+                        value = min(value,0)
+                    }
+                    if value > margin { choice = alt; margin = value }
+                    #endif
+                }
+                #if !DUCKING_TRAIN_SEARCH
+                if var hit = choice {
+                    // A weaker reading can occupy the last slot. Keep a
+                    // close third option and any personally learned word.
+                    let promote = margin > 0.45
+                    if personal[third.text] == nil, habits?.frequent(third.text) != true,
+                       !Self.shorthand.contains(third.text), promote || third.score-lead.score > 0.74 {
+                        if let i = best.firstIndex(where:{ $0.text == hit.text }) { best.remove(at:i) }
+                        hit.score = promote ? lead.score-0.12 : third.score
+                        best.insert(hit,at:promote ? 0:2)
+                    }
+                }
+                #endif
+            }
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -3868,6 +3970,42 @@ private struct KeySequence {
     struct Reading {
         let scores:[Double]
 
+        // A bit per frame gives a cheap necessary condition for a
+        // plausible CTC alignment. Consecutive identical letters share
+        // one key. Blank frames can separate any two visits.
+        struct Masks {
+            var keys = [UInt32](repeating:0,count:26)
+            var start = UInt32(0), end = UInt32(0)
+            func accepts(_ word:String) -> Bool {
+                var available = UInt32.max, last = UInt8(0)
+                for byte in word.utf8 where byte != 39 && byte != last {
+                    guard byte >= 97 && byte <= 122 else { return false }
+                    let slots = keys[Int(byte-97)] & available
+                    if slots == 0 { return false }
+                    available = UInt32.max << (slots.trailingZeroBitCount+1)
+                    last = byte
+                }
+                return true
+            }
+        }
+
+        func alignmentMasks() -> Masks {
+            var masks = Masks()
+            var left = 1.0, right = 1.0
+            for frame in 0..<frames {
+                let t = frame*27, u = (frames-1-frame)*27
+                for j in 0..<26 {
+                    let p = scores[t+j+1]
+                    if p > 0.0006 { masks.keys[j] |= 1 << frame }
+                    if left*p > 0.0015 { masks.start |= 1 << j }
+                    if right*scores[u+j+1] > 0.0015 { masks.end |= 1 << j }
+                }
+                left *= scores[t]
+                right *= scores[u]
+            }
+            return masks
+        }
+
         func likelihood(_ word:String) -> Double? {
             var labels = [0]
             for c in word.utf8 where c != 39 {
@@ -3930,7 +4068,7 @@ private final class SwipeLanguage {
         let pairContext:SwipePairContext?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -3945,7 +4083,7 @@ private final class SwipeLanguage {
     let pairContext:SwipePairContext?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -3987,6 +4125,7 @@ private final class SwipeLanguage {
         temporal = p.temporal.flatMap(KeySequence.init)
         turnChoice = p.turnChoice
         brief = p.brief
+        search = p.search
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }
