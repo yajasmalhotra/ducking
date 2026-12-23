@@ -1784,6 +1784,7 @@ final class Predictor {
         } ?? false
         #endif
         lazy var sequenceReading = language?.sequence?.read(points)
+        lazy var temporalReading = language?.temporal?.read(points)
         if checkSequence, preferCommon, !exact, let lead = best.first, best.count > 1,
            personal[lead.text] == nil, learned.isEmpty,
            !Self.shorthand.contains(lead.text), terms[lead.text] == nil,
@@ -2059,7 +2060,7 @@ final class Predictor {
            personal[lead.text] == nil, habits?.frequent(lead.text) != true,
            !Self.shorthand.contains(lead.text), terms[lead.text] == nil,
            (chat[lead.text] ?? 0) < 0.6 || (lead.text.utf8.count <= 4 && length >= 6),
-           let reading = language?.temporal?.read(points),
+           let reading = temporalReading,
            let primary = reading.likelihood(lead.text), primary.isFinite {
             let phrase = (chat[lead.text] ?? 0) >= 0.6
             lazy var baseline = sequenceReading?.likelihood(lead.text)
@@ -2130,6 +2131,108 @@ final class Predictor {
                 #endif
             }
             #if !DUCKING_TRAIN_TURNS
+            if choice > 0 {
+                var hit = best.remove(at:choice)
+                hit.score = lead.score-0.1
+                best.insert(hit,at:0)
+            }
+            #endif
+        }
+        // A stop near an interior key can distinguish short, nearly
+        // collinear words even when the start and lift are ambiguous.
+        #if DUCKING_TRAIN_BRIEF
+        let checkBrief = true
+        #else
+        let checkBrief = language?.brief != nil
+        #endif
+        if checkBrief, preferCommon, !exact, learned.isEmpty, best.count > 1,
+           let lead = best.first, (2...4).contains(lead.text.utf8.count),
+           points.count >= 6, length < 18, best[1].score-lead.score <= 2,
+           !Self.shorthand.contains(lead.text), personal[lead.text] == nil,
+           terms[lead.text] == nil, spelling(lead.text) == lead.text,
+           VisitRanker.path(lead.text).count >= 2,
+           habits?.frequent(lead.text) != true, let language {
+            let primary = VisitRanker.path(lead.text)
+            lazy var middle = language.bridge?.context(left:prev)
+            func reading(_ hit:Match) -> [Double] {
+                let word = hit.text, keys = VisitRanker.path(word)
+                let first = keys[0], last = keys[keys.count-1]
+                let prior = middle.flatMap { language.bridge?.evidence(word,after:$0) } ?? 0
+                let local = sequenceReading?.likelihood(word) ?? -45
+                let joint = temporalReading?.likelihood(word) ?? -45
+                var values = [Double(keys.count), min(6,max(-6,prior)), max(-45,local), max(-45,joint),
+                              a.x-first.x,a.y-first.y,b.x-last.x,b.y-last.y]
+                // Earliest and latest frames can include a landing or a slip.
+                // Compare each key with the rest of the stroke as well.
+                var worst = 0.0, linger = 0.0, mass = 0.0
+                for (j,key) in keys.enumerated() {
+                    var near = 10.0, dwell = 0.0
+                    for p in points {
+                        let d = key.distance(p)
+                        near = min(near,d)
+                        dwell += max(0,1-d/0.8)
+                    }
+                    dwell /= Double(points.count)
+                    worst = max(worst,near)
+                    if j == 0 || j+1 == keys.count {
+                        values += [near,dwell]
+                    } else {
+                        linger = max(linger,dwell)
+                        mass += dwell
+                    }
+                }
+                return values + [worst,linger,mass]
+            }
+            lazy var first = reading(lead)
+            #if !DUCKING_TRAIN_BRIEF
+            // The subject-aware are/ate decision above uses explicit
+            // grammar. Keep it through this pass and allow feedback below.
+            let keepTense = !prev.isEmpty && (lead.text == "are" || lead.text == "ate")
+            var choice = 0, margin = 0.75
+            #endif
+            for i in best.indices.dropFirst().prefix(4) {
+                let alt = best[i], word = alt.text
+                guard (2...4).contains(word.utf8.count),
+                      max(word.utf8.count,lead.text.utf8.count) >= 3,
+                      alt.score-lead.score <= 2, personal[word] == nil,
+                      common.contains(word), !Self.shorthand.contains(word),
+                      !Self.deliberateOnly.contains(word), spelling(word) == word,
+                      terms[word] == nil else { continue }
+                let keys = VisitRanker.path(word)
+                guard keys.count >= 2, keys != primary, a.distance(keys[0]) < 1.1,
+                      b.distance(keys[keys.count-1]) < 1.1 else { continue }
+                let other = reading(alt)
+                guard min(other[2]-first[2],other[3]-first[3]) > -10 else { continue }
+                var x = comparison(lead,alt,rank:i).features
+                x += first + other
+                for j in first.indices { x.append(other[j]-first[j]) }
+                #if DUCKING_TRAIN_BRIEF
+                print("brief",lead.text,word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                guard let selector = language.brief else { break }
+                if keepTense { break }
+                // Never introduce a sensitive word on an uncertain path.
+                // Deliberate spellings and personal vocabulary still work.
+                if ["ass","sex","fuck","shit","dick","cock","cunt","porn","slut"].contains(word) { continue }
+                var value = selector.score(x)
+                // Subject agreement breaks a tie even if the lift drifts
+                // toward S. A singular subject can take either tense.
+                if lead.text == "has", word == "had" {
+                    let subject = ["both","all"].contains(prev) ? phrasePrefix.dropLast().last : prev
+                    if let subject, ["we","you","they","i"].contains(subject) {
+                        value = max(value,1)
+                    }
+                }
+                // A request followed by a stroke reaching D is more likely
+                // to be a verb than the conjunction on the shorter path.
+                if lead.text == "as", word == "add", other[10] < 0.72,
+                   prev == "please" || (prev == "you" && ["can","could","would","will"].contains(phrasePrefix.dropLast().last ?? "")) {
+                    value = max(value,1)
+                }
+                if value > margin { margin = value; choice = i }
+                #endif
+            }
+            #if !DUCKING_TRAIN_BRIEF
             if choice > 0 {
                 var hit = best.remove(at:choice)
                 hit.score = lead.score-0.1
@@ -2246,6 +2349,10 @@ final class Predictor {
     private static func repeatedLetterForm(_ word:String, after prev:String, prefix:[String]) -> String? {
         let before = prefix.count > 1 ? prefix[prefix.count-2].lowercased() : ""
         switch word {
+        case "son","soon":
+            if ["my","his","her","your","their","our","only","eldest","youngest"].contains(prev) { return "son" }
+            if ["as","sometime","how","coming","back","arriving","leaving","very"].contains(prev)
+                || (prev == "you" && ["see","call","text"].contains(before)) { return "soon" }
         case "to","too":
             if before.isEmpty && ["me","way","far","not"].contains(prev) { return "too" }
             if ["it's","that's","i'm","you're","is","was","are","were"].contains(before),
@@ -3823,7 +3930,7 @@ private final class SwipeLanguage {
         let pairContext:SwipePairContext?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -3838,7 +3945,7 @@ private final class SwipeLanguage {
     let pairContext:SwipePairContext?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -3879,6 +3986,7 @@ private final class SwipeLanguage {
         sequenceChoice = p.sequenceChoice
         temporal = p.temporal.flatMap(KeySequence.init)
         turnChoice = p.turnChoice
+        brief = p.brief
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }

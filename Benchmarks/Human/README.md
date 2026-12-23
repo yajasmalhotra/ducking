@@ -1044,7 +1044,7 @@ for s in calibration varied sim extra; do
 done
 python3 Training/turns.py "$d/prior/Engine/context.txt" "$d/temporal.json" "$d/trained.txt" \
     "$d/calibration.row" "$d/varied.row" "$d/sim.row" "$d/extra.row"
-cmp Engine/context.txt "$d/trained.txt"
+git show 4a84d98:Engine/context.txt | cmp - "$d/trained.txt"
 ```
 
 The comparison uses 50 features shared with the preference scorer plus two scores and their difference from each sequence model. During fitting use only public or synthetic examples where the original choice matches the final output and one of the two choices matches the prompt. The training script uses NumPy with one thread. PyTorch uses three CPU threads. Exact coefficients can depend on the build of the math libraries.
@@ -1071,3 +1071,36 @@ done
 ```
 
 Compare word gesture rows including rejections. Count a gain when field four changes from a wrong answer to field two. Count losses the other way around. For the two new simulations, group by field seven of the input. Each of 96 planned phrases has 48 attempts. Half include a pause. The second seed changes the gestures and retains the same prompts. The cases with “beehive” and “Beyhive” informed the vocabulary. For timing, follow the 4,000-gesture method from the sequence section.
+
+## Short swipe alternatives
+
+Use the public training blocks in `calibration.tsv`, synthetic motions in `sim.tsv` and CC0 English sentences in `english.txt` from [Reading key sequences](#reading-key-sequences). Set `d` to their absolute directory. Generate 40,000 more motions with one or two words of left context. Sample both common phrases and distinct contexts. Keep the initial and final points when thinning a trace.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+mkdir -p "$d/b44"
+git archive 4a84d98 Engine | tar -x -C "$d/b44"
+python3 Training/brief.py --simulate "$d/english.txt" > "$d/natural.tsv"
+swiftc -O -D DUCKING_TRAIN_BRIEF Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect-brief"
+for s in calibration sim natural; do
+    awk -F '\t' 'length($1)<=5' "$d/$s.tsv" | "$d/collect-brief" --rows --cold > "$d/$s.brief"
+done
+python3 Training/brief.py --fit "$d/brief.txt" "$d/calibration.brief" "$d/sim.brief" "$d/natural.brief"
+cmp Engine/context.txt "$d/brief.txt"
+```
+
+The collector logs the existing 50 pair features, 15 measurements for each word and 15 differences. These include two sequence likelihoods, context, endpoint errors, time near each endpoint and coverage of interior keys. Both words must have distinct paths and two to four letters, with at least one word of three or more letters. Only fit when the original choice survived the remaining passes and one of the two options was correct. The 24 hidden units train on 34,041 comparisons including 2,059 whose target was the alternative. Exact coefficients can depend on the numerical libraries.
+
+```sh
+swiftc -O "$d"/b44/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/previous"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/updated"
+python3 Benchmarks/Human/brief.py > "$d/paired.tsv"
+python3 Benchmarks/Human/brief.py --seed 632147 > "$d/repeatbrief.tsv"
+for s in paired repeatbrief dev-motion test-motion sample unseen blind; do
+    (cd "$d/b44" && "$d/previous" --rows --cold < "$d/$s.tsv" > "$d/old-$s.log")
+    "$d/updated" --rows --cold < "$d/$s.tsv" > "$d/new-$s.log"
+    grep '^gesture correct' "$d/old-$s.log" "$d/new-$s.log"
+done
+```
+
+Each seed pairs 96 predetermined prompts with 48 movements per prompt. Paired prompts share the random seed so their motion conditions are comparable. The second seed tests new movements on the same prompts. It cannot measure generalization to new phrases. Use the public recordings separately. The additional recorded split `blind.tsv` was first used with Build 44.

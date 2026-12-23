@@ -247,6 +247,30 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Noisy short gestures from Benchmarks/Human/brief.py (default seed).
+do {
+    func choices(_ stroke:[Point], _ words:[String]) -> [String] {
+        expanded.swipe(stroke,after:words.last ?? "",phrasePrefix:words)
+    }
+    let crossing = [Point(0.93812,1.83927),Point(1.07362,1.77081),Point(1.28712,1.74313),
+        Point(1.77442,1.49530),Point(2.88209,1.00066),Point(3.42372,0.76707),
+        Point(3.70165,0.68829),Point(3.90844,0.54512),Point(4.07087,0.53078),
+        Point(4.13341,0.56473),Point(4.09925,0.49639)]
+    let art = choices(crossing,["modern"])
+    expect(art.first == "art" && art.contains("at"),"modern art with a brief stop near R")
+    let shared = [Point(1.88113,1.87645),Point(2.30219,1.68853),Point(3.93409,1.25731),
+        Point(6.20996,0.91904),Point(7.89152,0.76106),Point(7.99908,1.19030),
+        Point(7.82784,2.02742),Point(7.47544,2.66044),Point(7.37059,2.66311)]
+    expect(choices(shared,["sometime"]).first == "soon","sometime soon")
+    expect(choices(shared,["our"]).first == "son","our son on the identical path")
+    let past = [Point(6.38527,1.44907),Point(5.03945,1.41715),Point(2.85006,1.51259),
+        Point(1.67702,1.43534),Point(2.00122,1.57520),Point(2.14074,1.55008)]
+    expect(choices(past,["they","both"]).first == "had","agreement after they both")
+    let request = [Point(0.40406,1.42682),Point(0.62616,1.45377),Point(1.12585,1.62338),
+        Point(1.55710,1.60644),Point(2.09445,1.68013),Point(2.34748,1.80526),Point(2.54372,1.86021)]
+    expect(choices(request,["please"]).first == "add","please add on a clipped stroke")
+    expect(choices(Layout.path("as"),["please"]).first == "as","respect clear AS")
+}
 // Use the same imprecise gesture in several sentences. The final key
 // lies between T, F and G (pair_context.py, default seed).
 do {

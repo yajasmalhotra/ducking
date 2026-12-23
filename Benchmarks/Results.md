@@ -1,5 +1,37 @@
 # Ducking keyboard benchmarks
 
+## Build 45 · Close calls on short swipes
+
+[Replay instructions](Human/README.md#short-swipe-alternatives) compare Build 44 (4a84d98) and Build 45 with no personal history. The [FUTO swipe-1 recordings](https://huggingface.co/datasets/futo-org/swipe.futo.org) include up to two preceding words from the prompt. Rejected swipes count as misses. The range samples were also evaluated on earlier builds.
+
+| Recorded gestures | Attempts | First, 44 → 45 | Top three, 44 → 45 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,387 → 46,402 | 48,086 → 48,086 | 31 | 16 |
+| Test | 48,401 | 42,578 → 42,596 | 44,255 → 44,254 | 26 | 8 |
+| First range sample | 11,222 | 9,929 → 9,928 | 10,263 → 10,263 | 4 | 5 |
+| Second range sample | 11,604 | 10,106 → 10,118 | 10,490 → 10,490 | 13 | 1 |
+| Third range sample | 9,871 | 8,931 → 8,935 | 9,188 → 9,188 | 5 | 1 |
+
+On the recorded test split, the first choice improved by 18 words out of 48,401. Four “had” swipes previously read as “has” improved. Three “thus” swipes became “this”. One fewer target appeared in the top three.
+
+The on-device model compares a close alternative with the original winner. It considers the time spent near keys, how closely the motion follows each spelling, and the preceding words. It shares the two sequence readings with existing passes. Separate rules handle subject agreement, requests like “please add” and repeated vowels in “our son” and “sometime soon”. The results include those rules. An early candidate changed “I ate dinner” to “I are dinner”. The release preserves the existing subject-aware decision.
+
+| Simulation | Attempts | First, 44 → 45 | Top three, 44 → 45 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short words, first seed | 4,608 | 4,005 → 4,135 | 4,467 → 4,468 | 141 | 11 |
+| Short words, second seed | 4,608 | 3,982 → 4,084 | 4,451 → 4,456 | 123 | 21 |
+| Quick swipes | 4,096 | 3,727 → 3,751 | 3,990 → 3,990 | 27 | 3 |
+| Compact strokes | 5,600 | 5,065 → 5,080 | 5,363 → 5,364 | 17 | 2 |
+| Two-letter context | 3,840 | 3,482 → 3,482 | 3,695 → 3,695 | 0 | 0 |
+
+The two short-word runs use the same prompts with different gestures. Overall, 264 first choices improved and 32 regressed. “Add” went from 73 to 137 correct out of 192, while “as” stayed at 150. “Soon” improved from 137 to 179 and “son” from 175 to 178. The biggest tradeoff was tense. “Had” improved from 1,100 to 1,210 while “has” fell from 1,432 to 1,410, each out of 1,536. The protected texting and longer-word groups were unchanged, including 94 of 96 correct “subagent” swipes. These are targeted simulations, so the size of this gain is specific to these prompts.
+
+The 5,376 current-vocabulary checks held at 4,665 correct first choices. On 4,750 specificity checks, one “pod” changed to “loud”, taking first choices from 4,524 to 4,523. The top three held at 4,674.
+
+The weights add 51,194 bytes to the bundled resource. Three interleaved runs per build on the same 4,000 development gestures measured 0.755 → 0.764 ms median decode time and 2.093 → 2.098 ms at the 95th percentile. Median peak process footprint was 23.7 → 22.5 MiB. These Mac process measurements include normal variation. They do not establish a memory saving or measure iPhone touch latency.
+
+Swift regression checks, microphone conversion, the simulator release, signed iPhone build and Mac preview passed. An independent host app verified 24 typing results on a clone of the prepared simulator. The original simulator retained Ducking after shutdown and an in-place update. The Revyl launcher separately enabled and selected Ducking on a fresh iPhone using the configured cloud build. No physical iPhone was connected.
+
 ## Build 44 · Reading turns inside longer words
 
 On the public test split, Ducking gained 78 first choices across 48,401 words. The gain was smaller on 9,871 gestures downloaded after the weights and thresholds were frozen. On that sample, “module” replaced “middle” correctly, but “weekly” became “willy”. Two- and three-letter target accuracy was unchanged in all five public comparisons.
