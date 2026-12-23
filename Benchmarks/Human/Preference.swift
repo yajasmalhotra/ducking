@@ -13,7 +13,8 @@ import Foundation
         let verbose = CommandLine.arguments.contains("--rows")
         while let row = readLine() {
             let f = row.split(separator:"\t",omittingEmptySubsequences:false)
-            if f[0] == "learn" {
+            // A public prompt can itself be the word “learn”.
+            if f.count == 3 && f[0] == "learn" {
                 if session != f[1] {
                     session = String(f[1])
                     history = TypingHabits(nil)

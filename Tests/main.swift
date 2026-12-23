@@ -247,6 +247,43 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Simulated fast stroke 1204 from Benchmarks/Human/sequence.py. P and O
+// are barely separated and the last two turns of "posted" are clipped.
+do {
+    let path = [
+        Point(9.35626,0.77906),Point(9.17730,0.61227),Point(9.04388,0.52631),Point(8.97827,0.60171),
+        Point(8.56891,0.57024),Point(7.62947,0.56889),Point(6.22206,0.81369),Point(4.83980,1.14821),
+        Point(3.84782,1.25824),Point(2.91417,1.41954),Point(3.26717,1.28268),Point(4.00190,1.42438),
+        Point(4.44716,1.20121),Point(4.43545,1.13102),Point(3.99735,0.95814),Point(3.44009,0.90379),
+        Point(2.71868,0.88270),Point(2.53415,1.06055),Point(2.74915,1.56332),Point(2.71062,1.78629)
+    ]
+    let options = expanded.swipe(path,after:"i",phrasePrefix:["i"])
+    expect(options.first == "posted" && options.contains("pushed"),"align skipped turns and keep the runner-up")
+    var history = TypingHabits(nil)
+    for _ in 0..<6 { history.record(["i","pushed"]) }
+    expect(expanded.swipe(path,after:"i",habits:history,phrasePrefix:["i"]).first == "pushed",
+           "keep the familiar phrase when the swipe is ambiguous")
+    expect(expanded.isSpellingFragment("temperatur",of:"temperature"),"protect a clipped ending")
+    expect(!expanded.isSpellingFragment("crosswind",of:"friend"),"allow a distinct longer word")
+    expect(!expanded.isSpellingFragment("charge",of:"charger"),"allow a real shorter word")
+    // Sparse samples alone should not replace a familiar long word
+    // with an unusual alternative (simulation 3443).
+    let sparse = [
+        Point(3.98908,0.23073),Point(3.74060,0.26247),Point(3.14873,0.12961),Point(2.77153,0.19777),
+        Point(2.39408,0.32268),Point(1.83106,0.59333),Point(1.31502,0.68997),Point(1.26548,1.12822),
+        Point(1.79229,1.43552),Point(1.81233,1.42018),Point(1.79304,1.38509),Point(1.77902,1.43974),
+        Point(1.79428,1.39089),Point(1.78718,1.47845),Point(1.75529,1.46112),Point(2.91844,1.73638),
+        Point(4.20594,1.91161),Point(5.13848,2.15729),Point(5.27885,2.18326),Point(4.54327,2.07597),
+        Point(3.27558,1.73997),Point(2.35796,1.54023),Point(1.99873,1.41632),Point(2.17090,1.31904),
+        Point(2.66491,1.00821),Point(3.59688,0.94309),Point(4.93568,0.76019),Point(6.23382,0.45930),
+        Point(6.81167,0.37173),Point(6.13743,0.42564),Point(4.55488,0.41222),Point(3.84612,0.79938),
+        Point(4.62743,1.31164),Point(5.82072,1.78619),Point(6.40949,2.13997),Point(5.50527,1.94165),
+        Point(3.75134,1.27203),Point(2.71099,0.95132),Point(2.09720,0.86495),Point(2.03865,0.92119),
+        Point(2.15510,1.02122),Point(2.44609,1.23740),Point(2.58510,1.41889)
+    ]
+    expect(expanded.swipe(sparse,after:"it",phrasePrefix:["it"]).first == "transformed",
+           "avoid an unsupported rare word")
+}
 for word in ["quantitative","microbiology","diffusion"] {
     expect(expanded.swipe(Layout.path(word)).first == word,"supplemental swipe "+word)
     expect(!expanded.recognizes(word),"swipe vocabulary must not change the tap dictionary")

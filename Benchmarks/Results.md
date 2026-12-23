@@ -1,5 +1,37 @@
 # Ducking keyboard benchmarks
 
+## Build 38 · Reading key sequences
+
+For a swipe with turns and an uncertain first choice, Ducking now asks which sequence of keys best explains the movement. The new model learns from whole words without a timestamp for each intended key. It trained on 54,170 public and simulated gestures. A second model trained on 20,126 comparisons combines this reading with nearby words and the existing scores. Together the weights add 26,023 bytes. [Training and replay instructions](Human/README.md#reading-key-sequences)
+
+The extension compares at most five alternatives. A gesture with few samples per letter needs stronger evidence. So does a much shorter reading of a long swipe. The sequence check skips short direct sweeps, saved spellings and familiar first choices. The previous winner remains available if the sequence check changes the first choice. The extended list still contains uncommon spellings. For example, an early version shortened “temperature” to “temperatur”. The final build keeps “temperature” first on the same swipe, though the fragment can remain in the bar.
+
+| Public FUTO word gestures | Attempts | Build 37 first | Build 38 first | Gained | Lost | Top three, 37 → 38 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,179 | 46,295 | 156 | 40 | 48,071 → 48,078 |
+| Test | 48,401 | 42,349 | 42,487 | 179 | 41 | 44,238 → 44,249 |
+| Additional sample used for the fragment check | 11,222 | 9,882 | 9,911 | 35 | 6 | 10,262 → 10,263 |
+| Additional sample after that check | 11,604 | 10,072 | 10,097 | 36 | 11 | 10,489 → 10,489 |
+
+On the last sample, two- and three-letter targets stayed at 3,921 of 4,232, four to six letters rose from 3,422 to 3,433 of 4,114 and longer words rose from 2,729 to 2,743 of 3,258. A gain is a previously wrong first choice that is now correct. A loss is the reverse. Another 64 gestures changed from one wrong answer to another. “Neutron” replaced “neuron” correctly in the earlier sample. “Football” became “focal” incorrectly in the last one.
+
+Development and test are reused public splits. The additional samples come from different byte ranges of the public training file, outside the ranges used to fit the models. Prompts and contributors may overlap. This is prompted prose with the preceding words supplied. It cannot establish a real-world improvement for individual users. Both builds use the corrected replay tool that counts the word “learn” as a swipe when a path is present.
+
+| Simulated gestures | Attempts | Build 37 first | Build 38 first |
+| --- | ---: | ---: | ---: |
+| Fast or hesitant, development | 4,096 | 3,676 | 3,681 |
+| Fast or hesitant, second seed | 4,096 | 3,684 | 3,687 |
+| Extended and familiar vocabulary | 3,200 | 2,982 | 2,997 |
+| Specific and contemporary vocabulary | 4,750 | 4,501 | 4,508 |
+| Compact words | 5,600 | 5,048 | 5,050 |
+| Drift | 9,600 | 7,904 | 7,904 |
+| Initialisms and controls | 8,000 | 6,062 | 6,061 |
+| Two-letter arcs including activation | 1,500 | 1,464 | 1,464 |
+
+Across both fast and hesitant seeds “subagent” and “subagents” each scored 128/128, “hi” scored 114/128 and “ig” scored 110/128 in both versions. The activation check rejected 12 of the 14 “hi” misses and five of the 18 “ig” misses. The extended test includes six changes from “watercolour” to “watercolor”, which count as gains under exact US spelling. “Crosswind” improved from 17 to 22 of 50. A personal-history regression test checks that a familiar “I pushed” can resist the new “I posted” reading.
+
+On the first 4,000 development word gestures, three optimized runs per version in 37/38/38/37/37/38 order gave median p95 decoding times of 1.707 ms and 1.713 ms. Peak process footprint ranged from 20.67 to 20.75 MB across all six runs. The timer measures the decoder on this Mac and excludes loading, input delivery, animation and haptics. The signed iPhone, simulator and Mac preview builds passed. The independent simulator host passed its typing and editing checks. Physical iPhone responsiveness remains unverified.
+
 ## Build 37 · Near-edge taps and the following word
 
 When an ambiguous tap makes a real word, Ducking can wait for the next word before suggesting a repair. For example, “we are dinner” can get an “ate dinner” suggestion if R landed near T. Acceptance is explicit and undoable. The extension uses the calibrated key centers and compares alternatives with a ten-unit neural model trained on 48,000 mirrored comparisons from Tatoeba CC0 English sentences. The extra context weights add 5,598 bytes. It retains tap alternatives for one word and skips touch calibration on uncertain samples.

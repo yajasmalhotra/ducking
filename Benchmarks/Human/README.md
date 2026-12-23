@@ -780,3 +780,71 @@ done
 ```
 
 Run both from the Build 37 root. Build 36 ignores the additional context field. Use `--rows` for literal text and suggestion labels. The last line reports timing and varies by run. “Early” scores the complete second word before Space. “Partial” counts any earlier phrase offer while entering that word. “After” scores the offer following Space. The replay accepts matching offers when the text is still literal and checks the resulting text and availability of Undo. A separate editor test performs Undo.
+
+## Reading key sequences
+
+Run from the repository root on macOS. Follow the public data steps above for the pinned revision, training TSV, motion inputs, English CC0 sentences and calibration TSV. Keep the block order identical. The recognizer uses only normalized movement and the intended keys. The second model sees the candidates, their motion scores and context. This training process never reads the user's keyboard history.
+
+The first stage used Python 3.13, PyTorch 2.16.0 on CPU and NumPy 2.5.5. Install those packages only in a separate training environment. Set `torchpy` to that environment's Python. The other commands use the same NumPy environment as the earlier selectors. An existing checkout with the committed context file works for exact replay without PyTorch. Differences in math libraries, versions or threads can change the trained coefficients.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 MACOSX_DEPLOYMENT_TARGET=26.0 VECLIB_MAXIMUM_THREADS=1
+"$torchpy" Training/sequence.py "$d/train.tsv" "$d/layers.json"
+python3 Training/sequence_motion.py "$d/english.txt" > "$d/varied.tsv"
+python3 Training/selection.py --simulate "$d/english.txt" > "$d/sim.tsv"
+python3 Training/phrasing.py --simulate "$d/english.txt" > "$d/extra.tsv"
+swiftc -O -D DUCKING_TRAIN_SEQUENCE Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect"
+```
+
+Each frame contains 26 distances to keys, two coordinates, position in the stroke, start and end flags, sample count, length and six neighboring displacement vectors with their magnitudes. The model emits per-frame scores for 26 letters and a blank. Training uses connectionist temporal classification (CTC). Inference merges repeated keys and omits apostrophes before summing alignment probabilities. Those spelling distinctions still rely on language and user feedback.
+
+The collector needs the first-stage weights while producing comparison rows. Use a temporary resource directory to keep the original model intact. Use absolute paths for `d` and run the logging executable on simulated or public input only.
+
+```sh
+mkdir -p "$d/seq/Engine"
+cp Engine/*.txt Engine/*.tsv Engine/detail.bin "$d/seq/Engine/"
+python3 - "$d" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+p = d / "seq/Engine/context.txt"
+model = json.loads(p.read_text())
+model["sequence"] = json.loads((d / "layers.json").read_text())
+p.write_text(json.dumps(model, separators=(",", ":")) + "\n")
+PY
+for name in calibration varied sim extra; do
+    (cd "$d/seq" && "$d/collect" --cold --rows < "$d/$name.tsv" > "$d/$name.seq")
+done
+python3 Training/sequence_choice.py Engine/context.txt "$d/layers.json" "$d/sequence-context.txt" \
+    "$d/calibration.seq" "$d/varied.seq" "$d/sim.seq" "$d/extra.seq"
+cmp Engine/context.txt "$d/sequence-context.txt"
+```
+
+Build both replays with the same harness. A three-column history command starts with “learn”. A six-column swipe for the word “learn” must be counted as a gesture. The `--cold` flag disables personal habits. The replay filters sub-point motion and uses Balanced activation. Personal choices are tested separately in `test.sh`.
+
+```sh
+mkdir -p "$d/build37"
+git archive e95978b Engine | tar -x -C "$d/build37"
+swiftc -O "$d"/build37/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/prior"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/current"
+python3 Benchmarks/Human/sequence.py > "$d/quick.tsv"
+python3 Benchmarks/Human/sequence.py --seed 1926084 > "$d/fresh.tsv"
+python3 Benchmarks/Human/detail.py > "$d/extended.tsv"
+python3 Benchmarks/Human/specificity.py --check > "$d/specific.tsv"
+for start in 300000000 2300000000 1400000000 3400000000; do
+    curl -fsSL --range "$start-$((start+33554431))" --max-filesize 33554432 \
+        "$root/train.jsonl" -o "$d/sequence-$start" || exit 1
+    test "$(wc -c < "$d/sequence-$start")" -eq 33554432 || exit 1
+    sed '1d;$d' "$d/sequence-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/s-$start.tsv"
+done
+cat "$d/s-300000000.tsv" "$d/s-2300000000.tsv" > "$d/sample.tsv"
+cat "$d/s-1400000000.tsv" "$d/s-3400000000.tsv" > "$d/unseen.tsv"
+for set in dev-motion test-motion sample unseen quick fresh extended specific; do
+    (cd "$d/build37" && "$d/prior" --cold --rows < "$d/$set.tsv" > "$d/old-$set.log")
+    "$d/current" --cold --rows < "$d/$set.tsv" > "$d/new-$set.log"
+    grep '^gesture correct' "$d/old-$set.log" "$d/new-$set.log"
+done
+```
+
+The new motion generator fixes 64 phrases across four groups. Each target has 64 attempts per seed. Half add a short pause. Both seeds share prompts. Compare exact lowercase words, keeping rejected strokes as misses. Use the gesture rows for transcription accuracy. Single-letter prompts are separate activation controls. The second pair of public ranges was first used after the fragment check was added. The prior public samples and the first new pair informed development.
+
+For timing, filter `dev-motion.tsv` to the first 4,000 rows with field six equal to `gesture`. Run the same two executables with `--cold` and no `--rows`, from their own resource directories, under `/usr/bin/time -l`. The activation counts for “hi” and “ig” use the same paths filtered by the first field and the `Intent.swift` harness with `--rows`.
