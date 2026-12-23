@@ -1,0 +1,8 @@
+.DS_Store
+*.app/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+.build/
+build/
+*.mobileprovision

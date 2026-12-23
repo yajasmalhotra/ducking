@@ -1,1 +1,41 @@
-# ducking
+# Ducking
+
+An English keyboard for iOS 26 and later. Ducking learns where you tap, uses nearby words to resolve typos, and knows that “fucking” and “ducking” are both words.
+
+The extension uses UIKit’s keyboard-style input view, translucent keycaps, SwiftUI Liquid Glass, SF Symbols and an opaque fallback for Reduce Transparency. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
+
+## Try it
+
+- Tap hellp and choose Hello. Swipe world and use 123 for punctuation. Double-tap Shift for caps lock.
+- Start a swipe just to the F side of the F/G boundary, continue through O to D, then swipe morning. If Food wins narrowly and Good is an alternative, look for Good morning in the first suggestion slot. Tap to accept both words. Clear gestures should outweigh the phrase prior.
+- Use the delete key immediately after committing a swipe to undo the word. Suggestions append a space.
+
+## Touch learning and corrections
+
+- Ducking learns from recognized words followed by a separator and equal-length suggestions you choose. It stores aggregate offsets and counts by key, side and speed in local preferences. Tap paths and typed text are not saved. Offsets are capped at 24% of a key unit. Hold 123 to reset learning, or use Options in the Mac preview. The two profiles are separate.
+- Try typing “going gome ” and “was gome ”. The previous word changes the ranking. Ambiguous corrections are withheld. Tap the quoted suggestion to keep the original, or immediately press Delete after a correction to restore it. The extension also consults the system spellchecker to protect words it knows. This can make results differ from macOS.
+- English is the primary language. The keyboard preserves uppercase and mixed-case terms regardless of vocabulary. Engine/terms.txt adds technical terms, conversational English, texting slang, examples of AAVE and some Hinglish. These entries support recognition and many can be swiped. Coverage is partial. No grammar rewriting or dialect detection is performed.
+- Engine/recognized.txt is a recognition-only adaptation of [Hermit Dave’s FrequencyWords English 2018 list](https://github.com/hermitdave/FrequencyWords/blob/master/content/2018/en/en_50k.txt), based on OpenSubtitles. It is filtered, sorted and deduplicated with counts removed and distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Recognition does not guarantee a suggestion.
+
+## Dictation
+
+1. Open the Ducking app and tap **Dictate**. Grant microphone permission. Apple may download an English speech model on first use. SpeechAnalyzer and SpeechTranscriber process microphone buffers on device. The app does not write audio files or use a transcription service.
+2. Tap **Stop** and review the text. Recording also stops after 90 seconds or when the app enters the background.
+3. Tap **Send to keyboard**, switch to the destination field and select Ducking. Tap **Insert dictation** to insert the reviewed text. The extension cannot start recording. It reads the shared container without Full Access. Dismissal or insertion records the item ID in the extension so it is not offered again.
+4. The handoff expires after two minutes. Sent text is stored in a protected App Group file excluded from backup. The app deletes expired data when active or next opened. Use **Withdraw dictation** or **Clear** to remove it right away.
+
+The Mac preview offers dictation in the sample field only. It has no shared keyboard extension.
+
+## iPhone setup
+
+Open Ducking.xcodeproj with Xcode 26 or newer. Enable the same App Group for both targets. If you change the group identifier, update Ducking.entitlements and Shared/Transfer.swift together. Choose your team for both targets and set unique identifiers, keeping the keyboard identifier prefixed by the app identifier followed by a dot. Run Ducking on your iPhone. Follow the app’s Settings instructions and switch with the globe. Full Access is disabled. Use the host app’s Paste menu and system password AutoFill. Apps can block extensions. Test secure fields, clipboard managers, keyboard switching and credential providers on hardware before relying on them.
+
+## Development
+
+Run `bash test.sh` on macOS for synthetic paths, completion, editing and contextual repair tests. Run `bash build-preview.sh` with a macOS 26 SDK or later and open Ducking Preview.app on macOS 26 or later. The iOS build requires Xcode and an iOS SDK. This is an unsigned development project, without distribution assets.
+
+Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War and Peace in [Peter Norvig’s big.txt](https://norvig.com/big.txt), plus heavily weighted sample phrases in training.txt. Rebuild with `python3 train.py /path/to/big.txt`. The model uses word counts, adjacent word counts, edit distance and sampled gesture geometry. It has no generative model or network service. The demo phrase is in training data. The tests are regression checks, not an accuracy estimate. Expect gaps with names, slang, fast overlapping taps, unusual punctuation, and languages other than English.
+
+## Product test
+
+Compare Ducking, Apple QuickPath and SwiftKey on the same phone. Randomize order and use fresh messages absent from training, with a mix of casual phrases and names. Record elapsed time to correct final text, manual corrections per 100 words and remaining errors. Separately count false repair suggestions. Only pursue the feature if correction effort falls without slowing typing or increasing final errors.

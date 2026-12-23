@@ -1,0 +1,328 @@
+// !$*UTF8*$!
+{
+archiveVersion = 1;
+classes = {
+};
+objectVersion = 56;
+objects = {
+AAAAAAAAAAAAAAAAAAAAAAA1 = {isa = PBXFileReference; path = "App/Dictation.swift"; sourceTree = "<group>"; lastKnownFileType = sourcecode.swift; };
+AAAAAAAAAAAAAAAAAAAAAAA2 = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAAAAAAAAAAAA1; };
+AAAAAAAAAAAAAAAAAAAAAAA3 = {isa = PBXFileReference; path = "Shared/Transfer.swift"; sourceTree = "<group>"; lastKnownFileType = sourcecode.swift; };
+AAAAAAAAAAAAAAAAAAAAAAA4 = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAAAAAAAAAAAA3; };
+AAAAAAAAAAAAAAAAAAAAAAA5 = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAAAAAAAAAAAA3; };
+00000000000000000000000A = {
+isa = "PBXFileReference";
+path = "App/DuckingApp.swift";
+sourceTree = "<group>";
+lastKnownFileType = "sourcecode.swift";
+};
+000000000000000000000014 = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000000A";
+};
+00000000000000000000000B = {
+isa = "PBXFileReference";
+path = "Keyboard/KeyboardController.swift";
+sourceTree = "<group>";
+lastKnownFileType = "sourcecode.swift";
+};
+000000000000000000000015 = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000000B";
+};
+00000000000000000000000C = {
+isa = "PBXFileReference";
+path = "Shared/Typing.swift";
+sourceTree = "<group>";
+lastKnownFileType = "sourcecode.swift";
+};
+000000000000000000000016 = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000000C";
+};
+00000000000000000000000D = {
+isa = "PBXFileReference";
+path = "Shared/Board.swift";
+sourceTree = "<group>";
+lastKnownFileType = "sourcecode.swift";
+};
+000000000000000000000017 = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000000D";
+};
+00000000000000000000000E = {
+isa = "PBXFileReference";
+path = "Engine/Predictor.swift";
+sourceTree = "<group>";
+lastKnownFileType = "sourcecode.swift";
+};
+000000000000000000000018 = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000000E";
+};
+00000000000000000000000F = {
+isa = "PBXFileReference";
+path = "Engine/model.tsv";
+sourceTree = "<group>";
+lastKnownFileType = "text";
+};
+000000000000000000000019 = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000000F";
+};
+000000000000000000000010 = {
+isa = "PBXFileReference";
+path = "Keyboard/Info.plist";
+sourceTree = "<group>";
+lastKnownFileType = "text.plist.xml";
+};
+000000000000000000000011 = {
+isa = "PBXFileReference";
+path = "Engine/terms.txt";
+sourceTree = "<group>";
+lastKnownFileType = "text";
+};
+00000000000000000000001B = {
+isa = "PBXBuildFile";
+fileRef = "000000000000000000000011";
+};
+000000000000000000000012 = {
+isa = "PBXFileReference";
+path = "Engine/recognized.txt";
+sourceTree = "<group>";
+lastKnownFileType = "text";
+};
+00000000000000000000001C = {
+isa = "PBXBuildFile";
+fileRef = "000000000000000000000012";
+};
+00000000000000000000001E = {
+isa = "PBXFileReference";
+path = "Ducking.app";
+sourceTree = "BUILT_PRODUCTS_DIR";
+explicitFileType = "wrapper.application";
+includeInIndex = 0;
+};
+00000000000000000000001F = {
+isa = "PBXFileReference";
+path = "DuckingKeyboard.appex";
+sourceTree = "BUILT_PRODUCTS_DIR";
+explicitFileType = "wrapper.app-extension";
+includeInIndex = 0;
+};
+000000000000000000000004 = {
+isa = "PBXGroup";
+children = ("00000000000000000000001E","00000000000000000000001F",);
+name = "Products";
+sourceTree = "<group>";
+};
+000000000000000000000005 = {
+isa = "PBXGroup";
+children = (AAAAAAAAAAAAAAAAAAAAAAA1,AAAAAAAAAAAAAAAAAAAAAAA3,"00000000000000000000000A","00000000000000000000000B","00000000000000000000000C","00000000000000000000000D","00000000000000000000000E","00000000000000000000000F","000000000000000000000010","000000000000000000000011","000000000000000000000012","000000000000000000000004",);
+sourceTree = "<group>";
+};
+00000000000000000000001A = {
+isa = "PBXBuildFile";
+fileRef = "00000000000000000000001F";
+settings = {
+ATTRIBUTES = ("RemoveHeadersOnCopy",);
+};
+};
+000000000000000000000007 = {
+isa = "PBXContainerItemProxy";
+containerPortal = "000000000000000000000001";
+proxyType = 1;
+remoteGlobalIDString = "000000000000000000000003";
+remoteInfo = "DuckingKeyboard";
+};
+000000000000000000000008 = {
+isa = "PBXTargetDependency";
+target = "000000000000000000000003";
+targetProxy = "000000000000000000000007";
+};
+000000000000000000000028 = {
+isa = "PBXSourcesBuildPhase";
+files = (AAAAAAAAAAAAAAAAAAAAAAA2,AAAAAAAAAAAAAAAAAAAAAAA4,"000000000000000000000014",);
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+00000000000000000000002A = {
+isa = "PBXFrameworksBuildPhase";
+files = ();
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+00000000000000000000002C = {
+isa = "PBXResourcesBuildPhase";
+files = ();
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+00000000000000000000002E = {
+isa = "PBXCopyFilesBuildPhase";
+files = ("00000000000000000000001A",);
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+dstPath = "";
+dstSubfolderSpec = 13;
+name = "Embed App Extensions";
+};
+000000000000000000000046 = {
+isa = "XCBuildConfiguration";
+name = "Debug";
+buildSettings = {
+GENERATE_INFOPLIST_FILE = "YES";
+INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record your voice when you tap Dictate to create an on-device transcript.";
+INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Turn your speech into text on this device using Apple Speech.";
+INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
+CODE_SIGN_ENTITLEMENTS = "Ducking.entitlements";
+PRODUCT_BUNDLE_IDENTIFIER = "com.yajasmalhotra.ducking";
+LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+};
+};
+000000000000000000000047 = {
+isa = "XCBuildConfiguration";
+name = "Release";
+buildSettings = {
+GENERATE_INFOPLIST_FILE = "YES";
+INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record your voice when you tap Dictate to create an on-device transcript.";
+INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Turn your speech into text on this device using Apple Speech.";
+INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
+CODE_SIGN_ENTITLEMENTS = "Ducking.entitlements";
+PRODUCT_BUNDLE_IDENTIFIER = "com.yajasmalhotra.ducking";
+LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+};
+};
+000000000000000000000048 = {
+isa = "XCConfigurationList";
+buildConfigurations = ("000000000000000000000046","000000000000000000000047",);
+defaultConfigurationIsVisible = 0;
+defaultConfigurationName = "Release";
+};
+000000000000000000000002 = {
+isa = "PBXNativeTarget";
+name = "Ducking";
+productName = "Ducking";
+productReference = "00000000000000000000001E";
+productType = "com.apple.product-type.application";
+buildPhases = ("000000000000000000000028","00000000000000000000002A","00000000000000000000002C","00000000000000000000002E",);
+buildRules = ();
+dependencies = ("000000000000000000000008",);
+buildConfigurationList = "000000000000000000000048";
+};
+000000000000000000000029 = {
+isa = "PBXSourcesBuildPhase";
+files = (AAAAAAAAAAAAAAAAAAAAAAA5,"000000000000000000000015","000000000000000000000016","000000000000000000000017","000000000000000000000018",);
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+00000000000000000000002B = {
+isa = "PBXFrameworksBuildPhase";
+files = ();
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+00000000000000000000002D = {
+isa = "PBXResourcesBuildPhase";
+files = ("000000000000000000000019","00000000000000000000001B","00000000000000000000001C",);
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+000000000000000000000050 = {
+isa = "XCBuildConfiguration";
+name = "Debug";
+buildSettings = {
+INFOPLIST_FILE = "Keyboard/Info.plist";
+APPLICATION_EXTENSION_API_ONLY = "YES";
+SKIP_INSTALL = "YES";
+CODE_SIGN_ENTITLEMENTS = "Ducking.entitlements";
+PRODUCT_BUNDLE_IDENTIFIER = "com.yajasmalhotra.ducking.keyboard";
+LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks","@executable_path/../../Frameworks",);
+};
+};
+000000000000000000000051 = {
+isa = "XCBuildConfiguration";
+name = "Release";
+buildSettings = {
+INFOPLIST_FILE = "Keyboard/Info.plist";
+APPLICATION_EXTENSION_API_ONLY = "YES";
+SKIP_INSTALL = "YES";
+CODE_SIGN_ENTITLEMENTS = "Ducking.entitlements";
+PRODUCT_BUNDLE_IDENTIFIER = "com.yajasmalhotra.ducking.keyboard";
+LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks","@executable_path/../../Frameworks",);
+};
+};
+000000000000000000000052 = {
+isa = "XCConfigurationList";
+buildConfigurations = ("000000000000000000000050","000000000000000000000051",);
+defaultConfigurationIsVisible = 0;
+defaultConfigurationName = "Release";
+};
+000000000000000000000003 = {
+isa = "PBXNativeTarget";
+name = "DuckingKeyboard";
+productName = "DuckingKeyboard";
+productReference = "00000000000000000000001F";
+productType = "com.apple.product-type.app-extension";
+buildPhases = ("000000000000000000000029","00000000000000000000002B","00000000000000000000002D",);
+buildRules = ();
+dependencies = ();
+buildConfigurationList = "000000000000000000000052";
+};
+00000000000000000000003C = {
+isa = "XCBuildConfiguration";
+name = "Debug";
+buildSettings = {
+SDKROOT = "iphoneos";
+IPHONEOS_DEPLOYMENT_TARGET = "26.0";
+SWIFT_VERSION = "5.0";
+TARGETED_DEVICE_FAMILY = "1,2";
+CODE_SIGN_STYLE = "Automatic";
+CLANG_ENABLE_MODULES = "YES";
+PRODUCT_NAME = "$(TARGET_NAME)";
+CURRENT_PROJECT_VERSION = "1";
+MARKETING_VERSION = "0.1";
+SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+DEBUG_INFORMATION_FORMAT = "dwarf";
+};
+};
+00000000000000000000003D = {
+isa = "XCBuildConfiguration";
+name = "Release";
+buildSettings = {
+SDKROOT = "iphoneos";
+IPHONEOS_DEPLOYMENT_TARGET = "26.0";
+SWIFT_VERSION = "5.0";
+TARGETED_DEVICE_FAMILY = "1,2";
+CODE_SIGN_STYLE = "Automatic";
+CLANG_ENABLE_MODULES = "YES";
+PRODUCT_NAME = "$(TARGET_NAME)";
+CURRENT_PROJECT_VERSION = "1";
+MARKETING_VERSION = "0.1";
+SWIFT_OPTIMIZATION_LEVEL = "-O";
+DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+};
+};
+00000000000000000000003E = {
+isa = "XCConfigurationList";
+buildConfigurations = ("00000000000000000000003C","00000000000000000000003D",);
+defaultConfigurationIsVisible = 0;
+defaultConfigurationName = "Release";
+};
+000000000000000000000001 = {
+isa = "PBXProject";
+buildConfigurationList = "00000000000000000000003E";
+compatibilityVersion = "Xcode 14.0";
+developmentRegion = "en";
+knownRegions = ("en","Base",);
+mainGroup = "000000000000000000000005";
+productRefGroup = "000000000000000000000004";
+projectDirPath = "";
+projectRoot = "";
+targets = ("000000000000000000000002","000000000000000000000003",);
+};
+};
+rootObject = "000000000000000000000001";
+}
