@@ -185,6 +185,41 @@ typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
 expect(expanded.recognizes("cryptic"),"recognition dictionary loads")
 expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
+// Common swipe mode filters both winners and alternatives. A brief
+// overshoot through O or U should still produce the greeting.
+do {
+    for trace in ["hi","hui","huo","hoi","hio","huoi"] {
+        let guesses = expanded.swipe(Layout.path(trace))
+        expect(guesses.first == "hi","hi despite "+trace+" got "+guesses.joined(separator:"/"))
+        expect(Set(guesses).isDisjoint(with:["hoi","huo","hui"]),"rare alternatives for "+trace)
+    }
+    for word in ["go","no","ok","if","of","in","so","ya","yo","it","me","we","is","us","bff","you","hit","hey","hook"] {
+        expect(expanded.swipe(Layout.path(word)).first == word,"short gesture "+word)
+    }
+    let rare = Layout.path("hoi")
+    expect(expanded.recognizes("hoi"),"tap vocabulary is independent")
+    expect(expanded.swipe(rare,preferCommon:false).first == "hoi","full vocabulary opt-out")
+    expanded.setPersonal(["Hoi"])
+    expect(expanded.swipe(rare).first == "Hoi","personal dictionary exception")
+    expanded.setPersonal([])
+    var usage = TypingHabits(nil)
+    usage.record(["hoi"])
+    expect(!expanded.swipe(rare,habits:usage).contains("hoi"),"one use is insufficient")
+    usage.record(["hoi"])
+    expect(expanded.swipe(rare,habits:usage).first == "hoi","typed repeatedly")
+    usage.clear()
+    expect(expanded.swipe(rare,habits:usage).first == "hi","cleared habits")
+    var memory = EditMemory(nil)
+    memory.teachSwipe(Predictor.sample(rare),from:"hi",to:"hoi")
+    expect(expanded.swipe(rare,memory:memory).first == "hoi","explicit swipe correction")
+    memory.clear()
+    expect(expanded.swipe(rare,memory:memory).first == "hi","cleared swipe correction")
+    _ = typeLine("")
+    typing.swipe(rare,fallback:"h")
+    expect(text == "hi " && typing.emojiSuggestion?.emoji == "👋","commit hi and offer wave")
+    typing.backspace()
+    expect(text.isEmpty,"delete swipe as one word")
+}
 // Uneven corner cutting on a phone can shift a whole later segment.
 for (word,j) in [("coffee",4),("early",13),("water",14),("parking",20),("camera",46)] {
     let keys = Layout.path(word)

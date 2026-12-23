@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Common swipe vocabulary
+
+This comparison runs the same synthetic gestures against build 10 (`8c670cd`) and build 11, using the default settings and an empty learning history. Counts are correct first choices on the Mac. Actual thumb movements and iPhone touch sampling can differ.
+
+| Synthetic swipes | Build 10 | Build 11 |
+|---|---:|---:|
+| “hi” with drift and curvature | 0/50 | 50/50 |
+| 30 two-letter words, 50 paths each | 967/1,500 | 1,388/1,500 |
+| Three-letter words, clean | 97/101 | 97/101 |
+| Three-letter words, noisy | 95/101 | 95/101 |
+| Everyday words, cut corners | 188/200 | 191/200 |
+| Everyday words, endpoint drift | 171/200 | 180/200 |
+| Everyday words, mixed errors | 147/200 | 163/200 |
+| Everyday words, continuous curves | 179/200 | 185/200 |
+| Texting terms, noisy | 46/50 | 46/50 |
+
+The two-letter test varies the start by 0.32 key widths, the lift by 0.45 and the curvature independently. “hi” is part of the 1,500 trials. These inputs were visible during tuning. The benchmark measures the decoder after a gesture has been recognized. Gesture activation is tested separately.
+
+Short uncommon words are deliberately less available. The previous “ilk” test after “even” went from 50/50 to 0/50 with the limit on. “ig”, “if” and “idk” stayed at 50/50 each. The full vocabulary remains available in settings.
+
+To repeat this comparison, use `8c670cd` in place of `b34d61d` in the commands below.
+
+## Earlier engine comparison
+
 These are repeatable engineering checks against commit `b34d61d`. They measure the Swift engine on a Mac using simulated input. The iPhone extension also has a system spellchecker veto, host app text context, and real touch sampling. Results will differ on hardware.
 
 | Measure | Baseline | Updated |

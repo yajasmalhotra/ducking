@@ -13,6 +13,7 @@ struct EditMemory {
         let count: Int
     }
     private var swipes: [SwipeExample] = []
+    var hasSwipeExamples:Bool { !swipes.isEmpty }
     private static let examples = "ducking.swipeExamples.v1"
     private static let list = "ducking.preferences.v1"
     private static let seed = "ducking.preferences.seed"
@@ -116,6 +117,7 @@ struct TypingHabits {
     private let key: SymmetricKey
     private var counts: [String:Int]
     private var completed: Int
+    var hasHistory:Bool { !counts.isEmpty }
 
     init(_ store:UserDefaults?) {
         self.store = store

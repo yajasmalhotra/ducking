@@ -54,6 +54,33 @@ final class Predictor {
         pog alt tgif wfh pto ooo eod eow cob tbd tba wip
         rsvp mkay lolol
         """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+    // Only a few landmarks distinguish short swipes. Subtitle rankings
+    // include initials and names, and the book model includes Roman numerals.
+    // Supplement conversational ranks with everyday words and contractions
+    // underrepresented in both sources. These are swipe-only additions.
+    private static let everyday = Set("""
+        hi ya yo ok uh ah oh eh um aw ow ha em ma pa mr dr ex tv id ai bf gf
+        app add ago atm api aww bae bag bar bat bed bee bin bit bot box bro bug bus cab
+        cat cop cow cup dad day dig diy doc dog dry due egg end fan far fat fix fly fry fun
+        gas gay gel gif gon gps gym hat hit hot hug ice ios job joy kid lab leg lil lip
+        low mac mad map max mix mom net new omg owe pay pen pet pic pin pop pro put
+        raw red run sad sat say see set sit sky sum sun tap tax tea tip top try ugh
+        van vid wet win wow yay yea yep yes yet yum zip
+        i'm i'd i'll i've he's she's it's that's what's how's who's let's we're we'll we've
+        they're they'll they've you're you'll you've there's here's where's when's why's
+        ain't can't don't won't isn't aren't wasn't weren't haven't hasn't hadn't
+        couldn't wouldn't shouldn't didn't doesn't y'all
+        apps battery batteries browser charger charging clipboard coding desktop
+        download downloads earbuds hotspot install invoice keyboard laptop login logout
+        messaging mute notification notifications offline online paste pickup reminder
+        reschedule router screen screenshot shortcut streaming tablet texting typing
+        unmute upload username voicemail wifi wireless
+        avocado bagel bakery berries blueberry breakfast bubble burger burrito cereal
+        chocolate coffee fries grocery groceries latte lunch noodles pasta pizza salad
+        sandwich smoothie snack snacks sparkling sushi taco tacos yogurt
+        biking commute delivery errands hiking intersection parking pharmacy sneakers
+        subway takeout traffic uber workout
+        """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
     // Keyed by first and last letter. Extra entries stay out of tap autocorrection.
     private struct Stroke {
         let text: String
@@ -97,7 +124,19 @@ final class Predictor {
             }
             let ranked = read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init)
             recognized = Set(ranked)
-            common = Set(ranked.prefix(6000))
+            // Allow a broader vocabulary for longer, more distinctive paths.
+            for (rank,word) in ranked.prefix(12000).enumerated() {
+                let limit: Int
+                switch word.utf8.count {
+                case 0,1: continue
+                case 2: limit = 300
+                case 3: limit = 1500
+                case 4: limit = 4000
+                case 5: limit = 6000
+                default: limit = 12000
+                }
+                if rank < limit { common.insert(word) }
+            }
             for word in read("terms.txt").split(whereSeparator: { $0.isWhitespace }) {
                 terms[word.lowercased()] = String(word)
             }
@@ -114,14 +153,20 @@ final class Predictor {
                 words.append(Word(text:w,letters:Array(w),prior:log1p(n)))
             }
         }
+        // Model-only builds lack the ranked resource. Keep the base model usable.
+        if recognized.isEmpty { common = known }
+        common.formUnion(Self.everyday)
         // Supplemental entries can be swiped and suggested, but never
         // become automatic replacements solely because they are listed.
         for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
             words.append(Word(text:term,letters:Array(term),prior:log(12.0)))
         }
         for w in words { index(w.text,prior:w.prior) }
-        for w in recognized.sorted() where (3...18).contains(w.utf8.count) && !known.contains(w) && terms[w] == nil {
-            index(w,prior:-3)
+        // Include conversational two-letter words such as "hi". Other
+        // two-letter subtitle fragments stay out even in full vocabulary mode.
+        for w in recognized.union(Self.everyday).sorted() where !known.contains(w) && terms[w] == nil {
+            guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && common.contains(w)) else { continue }
+            index(w,prior:common.contains(w) ? log(12.0) : -3)
         }
     }
     static func sample(_ points: [Point]) -> [Point] {
@@ -187,13 +232,13 @@ final class Predictor {
         return best + 0.38*ends
     }
 
-    // Everyday conversation is a better signal for swipes than the
-    // book-based tap model alone. Keep rare words available on clear paths.
+    // A zero bonus marks a full-vocabulary entry. Short technical terms
+    // compete only when common in conversation or personally learned.
     private func everydayBonus(_ word:String) -> Double {
         if personal[word] != nil { return 0.32 }
         if Self.shorthand.contains(word) { return 0.23 }
         if common.contains(word) { return 0.24 }
-        if terms[word] != nil { return 0.15 }
+        if word.utf8.count >= 4 && terms[word] != nil { return 0.15 }
         return 0
     }
 
@@ -203,7 +248,12 @@ final class Predictor {
         guard let a = trail.first, let b = trail.last else { return [] }
         let context = pairs[previous.lowercased()]
         let shortlist = 18
-        var best = [(text:String,score:Double,prior:Double)]()
+        let hasHistory = habits?.hasHistory == true || memory?.hasSwipeExamples == true
+        typealias Match = (text:String,score:Double,prior:Double)
+        var best = [Match](), restrictedMatches = [Match]()
+        func ordered(_ lhs:Match,_ rhs:Match) -> Bool {
+            lhs.score == rhs.score ? lhs.text < rhs.text : lhs.score < rhs.score
+        }
         var path = [Point](), lengths = [Double](), template = [Point]()
         // Compare both the straight polyline and a path with rounded turns.
         // Short paths and repeated letters retain their actual endpoints.
@@ -240,6 +290,8 @@ final class Predictor {
                 let bucket = i*26+j
                 let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
                 for stroke in candidates {
+                    let restricted = preferCommon && stroke.bonus == 0 && personal[stroke.text] == nil
+                    if restricted && !hasHistory { continue }
                     let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
                     let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language - (preferCommon ? stroke.bonus : 0)
                     let limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
@@ -253,8 +305,25 @@ final class Predictor {
                     let curved = path.count > 2 ? error(0.18,cutoff:min(limit,direct,softened))+0.19 : direct
                     let score = bias + min(direct,softened,curved)
                     if best.count == shortlist && score >= best[shortlist-1].score { continue }
+                    if restricted {
+                        restrictedMatches.append((stroke.text,score,stroke.prior))
+                        continue
+                    }
                     best.append((stroke.text,score,stroke.prior))
-                    best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+                    best.sort(by:ordered)
+                    if best.count > shortlist { best.removeLast() }
+                }
+            }
+        }
+        // A second shortlist keeps dictionary noise from crowding out
+        // everyday words and bounds the number of local history lookups.
+        if !restrictedMatches.isEmpty {
+            restrictedMatches.sort(by:ordered)
+            for hit in restrictedMatches.prefix(shortlist) {
+                if best.count == shortlist && hit.score > best[shortlist-1].score { break }
+                if (habits?.bonus(hit.text,after:[]) ?? 0) > 0 || (memory?.swipeBoost(hit.text,trail:trail) ?? 0) > 0 {
+                    best.append(hit)
+                    best.sort(by:ordered)
                     if best.count > shortlist { best.removeLast() }
                 }
             }
@@ -264,6 +333,15 @@ final class Predictor {
         // Compare every candidate for this gesture with the same weights.
         // Short gestures have fewer turns, so their endpoints matter more.
         let short = max(0,min(1,(6-length)/3))
+        // On a nearly straight swipe, crossing a third key is weak evidence
+        // for typing it. Measure deviation from the actual start-to-end line
+        // at equal distances along the stroke, including any backtracking.
+        let deviation = trail.indices.reduce(0.0) { maximum,i in
+            let t = Double(i)/Double(trail.count-1)
+            let line = Point(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+            return max(maximum,line.distance(trail[i]))
+        }
+        let straight = max(0,min(1,(0.60-deviation)/0.25))
         for i in best.indices {
             let keys = Layout.path(best[i].text)
             let fit = Self.flexibleFit(trail,keys:keys)
@@ -273,16 +351,37 @@ final class Predictor {
             let word = best[i].text
             let learned = memory?.swipeBoost(word,trail:trail) ?? 0
             let everyday = preferCommon ? everydayBonus(word) * min(1,fit*2) * (1-0.75*short) : 0
-            best[i].score = (0.22+short*0.15)*best[i].score + fit - frequency - evidence - informal - everyday - learned
+            var cost = (0.22+short*0.15)*best[i].score + fit
+            // Repeated letters share the same path ("bf" and "bff").
+            if preferCommon, let start = keys.first, let end = keys.last,
+               start != end, keys.drop(while:{ $0 == start }).allSatisfy({ $0 == end }) {
+                let miss = max(a.distance(start),b.distance(end))
+                cost -= straight * max(0,min(1,(0.68-miss)/0.25)) * 1.15
+                // A finger can pass through the second key, overshoot by
+                // one key and come back. Price that as a lift error only if
+                // the approach was direct. A well-traced turn still wins.
+                if a.distance(start) < 0.5, cost > 1, length <= a.distance(end)+2.2 {
+                    for j in trail.indices.dropFirst(trail.count/3) {
+                        let distance = trail[j].distance(end)
+                        guard distance < 0.42 else { continue }
+                        let traveled = length*Double(j)/Double(trail.count-1)
+                        guard traveled < a.distance(trail[j])+0.4,
+                              trail[j...].allSatisfy({ $0.distance(end) <= 1.1 }) else { continue }
+                        let liftCost = 1 + a.distance(start) + distance + 0.1*(length-traveled)
+                        cost = min(cost,liftCost)
+                    }
+                }
+            }
+            best[i].score = cost - frequency - evidence - informal - everyday - learned
         }
-        best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+        best.sort(by:ordered)
         // Personal usage only settles close calls. Keep explicit corrections
         // stronger and never promote a word with a distant gesture.
         if let habits, let lead = best.first?.score {
             for i in best.indices where best[i].score-lead < 0.62 {
                 best[i].score -= habits.bonus(best[i].text,after:phrasePrefix)
             }
-            best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+            best.sort(by:ordered)
         }
         return best.prefix(3).map {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)

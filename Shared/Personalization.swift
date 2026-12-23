@@ -60,13 +60,13 @@ struct Personalization: View {
                     Text("Choose Low if taps turn into swipes. A shorter delay starts repeating Delete sooner. Reopen the keyboard to use changes.")
                 }
                 Section {
-                    Toggle("Prefer common words",isOn:binding(\.preferCommon))
+                    Toggle("Limit swipes to common words",isOn:binding(\.preferCommon))
                     Toggle("Learn from normal typing",isOn:binding(\.learnFromTyping))
                     Toggle("Learn from swipe corrections",isOn:binding(\.learnSwipes))
                 } header: {
                     Text("Swipe predictions")
                 } footer: {
-                    Text("Repeated words and short phrases you tap help rank similar swipes. Swipe corrections also teach Ducking when you choose an alternative or delete and retype a word. Turn off either setting to pause it. Hold 123 to reset each separately.")
+                    Text("The limit keeps everyday words, texting slang and your dictionary. Turn it off for the full vocabulary. Ducking can also learn from words and phrases you type repeatedly, alternatives you pick and swipes you delete and retype. Hold 123 to reset either learning history.")
                 }
                 Section {
                     Button { calibrating = true } label: {

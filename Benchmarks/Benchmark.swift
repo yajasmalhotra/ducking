@@ -73,9 +73,50 @@ import Foundation
         }
     }
 
+    // A short diagonal swipe can arc over the adjacent key or overshoot
+    // slightly at lift. Vary these independently of word frequency.
+    static func shortSwipes(_ p:Predictor) {
+        let words = "hi go no it is up us if in on to do me we he be my so by at ok oh of as am or an ya yo ig".split(separator:" ").map(String.init)
+        var total = 0, hits = 0, topThree = 0
+        for word in words {
+            let keys = Layout.path(word)
+            var first = 0, misses = [String:Int]()
+            for j in 0..<50 {
+                let angle = Double(j)*2.4
+                let start = Point(keys[0].x+0.32*cos(angle),keys[0].y+0.32*sin(angle))
+                let end = Point(keys[1].x+0.45*sin(angle*1.71),keys[1].y+0.45*cos(angle*1.71))
+                let trail = (0...10).map { i -> Point in
+                    let t = Double(i)/10, curve = 4*t*(1-t)
+                    return Point(start.x+(end.x-start.x)*t+curve*0.22*cos(angle),
+                                 start.y+(end.y-start.y)*t+curve*0.34*sin(angle))
+                }
+                let options = p.swipe(trail).map { $0.lowercased() }
+                if options.first == word { first += 1 } else { misses[options.first ?? "_",default:0] += 1 }
+                if options.contains(word) { topThree += 1 }
+                total += 1
+            }
+            hits += first
+            if word == "hi" || first < 42 { print("Short",word,"first",first,"of 50, misses",misses) }
+        }
+        print("Two-letter swipes first",hits,"top 3",topThree,"of",total)
+    }
+
+    static func shortWordsWithTurns(_ p:Predictor) {
+        let words = "are for was not can all get she out him now one her how got see did who why let his yes had our man say hey has too way off any two day won put new guy old big lot dad may bad ask own car son try mom boy job saw bit yet men use run end few ago sit eat pay kid far its hit fun set cut met wow bye buy bed dog hot top win air ten lie bet eye act bag key fix tea ice fly cry you the and but red mad six sad".split(separator:" ").map(String.init)
+        var clean = 0, noisy = 0, misses = [String]()
+        for (i,word) in words.enumerated() {
+            if p.swipe(Layout.path(word)).first == word { clean += 1 }
+            if p.swipe(gesture(word,i,true)).first == word { noisy += 1 }
+            else { misses.append(word) }
+        }
+        print("Three-letter swipes clean",clean,"noisy",noisy,"of",words.count,"noisy misses",misses)
+    }
+
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")
         let p = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
+        shortSwipes(p)
+        shortWordsWithTurns(p)
         swipes(sets,p,label:"Original",noisy:false)
         swipes(sets,p,label:"Original",noisy:true)
         swipes(extra,p,label:"Additional",noisy:true)
