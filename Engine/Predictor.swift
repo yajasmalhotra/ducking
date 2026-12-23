@@ -47,6 +47,47 @@ private struct DetailIndex {
         data = bytes
     }
 
+    // Search the file-backed vocabulary for an ordered set of key
+    // activations. Reject impossible spellings before decoding any text.
+    func aligned(_ nearby:[(bucket:Int,cost:Double)], masks:KeySequence.Reading.Masks,
+                 length:Double, accept:(String,Int)->Void) {
+        let low = Int(max(0,length-3.5)*2), high = Int((length*2.6+3)*2)
+        data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            var survivors = 0
+            for (bucket,cost) in nearby {
+                if cost > 2.1 { break }
+                let start = bucket/26, end = bucket%26
+                guard masks.start & (1 << start) != 0, masks.end & (1 << end) != 0 else { continue }
+                for i in offsets[bucket]..<offsets[bucket+1] {
+                    let p = Self.header+i*16
+                    let span = Int(raw[p+8])
+                    if span < low || span > high { continue }
+                    let code = UInt64(littleEndian:raw.loadUnaligned(fromByteOffset:p,as:UInt64.self))
+                    let count = Int(code >> 60)
+                    guard (6...14).contains(count) else { continue }
+                    var bits = code, last = start
+                    var available = UInt32.max << (masks.keys[start].trailingZeroBitCount+1)
+                    for _ in 1..<(count-1) {
+                        let key = Int(bits & 31)
+                        bits >>= 5
+                        if key == last { continue }
+                        if key >= 26 { available = 0; break }
+                        available = UInt32.max << ((masks.keys[key] & available).trailingZeroBitCount+1)
+                        if available == 0 { break }
+                        last = key
+                    }
+                    guard available != 0, last == end || masks.keys[end] & available != 0 else { continue }
+                    var letters = [UInt8(start+97)]
+                    for j in 0..<(count-2) { letters.append(UInt8((code >> (j*5)) & 31)+97) }
+                    letters.append(UInt8(end+97))
+                    accept(String(decoding:letters,as:UTF8.self),Int(raw[p+11]))
+                    survivors += 1
+                    if survivors == 48 { return }
+                }
+            }
+        }
+    }
+
     func search(_ nearby:[(bucket:Int,cost:Double)], trail:[Point], length:Double, radius:Double,
                 keys:[Point], inspect:(_ path:[Point],_ cutoff:Double)->Double?)
                 -> [(word:String,cost:Double,rank:Int)] {
@@ -451,6 +492,50 @@ final class Predictor {
     }
     // Banded dynamic time warping lets one rounded or overshot corner
     // shift the next turn without moving the rest of the word out of phase.
+    // Fit each interior key to a distinct part of the raw motion. A
+    // thumb can round one turn and hit the next key directly. A candidate
+    // that crosses the right keys in the wrong order still pays a cost.
+    private static func landmarks(_ word:String, path:[Point]) -> [Double] {
+        let keys = VisitRanker.path(word)
+        guard keys.count >= 3 else { return [0,0,0,0,0] }
+        let n = path.count, m = keys.count-2
+        var prior = [Double](repeating:0,count:n)
+        var row = prior
+        var peaks = 0.0, direct = 0.0, worst = 0.0
+        for j in 1...m {
+            let left = keys[j-1], key = keys[j], right = keys[j+1]
+            let ux = key.x-left.x, uy = key.y-left.y
+            let vx = right.x-key.x, vy = right.y-key.y
+            let inLength = key.distance(left), outLength = right.distance(key)
+            let turn = 1-(ux*vx+uy*vy)/(inLength*outLength)
+            let bx = (vx-ux)*0.17, by = (vy-uy)*0.17
+            let norm = max(0.01,bx*bx+by*by)
+            var nearest = 10.0, best = 10.0, running = 1e4
+            row[0] = running
+            for i in 1..<(n-1) {
+                let dx = path[i].x-key.x, dy = path[i].y-key.y
+                nearest = min(nearest,dx*dx+dy*dy)
+                let t = min(1,max(0,(dx*bx+dy*by)/norm))
+                let ex = dx-bx*t, ey = dy-by*t
+                let error = ex*ex+ey*ey+0.06*t*t
+                best = min(best,error)
+                let step = min(3,max(1,n/keys.count/3))
+                let a = path[max(0,i-step)], b = path[min(n-1,i+step)]
+                let incoming = ((path[i].x-a.x)*ux+(path[i].y-a.y)*uy)/(inLength*max(0.05,path[i].distance(a)))
+                let outgoing = ((b.x-path[i].x)*vx+(b.y-path[i].y)*vy)/(outLength*max(0.05,path[i].distance(b)))
+                let alignment = error + (0.08+0.08*turn)*max(0,2-incoming-outgoing)
+                running = min(running,min(prior[i-1],prior[i]+0.65)+alignment)
+                row[i] = running
+            }
+            swap(&prior,&row)
+            peaks += best
+            direct += nearest
+            worst = max(worst,best)
+        }
+        return [min(20,prior[n-2]/Double(m)),min(20,prior[n-2]),
+                peaks/Double(m),direct/Double(m),worst]
+    }
+
     private static func flexibleFit(_ trail:[Point],keys:[Point]) -> Double {
         let n = trail.count
         var prior = Array(repeating:Double.infinity,count:n+1)
@@ -2240,6 +2325,8 @@ final class Predictor {
             }
             #endif
         }
+        lazy var keyMasks = temporalReading?.alignmentMasks()
+        var recovered = false
         // The geometric shortlist can miss the entire word when a user
         // cuts several corners or slips on the first or last letter.
         #if DUCKING_TRAIN_SEARCH
@@ -2254,8 +2341,7 @@ final class Predictor {
            deviation > 0.82, personal[lead.text] == nil, terms[lead.text] == nil,
            !Self.shorthand.contains(lead.text), habits?.frequent(lead.text) != true,
            let reading = temporalReading, let current = reading.likelihood(lead.text),
-           current < -1.5 {
-            let masks = reading.alignmentMasks()
+           current < -1.5, let masks = keyMasks {
             let top = best.prefix(3)
             var hypotheses = [(hit:Match,score:Double,raw:Double)]()
             var examined = 0
@@ -2287,7 +2373,7 @@ final class Predictor {
                 let third = best[2]
                 let original = max(-80,current), old = max(-80,baseline)
                 #if !DUCKING_TRAIN_SEARCH
-                var choice:Match?, margin = -1.45
+                var choice:Match?, margin = -1.45, preserve = false
                 #endif
                 for (index,item) in hypotheses.enumerated() {
                     let alt = item.hit, word = alt.text
@@ -2324,23 +2410,142 @@ final class Predictor {
                        (rate < 7 && x[7] == 1 && x[8] == 1 && x[25] > x[9]) {
                         value = min(value,0)
                     }
-                    if value > margin { choice = alt; margin = value }
+                    guard value > margin else { continue }
+                    choice = alt
+                    margin = value
+                    #if !DUCKING_TRAIN_ANCHORS
+                    // Decide after ranking. Rejecting the strongest match
+                    // should not promote the next, even less likely word.
+                    preserve = false
+                    // Keep a longer reading when a replacement loses an
+                    // endpoint or contradicts both ends of a sparse trace.
+                    if x[12] >= 6, x[25] >= x[9] {
+                        let lostEnd = max(x[29],x[30]) > 1.2 &&
+                            max(x[29]-x[13],x[30]-x[14]) > 0.6 && x[52] < 3
+                        let changedBoth = x[7]+x[8] == 0 && x[28] <= x[12] &&
+                            rate < 10 && (x[25]-x[9] > 1 || (alt.prior < 0 && x[26]-x[10] > 2))
+                        preserve = lostEnd || changedBoth
+                    }
+                    #endif
                     #endif
                 }
                 #if !DUCKING_TRAIN_SEARCH
                 if var hit = choice {
                     // A weaker reading can occupy the last slot. Keep a
                     // close third option and any personally learned word.
-                    let promote = margin > 0.45
+                    let promote = margin > 0.45 && !preserve
                     if personal[third.text] == nil, habits?.frequent(third.text) != true,
                        !Self.shorthand.contains(third.text), promote || third.score-lead.score > 0.74 {
                         if let i = best.firstIndex(where:{ $0.text == hit.text }) { best.remove(at:i) }
+                        recovered = promote
                         hit.score = promote ? lead.score-0.12 : third.score
                         best.insert(hit,at:promote ? 0:2)
                     }
                 }
                 #endif
             }
+        }
+        #if DUCKING_TRAIN_ANCHORS
+        let useAnchors = true
+        #else
+        let useAnchors = language?.anchors != nil && !recovered && best.first.map {
+            $0.score >= 1.6 && (chat[$0.text] ?? 0) < 0.6
+        } == true
+        #endif
+        if useAnchors, preferCommon, learned.isEmpty, !exact, best.count >= 3,
+           let lead = best.first, let language, points.count >= 12, length > 6,
+           deviation > 1.1, lead.score > 1.15, personal[lead.text] == nil, terms[lead.text] == nil,
+           !Self.shorthand.contains(lead.text), habits?.frequent(lead.text) != true,
+           let reading = temporalReading, let current = reading.likelihood(lead.text),
+           current < -0.75, let local = sequenceReading, let base = local.likelihood(lead.text) {
+            var picks = [(hit:Match,position:Int,rank:Int,score:Double)]()
+            let first = VisitRanker.path(lead.text)
+            for i in best.indices.dropFirst().prefix(5) {
+                let hit = best[i], word = hit.text
+                guard word.utf8.count >= 4, max(word.utf8.count,lead.text.utf8.count) >= 6,
+                      personal[word] == nil, terms[word] == nil, !Self.shorthand.contains(word),
+                      !Self.deliberateOnly.contains(word), VisitRanker.path(word) != first,
+                      let score = reading.likelihood(word), score > current-4 || (recovered && i == 1) else { continue }
+                picks.append((hit,i,-1,score))
+            }
+            if length >= 8, lead.score > 1.7, current < -3, let index = detailIndex, let masks = keyMasks {
+                var hits = [(word:String,rank:Int,score:Double)]()
+                index.aligned(nearby,masks:masks,length:length) { word,rank in
+                    guard personal[word] == nil, terms[word] == nil, !Self.deliberateOnly.contains(word),
+                          !best.prefix(6).contains(where:{ $0.text == word }),
+                          let score = reading.likelihood(word), score > current+0.5,
+                          score > -Double(2*word.utf8.count+3) else { return }
+                    let i = hits.firstIndex(where:{ $0.score < score }) ?? hits.count
+                    if i < 2 {
+                        hits.insert((word,rank,score),at:i)
+                        if hits.count > 2 { hits.removeLast() }
+                    }
+                }
+                for item in hits { picks.append(((item.word,lead.score+5,-3),18,item.rank,item.score)) }
+            }
+            lazy var motion = points.count <= 64 ? points : (0..<64).map { points[$0*(points.count-1)/63] }
+            lazy var anchors = Self.landmarks(lead.text,path:motion)
+            #if !DUCKING_TRAIN_ANCHORS
+            var selection:Match?, strongest = -1.6, offerOnly = false
+            #endif
+            for item in picks {
+                let hit = item.hit, word = hit.text
+                guard let other = local.likelihood(word), other > base-8 || (recovered && item.position == 1) else { continue }
+                #if !DUCKING_TRAIN_ANCHORS
+                if item.score < current || (lead.text.utf8.count <= 4 && common.contains(lead.text) && length < 10) { continue }
+                #endif
+                var x = comparison(lead,hit,rank:item.position).features
+                x += [max(-80,current),max(-80,item.score),max(-80,item.score)-max(-80,current),
+                      max(-80,base),max(-80,other),max(-80,other)-max(-80,base),
+                      recovered ? 1:0,Double(item.rank),Double(picks.count)]
+                let second = Self.landmarks(word,path:motion)
+                x += anchors + second
+                for j in anchors.indices { x.append(second[j]-anchors[j]) }
+                #if DUCKING_TRAIN_ANCHORS
+                print("anchor",lead.text,word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                guard let selector = language.anchors else { break }
+                let extended = item.rank >= 0
+                if x[25] > x[9] && x[12] > x[28] { continue }
+                let density = Double(points.count)/max(x[12],x[28])
+                let sparse = min(1,max(0,(8-density)/3))
+                var penalty = 1.5 + 1.35*sparse
+                if extended {
+                    penalty = 1.4 + 1.15*sparse
+                    if common.contains(lead.text) || lead.prior > 2 { penalty += 0.9 }
+                    if x[28] < 7 { penalty += 0.65 }
+                    if x[25] > x[9]+0.8 { penalty += 0.8 }
+                    if x[25] > 3 { penalty += 0.8 }
+                    // Word lists include typos and spelling variants.
+                    // A one-letter difference alone is too easy to invent.
+                    if abs(word.utf8.count-lead.text.utf8.count) < 2,
+                       Self.distance(Array(word),Array(lead.text)) <= 1 { continue }
+                }
+                if common.contains(lead.text) && !common.contains(word) && x[28] <= x[12] { penalty += 0.6 }
+                let value = selector.score(x)-penalty
+                if value > strongest && (value > 0 || item.position >= 3) {
+                    selection = hit
+                    strongest = value
+                    // A shorter specialist spelling may miss a turn.
+                    // Check the winner only. Withholding it must never
+                    // promote a weaker alternative by elimination.
+                    offerOnly = extended && x[28] < x[12] && x[64] > x[59]+0.08
+                }
+                #endif
+            }
+            #if !DUCKING_TRAIN_ANCHORS
+            if var choice = selection {
+                let promote = strongest > 0 && !offerOnly
+                let third = best[2]
+                let alreadyShown = best.prefix(3).contains { $0.text == choice.text }
+                if alreadyShown || (personal[third.text] == nil && !Self.shorthand.contains(third.text)
+                    && habits?.frequent(third.text) != true && (promote || third.score-lead.score > 0.74)) {
+                    best.removeAll { $0.text == choice.text }
+                    choice.score = promote ? lead.score-0.12 : third.score
+                    best.insert(choice,at:promote ? 0:2)
+                }
+            }
+            #endif
         }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
@@ -4068,7 +4273,7 @@ private final class SwipeLanguage {
         let pairContext:SwipePairContext?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -4083,7 +4288,7 @@ private final class SwipeLanguage {
     let pairContext:SwipePairContext?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -4126,6 +4331,7 @@ private final class SwipeLanguage {
         turnChoice = p.turnChoice
         brief = p.brief
         search = p.search
+        anchors = p.anchors
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }

@@ -247,6 +247,22 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Synthetic rows from the named benchmark sets, after the same
+// sub-point motion filter as Preference.swift. No personal traces.
+do {
+    let rows = try String(contentsOfFile:"Tests/LongSwipes.tsv",encoding:.utf8).split(separator:"\n")
+    expect(rows.count == 8,"long swipe fixtures")
+    for row in rows {
+        let f = row.split(separator:"\t").map(String.init)
+        precondition(f.count == 5)
+        let xy = f[4].split(separator:" ").map { Double($0)! }
+        precondition(xy.count.isMultiple(of:2))
+        let path = stride(from:0,to:xy.count,by:2).map { Point(xy[$0],xy[$0+1]) }
+        let prefix = f[2].split(separator:" ").map(String.init)
+        let choices = expanded.swipe(path,after:prefix.last ?? "",phrasePrefix:prefix)
+        expect(choices.first == f[3],"long swipe \(f[0]) row \(f[1]) expected \(f[3]) got \(choices)")
+    }
+}
 // Off-center and quick synthetic strokes. An independent key sequence
 // can recover a word that was missing from all three geometric choices.
 do {

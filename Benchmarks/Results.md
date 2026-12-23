@@ -1,5 +1,36 @@
 # Ducking keyboard benchmarks
 
+## Build 47 · Keeping the turns that distinguish longer words
+
+On 48,401 recorded test gestures, Ducking recovered 117 correct first choices and lost three, raising accuracy from 88.62% to 88.85%. Words with at least seven letters accounted for 90 of the 114 additional correct results. The top three gained 115. First-choice accuracy on words up to three letters stayed unchanged. The regressions were “airport” becoming “alleppey”, “endeavor” becoming “endecott” and “unlike” becoming “unless”.
+
+[Replay steps](Human/README.md#matching-individual-turns) compare f59f968 with Build 47. Each uses the same [FUTO swipe-1 recordings](https://huggingface.co/datasets/futo-org/swipe.futo.org), up to two preceding words and no personal history. Rejected gestures count as misses. The faster versions use fewer samples from the same recordings. The splits have been used on previous builds.
+
+| Recorded gestures | Attempts | First, 46 → 47 | Top three, 46 → 47 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,717 → 46,823 | 48,441 → 48,557 | 108 | 2 |
+| Test | 48,401 | 42,892 → 43,006 | 44,594 → 44,709 | 117 | 3 |
+| First range sample | 11,222 | 9,995 → 10,015 | 10,338 → 10,358 | 21 | 1 |
+| Second range sample | 11,604 | 10,175 → 10,208 | 10,556 → 10,587 | 34 | 1 |
+| Third range sample | 9,871 | 8,980 → 8,999 | 9,242 → 9,264 | 19 | 0 |
+| Faster development replay | 52,472 | 45,610 → 45,704 | 47,596 → 47,684 | 96 | 2 |
+| Faster test replay | 48,355 | 41,736 → 41,850 | 43,729 → 43,824 | 119 | 5 |
+
+The new model checks whether the swipe visits each key in order. A turn can be rounded even when the next key is hit directly. Direction matters at each turn. Ducking consults the extended word list only for sufficiently long, uncertain swipes. The search uses the existing file-backed index and stops after 48 possible matches. When a shorter specialist word misses an important turn, it can still be offered as an alternative. Withholding the strongest replacement keeps the original word instead of automatically moving a weaker candidate into first place.
+
+| Simulated gestures | Attempts | First, 46 → 47 | Top three, 46 → 47 |
+| --- | ---: | ---: | ---: |
+| First set of turns | 5,120 | 4,000 → 4,053 | 4,285 → 4,332 |
+| Second set of turns | 5,120 | 3,997 → 4,049 | 4,318 → 4,372 |
+| Extended vocabulary across both | 2,048 | 1,007 → 1,104 | 1,059 → 1,157 |
+| Short controls across both | 2,048 | 1,672 → 1,672 | 1,845 → 1,845 |
+
+The last two rows are subsets of the first two. Both sets informed the safeguards and use the same words with different motions. First choices improved on 105 swipes without a new first-choice error. Most gains came from the extended vocabulary, which still missed nearly half its targets. Separate regression cases check the original “keyword” swipes that became “letter” and “jerries”, “battery” becoming “barrett” and “keyboard” becoming “lesser”. In the first off-center simulation, “invitation” became “omission” and “mirror” became “motor”, with no change to top-three accuracy. The second seed gained five correct first choices but lost one top-three result.
+
+The new weights add 25,859 bytes to the bundled model. Six interleaved runs per version on the same 4,000 development gestures measured 0.659 → 0.700 ms median decoding time, 1.828 → 1.976 ms at the 95th percentile and 22.6 → 22.5 MiB median peak process footprint on the Mac. The first runs were slower after the simulator booted. In the second series alone the medians were 0.655 and 0.685 ms. These timings exclude UI rendering and do not measure iPhone latency.
+
+The regression suite passed, including eight fixed long swipes. The Release keyboard passed all 24 checks in a separate host app on a simulator. The signed iPhone build passed signature verification. We did not run this build on physical hardware.
+
 ## Build 46 · Finding words missing from all three suggestions
 
 On 48,401 [FUTO swipe-1](https://huggingface.co/datasets/futo-org/swipe.futo.org) test gestures, the first choice improved by 296 words. The top three improved by 340. Words of seven or more letters accounted for 196 of the net first-choice gains. The new search recovered “connectivity” from “coercivity”, “spring” from “sorting” and “consecutive” from “conceptions”. The nine regressions included “boundary” becoming “bounty” and “international” becoming “intentional”.

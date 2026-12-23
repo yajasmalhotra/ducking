@@ -1121,7 +1121,7 @@ for s in calibration varied extra sim swift; do
 done
 python3 Training/search.py "$d/search.txt" "$d/calibration.search" "$d/varied.search" \
     "$d/extra.search" "$d/sim.search" "$d/swift.search"
-cmp Engine/context.txt "$d/search.txt"
+git show f59f968:Engine/context.txt | cmp - "$d/search.txt"
 ```
 
 The additional training replay uses the same calibration paths at 21–52% of their original duration, retaining both endpoints and limiting interior samples to 60, 90 or 120 Hz. Use the public training split only. The scorer uses the shared 50 comparison features plus 16 values covering key sequence evidence, confidence in the original third choice, rank, and sampling density. Calibration retains cases where either the original first choice or the candidate outside the top three is correct. There were 10,468 comparisons with 1,482 positive targets.
@@ -1142,3 +1142,37 @@ done
 ```
 
 The speed variants remove samples and compress elapsed time. They preserve motion errors from the recorded gesture and cannot predict how a person changes their movements at speed. The off-center simulations use 128 predetermined prompts per seed, each with 24 displaced landings and 24 displaced lifts. Group by column seven to separate new vocabulary from existing words. The second seed changes the motion on the same prompts.
+
+## Matching individual turns
+
+Use the public and simulated training files from [Recovering missing words from key order](#recovering-missing-words-from-key-order). Keep the Build 46 resources separate from the current resources. The training flag records alternatives before the final decision and keeps the old recovery thresholds, so it should only be used on public or simulated data.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+mkdir -p "$d/b46"
+git archive f59f968 Engine | tar -x -C "$d/b46"
+swiftc -O -D DUCKING_TRAIN_ANCHORS Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect-anchors"
+for s in calibration varied extra swift sim; do
+    awk -F '\t' 'length($1)>=4 && length($4)>100' "$d/$s.tsv" |
+        (cd "$d/b46" && "$d/collect-anchors" --rows --cold) > "$d/$s.anchors"
+done
+python3 Training/anchors.py "$d/anchors.txt" "$d/calibration.anchors" "$d/varied.anchors" \
+    "$d/extra.anchors" "$d/swift.anchors" "$d/sim.anchors"
+cmp Engine/context.txt "$d/anchors.txt"
+```
+
+For each eligible pair, the 16-unit decision network uses the existing 50 comparison features, six key sequence scores and differences, three indicators of the candidate source and number of choices, and 15 alignment features. The alignment features measure the cost of visiting keys in order with locally rounded turns, the error at the nearest sampled points and the worst miss. Training retained 18,924 comparisons where the prompt matched one of the two choices, including 1,821 alternative targets. Exact coefficients may depend on the math libraries.
+
+```sh
+swiftc -O "$d"/b46/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/previous"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/updated"
+python3 Benchmarks/Human/corners.py > "$d/corners.tsv"
+python3 Benchmarks/Human/corners.py --seed 994573 > "$d/confirm.tsv"
+for s in dev-motion test-motion speed-dev speed-test sample unseen blind corners confirm; do
+    (cd "$d/b46" && "$d/previous" --rows --cold < "$d/$s.tsv" > "$d/old-$s.log")
+    "$d/updated" --rows --cold < "$d/$s.tsv" > "$d/new-$s.log"
+    grep '^gesture correct' "$d/old-$s.log" "$d/new-$s.log"
+done
+```
+
+Each seed runs the same 80 prompts, 16 times per motion type. Group on columns seven and eight for the word family and gesture style. Both seeds informed the guard against shorter rare words. The regression data in `Tests/LongSwipes.tsv` is synthetic. Each row gives the benchmark set, one-based row, preceding text, expected word and normalized coordinates after the replay filter. The additional fixtures use `brief.py --seed 632147`, `search.py --seed 852913` and the drift replay.

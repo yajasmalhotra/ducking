@@ -10,7 +10,7 @@ Try swiping “our son” and “sometime soon”. The letters trace the same pa
 
 If a word is missing from all three suggestions, Ducking can now use the order of keys along your swipe to find it. A strong match can take first place. A weaker one can appear on the right without changing your text. [See how this works on recorded swipes](Benchmarks/Results.md).
 
-For a longer swipe, Ducking checks the turns in the middle of the word. Try swiping “most of these” with a rounded turn through S. When both on-device models see the extra movement, “these” can beat the more predictable “the”. Ducking also recognizes “timeboxing”, “copium”, “isekai” and “roguelike”.
+For longer words, Ducking checks the direction of each turn. You can cut one corner and hit the next key directly. If a shorter specialist spelling would lose a distinct turn, it can appear as an alternative while the original word stays in place. Try swiping “most of these” with a rounded turn through S. When both on-device models see the extra movement, “these” can beat the more predictable “the”. Ducking also recognizes “timeboxing”, “copium”, “isekai” and “roguelike”.
 
 When a swipe could mean “developer” or “developed”, Ducking checks the preceding word and the last part of the stroke together. Try the same loose swipe after “a” and “we”. An ambiguous ending can change with the sentence. A precise swipe still wins.
 
