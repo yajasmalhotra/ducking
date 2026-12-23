@@ -232,6 +232,13 @@ final class Predictor {
             bottom = UInt8(y1)
         }
     }
+    // Reference the swipe vocabulary without duplicating its strings or
+    // adding the extended vocabulary to automatic spelling correction.
+    private struct Completion {
+        let bucket, index: UInt16
+        let frequency: Float
+    }
+    private var completionsByStart = Array(repeating:[Completion](),count:26+26*26+26*26*26)
     private var baseCounts = [Int]()
     private var strokes = Array(repeating:[Stroke](),count:26*26)
     private var personal = [String:String]()
@@ -256,7 +263,31 @@ final class Predictor {
         guard let a = text.utf8.first, let b = text.utf8.last,
               (97...122).contains(a), (97...122).contains(b), text.utf8.count > 1 else { return }
         let bucket = Int(a-97)*26+Int(b-97)
+        let index = strokes[bucket].count
         strokes[bucket].append(Stroke(text:text,prior:prior,bonus:everydayBonus(text)))
+        guard language != nil, let slot = UInt16(exactly:index),
+              !Self.deliberateOnly.contains(text) else { return }
+        let ranked = recognized[text].map { log(12000/Double(Int($0)+1))+2.7 }
+        let frequency = max(prior,ranked ?? prior)
+        let item = Completion(bucket:UInt16(bucket),index:slot,frequency:Float(frequency))
+        if frequency >= 5 || language?.candidates[text] != nil {
+            completionsByStart[Int(a-97)].append(item)
+        }
+        guard let pair = Self.prefixBucket(text,2) else { return }
+        if frequency >= 2 && text.utf8.count > 2 { completionsByStart[pair].append(item) }
+        if text.utf8.count > 3, let triple = Self.prefixBucket(text,3) { completionsByStart[triple].append(item) }
+    }
+
+    // Base-26 digits 1...26 give disjoint ranges for one, two and
+    // three letters. Apostrophes fall back to the spelling shortlist.
+    private static func prefixBucket(_ text:String,_ count:Int) -> Int? {
+        var key = 0, used = 0
+        for byte in text.utf8.prefix(count) {
+            guard (97...122).contains(byte) else { return nil }
+            key = key*26+Int(byte-97)+1
+            used += 1
+        }
+        return used == count ? key-1 : nil
     }
     private(set) var pairs = [String:[String:Double]]()
     private(set) var known = Set<String>()
@@ -336,8 +367,8 @@ final class Predictor {
                 ending[last,default:[]].append(Int32(i))
             }
         }
-        // Keep general frequency ranks and technical vocabulary strictly
-        // in the swipe index. They must not whitelist a tapped misspelling.
+        // The swipe and prefix indexes share these ranks. They must
+        // not whitelist a tapped misspelling for automatic correction.
         var general = [String:Double]()
         var supplement = [Substring]()
         #if !DUCKING_TRAINING && !DUCKING_SKIP_LEXICON
@@ -404,16 +435,17 @@ final class Predictor {
             if y <= x { j += 1 }
         }
     }
-    private func rank(_ previous: String, chars:[Character], _ cost: (Word)->Double?) -> [String] {
+    private func rank(_ previous: String, chars:[Character], _ cost: (Word)->Double?) -> [Word] {
         let context = pairs[previous.lowercased()]
-        var best = [(String,Double)]()
+        let limit = language != nil && chars.count >= 3 ? 8 : 3
+        var best = [(Word,Double)]()
         tapWords(chars) { word in
             guard let distance = cost(word) else { return }
             let score = distance - word.prior*0.065 - (context?[word.text] ?? 0)*0.19
-            if best.count == 3 && best[2].1 <= score { return }
-            best.append((word.text,score))
+            if best.count == limit && best[limit-1].1 <= score { return }
+            best.append((word,score))
             best.sort { $0.1 < $1.1 }
-            if best.count > 3 { best.removeLast() }
+            if best.count > limit { best.removeLast() }
         }
         return best.map { $0.0 }
     }
@@ -516,6 +548,9 @@ final class Predictor {
         clipping economy. dead internet theory. weather whiplash. engagement pod
         ultraprocessed time. global weirding. postliterate society. friendslop games
         agentic commerce. predictive shopping. searchless retail. annoyance economy
+        graduation creep. rejection cake. fall curriculum. dopamine site
+        digital detox. chronically online. doom spending. parallel worktrees
+        take a screenshot. take screenshots. takes screenshots. share screenshots
         tool sprawl. shadow ai. vibe revenue. clip farming. nuisance streamer
         burnout blocking. functional freeze. competence hangover. bedtime stacking
         agentic workflows. coding agent. model context protocol. large language model
@@ -1908,6 +1943,17 @@ final class Predictor {
             }
             best.sort(by:ordered)
         }
+        // Resolve close suffixes before personal feedback. "They" can
+        // favor "streamed" over "streamer", but a clean trace wins.
+        if !exact, let lead = best.first, lead.text.utf8.count >= 5,
+           let term = terms[lead.text], term == lead.text, personal[lead.text] == nil,
+           let wanted = Self.inflection(of:lead.text,after:prev),
+           let index = best.prefix(3).firstIndex(where:{ $0.text == wanted }),
+           best[index].score-lead.score < 0.68, personal[wanted] == nil,
+           (habits?.bonus(lead.text,after:phrasePrefix) ?? 0) == 0, recognizes(wanted) {
+            best[index].score = lead.score-0.1
+            best.sort(by:ordered)
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -1968,6 +2014,20 @@ final class Predictor {
         }
         return best.prefix(3).map {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
+        }
+    }
+    private static func inflection(of word:String,after prev:String) -> String? {
+        switch prev {
+        case "we","i","they","you","he","she":
+            return word.hasSuffix("er") ? String(word.dropLast(2))+"ed" : nil
+        case "many","these","those","two","three","four","several":
+            // A vague quantity like "some" also precedes adjectives.
+            // Avoid converting "some preordered" to "some preorders".
+            guard word.hasSuffix("ed") else { return nil }
+            let stem = word.dropLast(2)
+            let base = stem.last == stem.dropLast().last ? stem.dropLast() : stem
+            return String(base)+"s"
+        default: return nil
         }
     }
     // The extended index includes corpus fragments. An early lift should
@@ -2267,16 +2327,21 @@ final class Predictor {
         "i feel":["like","better","bad"], "how's it":["going","looking","been"]
     ]
 
+    private func endingCues(_ prev:String,_ prefix:[String]) -> [String:Double] {
+        var chat = conversation(prev,prefix:prefix)
+        if prefix.count >= 2, let endings = Self.conversationalEndings[prefix.suffix(2).joined(separator:" ").lowercased()] {
+            for (rank,word) in endings.enumerated() { chat[word] = 2.4 - 0.15*Double(rank) }
+        }
+        return chat
+    }
+
     // Reuse the same hidden state for all three slots. Limit the scan to
     // frequent words and continuations already observed after this prefix.
     private func nextWords(_ previous:String,prefix:[String],language:SwipeLanguage) -> [String] {
         let prev = previous.lowercased()
         let hidden = language.encode(previous:prev,prefix:prefix)
         let context = pairs[prev] ?? [:]
-        var chat = conversation(prev,prefix:prefix)
-        if prefix.count >= 2, let endings = Self.conversationalEndings[prefix.suffix(2).joined(separator:" ").lowercased()] {
-            for (rank,word) in endings.enumerated() { chat[word] = 2.4 - 0.15*Double(rank) }
-        }
+        let chat = endingCues(prev,prefix)
         // An uncommon word with just a few attested endings often
         // introduces a technical phrase. Keep the small network from
         // burying these endings below generic filler.
@@ -2307,6 +2372,60 @@ final class Predictor {
         return words
     }
 
+    // A word predicted before the first key should stay available as
+    // matching letters arrive. One-edit repairs can compete for the same slots.
+    private func partialWords(_ s:String,after prev:String,prefix:[String],
+                              language:SwipeLanguage,repairs:[Word],exact:Bool) -> [String] {
+        let count = s.utf8.count
+        guard count > 0, let start = Self.prefixBucket(s,min(3,count)) else { return [] }
+        let state = language.encode(previous:prev,prefix:prefix)
+        let chat = endingCues(prev,prefix)
+        let pairs = self.pairs[prev]
+        let specific = chat.count <= 6 && (language.candidates[prev] == nil || (spoken[prev] ?? 0) < 1.3)
+        var best = [(text:String,score:Double)]()
+        // A specific typed prefix should outweigh weak negative evidence
+        // from a model that only knows the most frequent endings.
+        let influence = count < 3 ? 1.0 : 0.45
+        func offer(_ word:String,_ prior:Double,_ cue:Double,_ penalty:Double) {
+            let lift = state.map { language.lift(word,after:$0) } ?? 0
+            let evidence = specific && cue > 0 ? max(0,lift) + 6.7*cue : influence*lift + 3.1*cue
+            let score = 0.72*prior + 0.25*(pairs?[word] ?? 0) + evidence - penalty
+            if best.count == 2 && best[1].score > score { return }
+            best.append((word,score))
+            best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score > $1.score }
+            if best.count > 2 { best.removeLast() }
+        }
+        for (word,cue) in chat where word.utf8.count > count && word.hasPrefix(s) {
+            offer(word,spoken[word].map { $0+3.8 } ?? 4.8,cue,0.17*Double(word.utf8.count-count))
+        }
+        if !Self.shorthand.contains(s) {
+            for item in completionsByStart[start] {
+                if count < 4 && item.frequency < 2 { continue }
+                let word = strokes[Int(item.bucket)][Int(item.index)].text
+                guard word.utf8.count > count, (count <= 3 || word.hasPrefix(s)), chat[word] == nil else { continue }
+                offer(word,Double(item.frequency),0,0.17*Double(word.utf8.count-count))
+            }
+            if count >= 3 {
+                // Recheck just the bounded shortlist. A transposition or
+                // neighboring tap is likelier than a distant substitution.
+                let chars = Array(s)
+                for w in repairs where !w.text.hasPrefix(s) && Self.tapDistance(chars,w.letters,limit:1) == 1 {
+                    var penalty = 2.4
+                    if w.letters.count == chars.count {
+                        let changes = chars.indices.filter { chars[$0] != w.letters[$0] }
+                        if changes.count == 2 { penalty = 0.45 } // Transposition
+                        else if let i = changes.first, let a = Layout.centers[chars[i]],
+                                let b = Layout.centers[w.letters[i]] {
+                            penalty = a.distance(b) < 1.3 ? 1.1 : 3.7
+                        }
+                    }
+                    offer(w.text,w.prior,min(0.7,chat[w.text] ?? 0),penalty + (exact ? 0.7 : 0))
+                }
+            }
+        }
+        return best.map { $0.text }
+    }
+
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = []) -> [String] {
         if input.isEmpty, !previous.isEmpty, let language {
             return nextWords(previous,prefix:phrasePrefix,language:language)
@@ -2314,12 +2433,10 @@ final class Predictor {
         let s = input.lowercased(), chars = Array(s)
         guard chars.count <= 24 else { return [] }
         if Self.protectedCase(input) { return [input] }
-        if Self.shorthand.contains(s) { return [input] }
-        if let canonical = terms[s], !known.contains(s) {
-            return canonical == input ? [input] : [input,canonical]
-        }
         let exact = recognizes(s)
-        var suggestions = rank(previous,chars:chars) { word in
+        let shortcut = Self.shorthand.contains(s)
+        let term = known.contains(s) ? nil : terms[s]
+        let baseline = shortcut || term != nil ? [] : rank(previous,chars:chars) { word in
             if s.isEmpty { return 0 }
             if word.text == s { return -2 }
             if word.text.hasPrefix(s) { return 0.17*Double(word.letters.count-chars.count) }
@@ -2333,8 +2450,20 @@ final class Predictor {
             }
             return Double(edits) - (nearby ? 0.28 : 0) + (exact ? 0.45 : 0)
         }
+        let matches = language.map {
+            partialWords(s,after:previous.lowercased(),prefix:phrasePrefix,language:$0,repairs:baseline,exact:exact)
+        } ?? []
+        if shortcut { return [input]+matches.map { spelling($0) } }
+        if let term {
+            let literal = term == input ? [input] : [input,term]
+            return Array((literal+matches.map { spelling($0) }).prefix(3))
+        }
+        var suggestions = exact ? [s] : []
+        for candidate in matches+baseline.map({ $0.text }) where !suggestions.contains(candidate) {
+            suggestions.append(candidate)
+            if suggestions.count == 3 { break }
+        }
         suggestions = suggestions.map { known.contains($0) ? $0 : terms[$0] ?? $0 }
-        if exact && !suggestions.contains(s) { suggestions.insert(input,at:0) }
         if (2...3).contains(chars.count), let cue = Self.initialisms(after:previous.lowercased(),prefix:phrasePrefix),
            !cue.weak, let key = cue.words.first(where:{ $0 != s && $0.hasPrefix(s) && personal[$0] == nil }),
            let term = terms[key] {

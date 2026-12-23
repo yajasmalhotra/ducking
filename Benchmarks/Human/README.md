@@ -885,3 +885,32 @@ done
 ```
 
 For development use the default fast seed and the two sequence seeds above. For the public comparison use `awk -F '\t' '$3 >= 0.040 && $3 <= 0.115'` on the dev-motion, test-motion, sample and unseen files from the previous section. Run both binaries on each filtered file. With `--rows`, compare target and guess in columns two and four for word gestures. Count accepted releases in column three as errors. For timing, compile both versions with `ActivationTiming.swift` in place of `Intent.swift` and feed each the entire last.tsv file without splitting.
+
+## Keeping suggestions while typing
+
+From the repository root, use the development and test motion files created above and an absolute path for `d`. Use the same harness for both engines and run each executable with its own resources. Sample every seventh eligible prompt starting with the first. This is a test of typed prefixes using the public prompts. No recorded tap coordinates are available for this comparison.
+
+```sh
+mkdir -p "$d/build39"
+git archive 7461d4c Engine | tar -x -C "$d/build39"
+swiftc -O "$d"/build39/Engine/*.swift Benchmarks/Human/Partial.swift -o "$d/old-prefix"
+swiftc -O Engine/*.swift Benchmarks/Human/Partial.swift -o "$d/prefix"
+cp Benchmarks/Human/Current.tsv "$d/current.tsv"
+cp Benchmarks/Human/Conversation.tsv "$d/chat.tsv"
+for split in dev test; do
+    awk -F '\t' 'length($1)>1 && length($2)>0 && $6=="gesture" {print $1"\t"$2}' "$d/$split-motion.tsv" |
+        awk 'NR%7==1' > "$d/$split-prefix.tsv"
+    python3 Benchmarks/Human/partial_typos.py < "$d/$split-prefix.tsv" > "$d/typos-$split.tsv"
+done
+for set in current chat dev-prefix test-prefix typos-dev typos-test; do
+    flag=""
+    case "$set" in typos-*) flag="--typos" ;; esac
+    (cd "$d/build39" && "$d/old-prefix" --rows $flag < "$d/$set.tsv" > "$d/old-$set.log")
+    "$d/prefix" --rows $flag < "$d/$set.tsv" > "$d/new-$set.log"
+    grep '^letters ' "$d/old-$set.log" "$d/new-$set.log"
+done
+```
+
+The target is available to the evaluator only. For each nonempty proper prefix up to five letters, compare the first two alternatives after reserving space for the typed text. Keep acronyms case-sensitive when filtering the literal, then compare the alternatives in lowercase. `--typos` uses a single adjacent-key miss or transposition on words of four or more letters. This measures the strip before personal history, app-specific settings, and phrase edits. Repeated words, contexts and multiple prefixes of a word are correlated.
+
+For the separate swipe test, run `python3 Benchmarks/Human/modern.py > "$d/modern.tsv"`. Compile the same two versions with `Intent.swift` instead of `Partial.swift`. Replay the file with `--rows --top-three` in each version's directory. Compare fields two and four on the gesture rows. Field seven of each input gives its group. Every group has 16 predetermined phrases and 48 attempts each, alternating fast and hesitant motion. Compare identical generated paths across builds.

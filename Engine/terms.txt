@@ -88,6 +88,7 @@ backend
 background
 backspace
 bad
+baddie
 badges
 bae
 bahut
@@ -222,7 +223,10 @@ COB
 codebase
 codemod
 codemods
+coder
+coders
 Codex
+coding
 cofounder
 comin
 comments
@@ -295,6 +299,9 @@ deepfaking
 DeepSeek
 def
 defs
+deinfluence
+deinfluencer
+deinfluencers
 deinfluencing
 delegate
 delegated
@@ -352,6 +359,10 @@ doomscroller
 doomscrollers
 doomscrolling
 doomscrolls
+doomspend
+doomspender
+doomspenders
+doomspending
 DoorDash
 dopamine
 dope
@@ -418,6 +429,8 @@ FaceTiming
 facts
 fam
 fancam
+fandom
+fandoms
 fanfic
 FAQ
 FAQs
@@ -509,6 +522,7 @@ GIF
 gifs
 gimme
 girllll
+girlypop
 GitHub
 GitLab
 givin
@@ -816,6 +830,7 @@ mogs
 monorepo
 moodboard
 moodboards
+moots
 movin
 MP3
 MP4
@@ -1016,6 +1031,12 @@ ragebaited
 ragebaiter
 ragebaiters
 ragebaiting
+ragefarm
+ragefarmed
+ragefarmer
+ragefarmers
+ragefarming
+ragefarms
 raha
 rahe
 rahi
@@ -1115,6 +1136,7 @@ screenrecording
 screensharing
 screenshot
 screenshots
+screenshotted
 screenshotting
 screentime
 scroll
@@ -1162,6 +1184,7 @@ simulators
 sis
 situationship
 situationships
+skibidi
 skincare
 SLA
 Slack
@@ -1413,9 +1436,11 @@ Venmo
 Vercel
 vibe
 vibecheck
+vibecode
 vibecoded
 vibecoder
 vibecoders
+vibecodes
 vibecoding
 vibehacking
 vibes

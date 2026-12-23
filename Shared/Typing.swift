@@ -42,6 +42,15 @@ final class Typing: ObservableObject {
         guard let literal else { return options }
         return Array(([literal]+options.filter { $0 != literal }).prefix(3))
     }
+    var highlightedOption: String? {
+        guard hasInput, let first = options.first else { return nil }
+        // Keep the quoted input available even when it is itself a word.
+        // Highlight a matching continuation, never an unrelated rewrite.
+        guard first == literal else { return first }
+        guard let next = options.dropFirst().first, next.count > first.count,
+              next.lowercased().hasPrefix(first.lowercased()) else { return nil }
+        return next
+    }
     private var replacing = ""
     private var lastPath = [Point]()
     // Ephemeral candidates only, never persisted or shared with another field.
@@ -275,17 +284,21 @@ final class Typing: ObservableObject {
         let trimmed = text.trimmingCharacters(in:.whitespaces)
         shift = capsLock || capitalize && (trimmed.isEmpty || text.last == "\n" ||
             (text.last == " " && ".!?".contains(trimmed.last ?? " ")))
-        let (prev,partial) = tokens(text)
+        let partial = String(text.reversed().prefix { $0.isLetter || $0 == "'" }.reversed())
         replacing = partial
         guard predictions else { options = []; return }
+        // Keep the same sentence-local cues before and after the first
+        // letter, including when a swipe supplied the preceding word.
+        let prefix = Self.swipeContext(String(text.suffix(96).dropLast(partial.count)))
+        let cue = prefix.last ?? ""
         if !personal.isEmpty {
             let token = String(text.reversed().prefix { $0.isLetter || $0.isNumber || "'’".contains($0) }.reversed())
-            let prefix = Self.normalized(token)
-            if !prefix.isEmpty, let match = personal[prefix] ?? completions[prefix] {
+            let key = Self.normalized(token)
+            if !key.isEmpty, let match = personal[key] ?? completions[key] {
                 replacing = token
                 options = [capsLock ? match.uppercased() : match]
-                if partial == token && personal[prefix] == nil && !Predictor.protectedCase(partial) {
-                    let alternatives = model?.suggest(partial,after:prev) ?? []
+                if partial == token && personal[key] == nil && !Predictor.protectedCase(partial) {
+                    let alternatives = model?.suggest(partial,after:cue,phrasePrefix:prefix) ?? []
                     options += alternatives.filter { $0.lowercased() != match.lowercased() }.prefix(2).map {
                         format($0,upper:partial.first?.isUppercase ?? shift)
                     }
@@ -294,14 +307,6 @@ final class Typing: ObservableObject {
             }
         }
         if Predictor.protectedCase(partial) { options = [partial]; return }
-        // Two tapped cue words can disambiguate a short completion.
-        // Honor sentence boundaries even when the host supplies text.
-        let prefix: [String]
-        if partial.isEmpty { prefix = Self.swipeContext(text) }
-        else if (2...3).contains(partial.utf8.count) {
-            prefix = Self.swipeContext(String(text.suffix(96).dropLast(partial.count)))
-        } else { prefix = [] }
-        let cue = partial.isEmpty || (2...3).contains(partial.utf8.count) ? prefix.last ?? "" : prev
         options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []

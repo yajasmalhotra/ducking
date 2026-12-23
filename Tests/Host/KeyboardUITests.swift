@@ -59,6 +59,21 @@ final class KeyboardUITests: XCTestCase {
             drag(328,684,198,740,540)
             check(phrase)
         }
+        // Accept the first completion after one letter. K is itself
+        // a protected shortcut and must still be a usable prefix.
+        for (keys,expected,choiceX) in [
+            ([(394.0,740.0),(111,684),(198,684),(222,852),(350,797),(111,684),(222,852),(350,740)],"let me know",307.0),
+            ([(223.0,797.0),(328,684),(263,797),(111,684),(222,852),(176,797)],"vibe coding",220.0)
+        ] {
+            for (x,y) in keys { point(x,y).tap() }
+            let preview = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            preview.name = expected
+            preview.lifetime = .keepAlways
+            add(preview)
+            // The two-slot strip has its divider near the center.
+            point(choiceX,634).tap()
+            check(expected)
+        }
         // An uninterrupted T to O stroke should stay "to" even though
         // it passes Y and the dictionary also admits "typo".
         drag(198,684,373,684,840)

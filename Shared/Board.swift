@@ -405,8 +405,9 @@ struct Board: View {
         offset = 0
     }
     private func suggestionButtons(_ words:[String]) -> some View {
-        ForEach(Array(words.enumerated()),id:\.offset) { i,word in
-            let best = typing.hasInput && word == typing.options.first && (words.count > 1 || word != typing.literal)
+        let highlighted = typing.highlightedOption
+        return ForEach(Array(words.enumerated()),id:\.offset) { i,word in
+            let best = word == highlighted
             Button { typing.choose(word) } label: {
                 Text(word == typing.literal ? "“"+word+"”" : word)
                     .font(.system(size:18,weight:best ? .semibold : .regular))

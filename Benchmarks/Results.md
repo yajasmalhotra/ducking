@@ -1,5 +1,40 @@
 # Ducking keyboard benchmarks
 
+## Build 40 · Suggestions while typing
+
+After “let me k” the suggestion strip now offers “know” alongside the literal “k”. After “vibe c” it offers “coding”. Previously a short spelling or a generic completion could hide the word predicted before tapping. The same on-device language model now scores the preceding two words as the prefix grows. It has less influence from three letters onward. A compact prefix index references the swipe vocabulary without adding those words to automatic spelling correction. The two open slots also consider neighboring-key typos and transpositions. Accepting an alternative requires a tap.
+
+[Replay instructions](Human/README.md#keeping-suggestions-while-typing) compare 7461d4c with Build 40. “First” means the first alternative beside the typed text. “Visible” means in either of the two available alternative slots before personal history or phrase edits. Gains and losses count changes in visibility.
+
+| Prompt set | Trials | First, 39 → 40 | Visible, 39 → 40 | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FUTO development prefixes | 21,622 | 5,332 → 7,113 | 6,954 → 9,355 | 2,997 | 596 |
+| FUTO test prefixes | 20,209 | 4,781 → 6,420 | 6,352 → 8,578 | 2,818 | 592 |
+| Development with a synthetic typo | 4,157 | 2,471 → 2,579 | 2,627 → 2,653 | 36 | 10 |
+| Test with a synthetic typo | 3,918 | 2,383 → 2,490 | 2,523 → 2,547 | 33 | 9 |
+| Conversation prefixes | 133 | 80 → 119 | 91 → 125 | 34 | 0 |
+| Current vocabulary prefixes | 134 | 26 → 127 | 35 → 134 | 99 | 0 |
+
+Each proper prefix of up to five letters counts once per sampled word. The public splits are reused and contain prompted prose. We generated exact typed prefixes from the transcripts. The public data supplies no tap locations for this replay. Both curated sets overlap with the phrase cues. On the test split the target was visible after one letter 1,891 of 5,872 times, up from 1,525. After five letters it was visible 1,650 of 2,382 times, up from 1,058. The comparison includes losses such as “could” after “I c”, where “can” and “can't” took both slots.
+
+The 25 dictionary additions include “skibidi”, “ragefarming”, “vibecode” and related forms. For close swipes after a subject, the keyboard can prefer a verb like “streamed” over “streamer”. Explicit counts can favor plurals. An earlier version treated “some” as a count and changed “some preordered” to “some preorders” on 16 trials, so that cue was removed.
+
+| Simulated swipes | Attempts | First, 39 → 40 | Lost |
+| --- | ---: | ---: | ---: |
+| Added vocabulary | 768 | 46 → 698 | 0 |
+| Nearby familiar words | 768 | 645 → 641 | 4 |
+| Common short words | 768 | 680 → 680 | 0 |
+| Specific words | 768 | 720 → 720 | 0 |
+| Verbs | 768 | 631 → 630 | 9 |
+| Nouns | 768 | 591 → 626 | 3 |
+| Other endings | 768 | 584 → 583 | 1 |
+
+Across 5,376 attempts, first choices rose from 3,897 to 4,578 and top three from 4,306 to 5,041. The test deliberately emphasizes the new spellings. It informed development. The 17 losses were “coded” becoming “coder”, “screenshots” becoming “screenshotted”, and “vibecoded” or “vibecoder” becoming “vibecode” or “vibecodes”. “Subagent” stayed at 47/48, “subagents” at 48/48, “hi” at 43/48 and “ig” at 42/48. The new term “moots” reached only 25/48.
+
+On a single optimized Mac pass over the test prefixes, p95 time for one to five letters was 76, 93, 65, 75 and 122 microseconds. The earlier build measured 60, 54, 59, 70 and 116 microseconds. These times measure suggestion generation only. They exclude loading, touch delivery, rendering and haptics.
+
+The signed iPhone, simulator and Mac preview builds passed. The independent host exercised 24 text checks on the simulator, including accepting “know” and “coding” after one letter. With two choices, the original center tap landed on the literal side of the divider. The test now taps inside the second column and saves screenshots before selection. The physical iPhone has not been tested on this build.
+
 ## Build 39 · Fast short swipes
 
 Balanced can recognize an intentional 40–115 ms swipe from motion at takeoff and lift. An eight-unit model scores 15 measurements at lift. Training used 37,002 eligible synthetic contacts. A strong score can recover a swipe that previously fell below the duration cutoff. A low score needs supporting evidence of a late start or abrupt finish to reject a swipe. Uncertain cases follow the previous rules. The override skips overlapping thumbs and in-word gestures. Off, Low and High are unchanged.

@@ -360,12 +360,49 @@ do {
     text = saved
     typing.refresh()
 }
+do {
+    let saved = text
+    for (context,word) in [("vibe","coding"),("aura","farming"),("harness","engineering"),
+                           ("let me","know"),("agentic","workflows"),("parallel","subagents")] {
+        _ = typeLine("",prefix:context+" ")
+        for letter in word.dropLast() {
+            typing.tap(String(letter))
+            expect(typing.displayedOptions.contains(word),"keep "+word+" visible after "+text)
+            expect(typing.displayedOptions.first == typing.literal,"keep the literal on the left")
+        }
+        typing.choose(word)
+        expect(text == context+" "+word+" ","accept only the completion for "+word)
+    }
+    _ = typeLine("k",prefix:"let me ")
+    expect(typing.highlightedOption == "know" && text == "let me k","highlight a continuation without editing")
+    typing.tap(" ")
+    expect(text == "let me k ","space keeps a shortcut")
+    _ = typeLine("k",prefix:"let me. ")
+    expect(!typing.displayedOptions.contains("know"),"no completion across a sentence boundary")
+    _ = typeLine("eng",prefix:"harness. ")
+    let neutral = typing.displayedOptions
+    _ = typeLine("eng")
+    expect(typing.displayedOptions == neutral,"ignore the old cue for longer prefixes")
+    _ = typeLine("")
+    typing.swipe(Layout.path("vibe"),fallback:"v")
+    typing.tap("c")
+    expect(text == "vibe c" && typing.highlightedOption == "coding","continue after swiping the cue")
+    typing.choose("coding")
+    expect(text == "vibe coding ","complete a mixed swipe and tap phrase")
+    typing.predictions = false
+    _ = typeLine("c",prefix:"vibe ")
+    expect(typing.displayedOptions.isEmpty && typing.highlightedOption == nil,"honor disabled predictions")
+    typing.predictions = true
+    text = saved
+    typing.refresh(external:true)
+}
 for (cue,end) in [("vibe","coding"),("agentic","workflows"),("context","window"),
                   ("aura","farming"),("harness","engineering"),("pull","request"),
                   ("hydration","break"),("scroll","fatigue"),("weather","whiplash")] {
     expect(expanded.suggest("",after:cue,phrasePrefix:[cue]).contains(end),"predict "+cue+" "+end)
 }
-for term in ["tasteslop","frictionmaxxing","algospeak","moodboard","compaction","vibecoders",
+for term in ["skibidi","ragefarming","doomspending","deinfluencer","vibecode","screenshotted","fandom",
+             "tasteslop","frictionmaxxing","algospeak","moodboard","compaction","vibecoders",
              "friendslop","firewave","tokenmaxxing","nonnamaxxing","swicy","fricy","carspreading"] {
     expect(expanded.recognizes(term),"recognizes "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
