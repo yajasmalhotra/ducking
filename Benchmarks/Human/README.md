@@ -1024,3 +1024,50 @@ done
 ```
 
 Use the default fast seed and release seeds 665210 and 324842 to repeat development checks. The still variant reuses the intended gestures and drops motion before the slip. Count its negative cases separately. The timing harness uses unfiltered events for both engines. For the four public motion files in [Reading key sequences](#reading-key-sequences), use `awk -F '\t' '$3 >= 0.040 && $3 <= 0.270'` on each input and replay each filtered file with both Intent binaries. Check for changes in the accepted flag and top prediction on corresponding rows. Public traces informed the final thresholds and cannot serve as a blind test.
+
+## Reading rounded turns
+
+Use the public data, calibrated resource directory and Python environments in [Reading key sequences](#reading-key-sequences). Set `d` to the absolute directory with `train.tsv`, `calibration.tsv`, `varied.tsv`, `sim.tsv`, `extra.tsv` and the four public motion files. The original sequence model and its thresholds remain in the resource. The temporal model uses the same 32 frames and input channels. It combines neighboring hidden states one and then three frames apart. The two convolutions see a nine-frame window. Quantize the four weight matrices to signed bytes with one scale per output. The iOS code expands each once when loading.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+mkdir -p "$d/prior/Engine" "$d/turns/Engine"
+git archive 26b8366 Engine | tar -x -C "$d/prior"
+"$torchpy" Training/sequence.py --temporal "$d/train.tsv" "$d/temporal.json"
+python3 Training/turns.py "$d/prior/Engine/context.txt" "$d/temporal.json" "$d/turns/Engine/context.txt"
+cp Engine/model.tsv Engine/recognized.txt Engine/lexicon.txt Engine/detail.bin "$d/turns/Engine/"
+# These two spellings were added after calibration.
+grep -vxE 'beehives?' Engine/terms.txt > "$d/turns/Engine/terms.txt"
+swiftc -O -D DUCKING_TRAIN_TURNS Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect-turns"
+for s in calibration varied sim extra; do
+    (cd "$d/turns" && "$d/collect-turns" --rows --cold < "$d/$s.tsv" > "$d/$s.row")
+done
+python3 Training/turns.py "$d/prior/Engine/context.txt" "$d/temporal.json" "$d/trained.txt" \
+    "$d/calibration.row" "$d/varied.row" "$d/sim.row" "$d/extra.row"
+cmp Engine/context.txt "$d/trained.txt"
+```
+
+The comparison uses 50 features shared with the preference scorer plus two scores and their difference from each sequence model. During fitting use only public or synthetic examples where the original choice matches the final output and one of the two choices matches the prompt. The training script uses NumPy with one thread. PyTorch uses three CPU threads. Exact coefficients can depend on the build of the math libraries.
+
+Generate the same motions for both decoders. For the additional sample use the pinned `root` URL at the top of this document. The two ranges were first downloaded after the model and thresholds were frozen. Discard both edge records. Contributors and phrases may overlap other samples.
+
+```sh
+swiftc -O "$d"/prior/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/previous"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/updated"
+for start in 1100000000 2800000000; do
+    curl -fsSL --range "$start-$((start+33554431))" --max-filesize 33554432 \
+        "$root/train.jsonl" -o "$d/block-$start" || exit 1
+    test "$(wc -c < "$d/block-$start")" -eq 33554432 || exit 1
+    sed '1d;$d' "$d/block-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/unused-$start.tsv"
+done
+cat "$d/unused-1100000000.tsv" "$d/unused-2800000000.tsv" > "$d/blind.tsv"
+python3 Benchmarks/Human/turns.py > "$d/turns.tsv"
+python3 Benchmarks/Human/turns.py --seed 926713 > "$d/later.tsv"
+for s in dev-motion test-motion sample unseen blind turns later; do
+    (cd "$d/prior" && "$d/previous" --rows --cold < "$d/$s.tsv" > "$d/old-$s.log")
+    "$d/updated" --rows --cold < "$d/$s.tsv" > "$d/new-$s.log"
+    grep '^gesture correct' "$d/old-$s.log" "$d/new-$s.log"
+done
+```
+
+Compare word gesture rows including rejections. Count a gain when field four changes from a wrong answer to field two. Count losses the other way around. For the two new simulations, group by field seven of the input. Each of 96 planned phrases has 48 attempts. Half include a pause. The second seed changes the gestures and retains the same prompts. The cases with “beehive” and “Beyhive” informed the vocabulary. For timing, follow the 4,000-gesture method from the sequence section.

@@ -6,6 +6,8 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 
 For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).
 
+For a longer swipe, Ducking checks the turns in the middle of the word. Try swiping “most of these” with a rounded turn through S. When both on-device models see the extra movement, “these” can beat the more predictable “the”. Ducking also recognizes “timeboxing”, “copium”, “isekai” and “roguelike”.
+
 When a swipe could mean “developer” or “developed”, Ducking checks the preceding word and the last part of the stroke together. Try the same loose swipe after “a” and “we”. An ambiguous ending can change with the sentence. A precise swipe still wins.
 
 Try a loose swipe from I toward the gap between T, F and G. Ducking can read it as “if” after “What”, “it” after “I know what”, or “ig” after “Yeah”. A saved two-letter spelling gets priority when you land clearly nearer its last key.

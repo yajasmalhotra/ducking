@@ -2044,6 +2044,99 @@ final class Predictor {
             }
         }
         #endif
+        // Reconsider rounded turns only when a word has enough samples
+        // to distinguish nearby keys. Leave aliases and learned choices alone.
+        #if DUCKING_TRAIN_TURNS
+        let useTurns = true
+        let minimumSamples = 14
+        #else
+        let useTurns = language?.turnChoice != nil
+        let minimumSamples = 5*max(4,best.first?.text.utf8.count ?? 0)
+        #endif
+        if useTurns, preferCommon, !exact, learned.isEmpty, let lead = best.first,
+           best.count > 1, best[1].score-lead.score < 3.5, length > 3,
+           deviation >= 0.75, points.count >= minimumSamples, lead.text.utf8.count >= 3,
+           personal[lead.text] == nil, habits?.frequent(lead.text) != true,
+           !Self.shorthand.contains(lead.text), terms[lead.text] == nil,
+           (chat[lead.text] ?? 0) < 0.6 || (lead.text.utf8.count <= 4 && length >= 6),
+           let reading = language?.temporal?.read(points),
+           let primary = reading.likelihood(lead.text), primary.isFinite {
+            let phrase = (chat[lead.text] ?? 0) >= 0.6
+            lazy var baseline = sequenceReading?.likelihood(lead.text)
+            #if !DUCKING_TRAIN_TURNS
+            var choice = 0, margin = 0.0
+            #endif
+            for i in best.indices.dropFirst().prefix(6) {
+                let alt = best[i], word = alt.text
+                let m = word.utf8.count
+                #if DUCKING_TRAIN_TURNS
+                if phrase { break }
+                #else
+                let n = lead.text.utf8.count
+                guard points.count >= 5*max(n,m),
+                      (phrase && m >= n+2) || !word.hasPrefix(lead.text),
+                      !lead.text.hasPrefix(word) else { continue }
+                #endif
+                guard alt.score-lead.score < 3.5, m >= 4,
+                      personal[word] == nil, terms[word] == nil, !Self.shorthand.contains(word),
+                      !Self.deliberateOnly.contains(word), !isSpellingFragment(word,of:lead.text),
+                      let score = reading.likelihood(word), score.isFinite,
+                      score > primary + 0.5, score > -2.5*Double(m),
+                      let old = baseline, old.isFinite,
+                      let other = sequenceReading?.likelihood(word), other.isFinite else { continue }
+                #if !DUCKING_TRAIN_TURNS
+                // With a strong phrase cue, a short word like “the” can
+                // hide the extra turn in “these”. Require both sequence
+                // models to agree on a familiar, longer alternative.
+                if phrase {
+                    guard i <= 3, m > n, m >= 5, common.contains(word),
+                          score-primary > 6, score > -Double(m), other > old,
+                          let first = word.first.flatMap({ Layout.centers[$0] }),
+                          let last = word.last.flatMap({ Layout.centers[$0] }),
+                          max(a.distance(first),b.distance(last)) < 1 else { continue }
+                    let value = score-primary
+                    if value > margin { margin = value; choice = i }
+                    continue
+                }
+                guard other-old >= -3, max(score-primary,other-old) >= 2,
+                      n > 3 || (m >= 5 && score-primary >= 3) else { continue }
+                #endif
+                var row = comparison(lead,alt,rank:i).features
+                row += [max(-60,primary),score,min(50,score-primary),
+                        max(-60,old),max(-60,other),min(50,max(-50,other-old))]
+                #if DUCKING_TRAIN_TURNS
+                print("turn",lead.text,word,row.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                guard let selector = language?.turnChoice else { break }
+                // The shared comparison has nine gesture features followed
+                // by two 16-value readings in winner, alternative order.
+                let first = 9, second = first+16
+                let endError = max(row[second+4],row[second+5])
+                guard endError < 1.12 else { continue }
+                if !common.contains(word) {
+                    guard m >= 5, !common.contains(lead.text) ||
+                        (m >= 6 && length >= 11 && endError <= 0.85) else { continue }
+                }
+                // Avoid throwing away a clear long path on weak alignment.
+                if row[second] > row[first]+0.3 && (abs(n-m)>2 || row[first]<1.3) { continue }
+                var threshold = 0.6
+                if points.count < 6*max(n,m) { threshold += 1.25 }
+                if lead.score < 1.2 { threshold += 0.5 }
+                if (spoken[lead.text] ?? 0) > 2, spoken[word] == nil, alt.prior < lead.prior-2 {
+                    threshold += 1.5
+                }
+                let value = selector.score(row)-threshold
+                if value > margin { margin = value; choice = i }
+                #endif
+            }
+            #if !DUCKING_TRAIN_TURNS
+            if choice > 0 {
+                var hit = best.remove(at:choice)
+                hit.score = lead.score-0.1
+                best.insert(hit,at:0)
+            }
+            #endif
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -3561,17 +3654,46 @@ private struct KeySequence {
         }
     }
     private let input, hidden, head:Layer
+    private let temporal:Layer?
     private static let alphabet = Layout.path("abcdefghijklmnopqrstuvwxyz")
     private static let frames = 32
 
     init?(_ parameters:[StrokeRecognizer.Parameters.Layer]) {
-        guard parameters.count == 3,
+        guard (3...4).contains(parameters.count),
               let x = Layer(parameters[0],input:51,output:64),
-              let h = Layer(parameters[1],input:64,output:48),
-              let y = Layer(parameters[2],input:48,output:27) else { return nil }
+              let y = Layer(parameters[parameters.count-1],input:48,output:27) else { return nil }
+        if parameters.count == 4 {
+            guard let t = Layer(parameters[1],input:192,output:64),
+                  let h = Layer(parameters[2],input:192,output:48) else { return nil }
+            temporal = t
+            hidden = h
+        } else {
+            guard let h = Layer(parameters[1],input:64,output:48) else { return nil }
+            temporal = nil
+            hidden = h
+        }
         input = x
-        hidden = h
         head = y
+    }
+
+    // Temporal convolutions at offsets 1 and 3 cover a nine-frame window.
+    // Gather the three channels into one matrix for a single vDSP call.
+    // At each edge, leave missing frames at zero just as in training.
+    private func neighbors(_ x:[Float], step:Int) -> [Float] {
+        let n = Self.frames, width = x.count/Self.frames
+        var rows = [Float](repeating:0,count:x.count*3)
+        x.withUnsafeBufferPointer { source in
+            rows.withUnsafeMutableBufferPointer { dest in
+                for t in 0..<n {
+                    for j in 0..<3 {
+                        let k = t+(j-1)*step
+                        guard k >= 0, k < n else { continue }
+                        (dest.baseAddress!+(3*t+j)*width).update(from:source.baseAddress!+k*width,count:width)
+                    }
+                }
+            }
+        }
+        return rows
     }
 
     func read(_ points:[Point]) -> Reading? {
@@ -3616,7 +3738,14 @@ private struct KeySequence {
                 x.append(Float(q.distance(p)))
             }
         }
-        let h = hidden.batch(input.batch(x,rows:n),rows:n)
+        let first = input.batch(x,rows:n)
+        let h:[Float]
+        if let temporal {
+            let local = temporal.batch(neighbors(first,step:1),rows:n)
+            h = hidden.batch(neighbors(local,step:3),rows:n)
+        } else {
+            h = hidden.batch(first,rows:n)
+        }
         let logits = head.batch(h,rows:n,rectify:false)
         // Divide by each frame's largest value. All spellings share
         // the same normalizer, which cancels in a likelihood ratio.
@@ -3693,8 +3822,8 @@ private final class SwipeLanguage {
         let stroke: StrokeRecognizer.Parameters?
         let pairContext:SwipePairContext?
         let endings:SwipeEnding?
-        let sequence:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice: SwipeDecision?
+        let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -3708,8 +3837,8 @@ private final class SwipeLanguage {
     let recognizer: StrokeRecognizer?
     let pairContext:SwipePairContext?
     let endings:SwipeEnding?
-    let sequence:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice: SwipeDecision?
+    let sequence, temporal:KeySequence?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -3748,6 +3877,8 @@ private final class SwipeLanguage {
         pairContext = p.pairContext
         endings = p.endings
         sequenceChoice = p.sequenceChoice
+        temporal = p.temporal.flatMap(KeySequence.init)
+        turnChoice = p.turnChoice
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }

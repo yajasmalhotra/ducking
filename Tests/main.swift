@@ -479,6 +479,57 @@ for term in ["skibidi","ragefarming","doomspending","deinfluencer","vibecode","s
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
     expect(typeLine(term+" ",prefix:"a ") == "a "+term+" ","keep "+term)
 }
+// Filtered public FUTO development traces, used for regression only.
+// Copyright (c) 2025 FUTO. See Training/FUTO-LICENSE.txt.
+do {
+    func checkTurn(_ prefix:String,_ expected:String,_ points:[Point]) {
+        let words = prefix.split(separator:" ").map(String.init)
+        let choices = expanded.swipe(points,after:words.last!,phrasePrefix:words)
+        expect(choices.first == expected,"rounded turn after "+prefix+" should give "+expected+" in "+String(describing:choices))
+    }
+    checkTurn("most of","these",[
+        Point(4.58289,0.38607),Point(4.55062,0.37507),Point(4.74676,0.70520),Point(4.94041,1.30770),
+        Point(4.95531,1.62683),Point(4.90565,1.77814),Point(4.72441,1.78089),Point(4.41158,1.71211),
+        Point(3.91254,1.55805),Point(3.28688,1.29944),Point(2.74315,0.97481),Point(2.36080,0.70245),
+        Point(2.16218,0.56214),Point(2.13983,0.56765),Point(2.15473,0.61166),Point(2.13238,0.80149),
+        Point(2.02066,1.18390),Point(1.96852,1.51403),Point(1.99335,1.77539),Point(2.00328,1.86342),
+        Point(2.02811,1.81665),Point(2.03307,1.59931),Point(2.04052,1.43425),Point(2.09514,1.03534),
+        Point(2.12990,0.75747),Point(2.15969,0.61717),Point(2.19197,0.61442),Point(2.21928,0.63367)
+    ])
+    checkTurn("the fainter","stars",[
+        Point(1.73623,1.45011),Point(1.78312,1.45011),Point(1.85815,1.45011),Point(1.94256,1.45011),
+        Point(2.49590,1.42327),Point(2.97421,1.31595),Point(3.44314,1.14824),Point(3.89332,0.95371),
+        Point(4.09027,0.86650),Point(4.39977,0.68538),Point(4.50293,0.61159),Point(4.57796,0.49085),
+        Point(4.54045,0.46401),Point(4.51231,0.44389),Point(4.41852,0.43047),Point(4.09027,0.42376),
+        Point(3.55569,0.43718),Point(2.88042,0.51097),Point(2.28957,0.66526),Point(2.08324,0.73905),
+        Point(1.59555,0.95371),Point(1.38921,1.08787),Point(1.27667,1.17507),Point(1.22040,1.22203),
+        Point(1.19226,1.25557),Point(1.23916,1.26228),Point(1.34232,1.22874),Point(1.49238,1.17507),
+        Point(1.66120,1.12141),Point(1.90504,1.06104),Point(2.32708,0.94029),Point(2.95545,0.75246),
+        Point(3.53693,0.56463),Point(4.00586,0.42376),Point(4.08089,0.41035),Point(4.11841,0.41706),
+        Point(4.08089,0.45731),Point(4.02462,0.52439),Point(3.96835,0.57805),Point(3.71512,0.78600),
+        Point(3.48066,0.96041),Point(3.32122,1.05433),Point(2.79601,1.34949),Point(2.64596,1.42327),
+        Point(2.30832,1.58427),Point(2.23329,1.60440),Point(2.11137,1.62452)
+    ])
+    checkTurn("important being","social",[
+        Point(1.99052,1.99183),Point(2.10900,1.88615),Point(2.60664,1.74523),Point(3.19905,1.53385),
+        Point(3.98104,1.28725),Point(4.83412,1.04064),Point(5.66351,0.84688),Point(6.42180,0.74119),
+        Point(6.99052,0.74119),Point(7.29858,0.84688),Point(7.41706,1.02303),Point(7.44076,1.19917),
+        Point(7.32227,1.44578),Point(6.82464,1.78046),Point(6.18483,2.15037),Point(5.54502,2.50266),
+        Point(4.92891,2.81972),Point(4.33649,3.03110),Point(3.86256,3.13679),Point(3.57820,3.15440),
+        Point(3.48341,3.11917),Point(3.48341,2.89018),Point(3.64929,2.52028),Point(4.07583,2.09752),
+        Point(4.71564,1.65716),Point(5.45024,1.30486),Point(6.20853,1.09349),Point(6.89573,0.95257),
+        Point(7.41706,0.89972),Point(7.77251,0.88211),Point(7.89100,0.88211),Point(7.77251,0.88211),
+        Point(7.29858,0.98780),Point(6.58768,1.12872),Point(5.87678,1.26963),Point(5.16588,1.37532),
+        Point(4.43128,1.48101),Point(3.72038,1.60431),Point(3.10427,1.74523),Point(2.60664,1.92138),
+        Point(2.36967,2.06229),Point(2.36967,2.11514),Point(2.44076,2.13275),Point(2.63033,2.15037),
+        Point(2.98578,2.15037),Point(3.45972,2.09752),Point(4.09953,1.99183),Point(4.81043,1.88615),
+        Point(5.52133,1.79807),Point(6.30332,1.74523),Point(7.03791,1.69239),Point(7.74882,1.67477),
+        Point(8.36493,1.67477),Point(8.81517,1.67477),Point(9.09953,1.67477),Point(9.26540,1.67477)
+    ])
+    for word in ["starts","suicidal","the","those","beehive","timebox"] {
+        expect(expanded.swipe(Layout.path(word)).first == word,"respect clear spelling of "+word)
+    }
+}
 // Development strokes with an off-center turn or an early lift.
 // A short article should still leave the shorthand reading selectable.
 do {
@@ -532,7 +583,9 @@ do {
     expect(expanded.swipe(compiler,after:"the",phrasePrefix:["the"]).first == "compiler","rounded compiler")
     expect(expanded.swipe(worktree,after:"a",phrasePrefix:["a"]).first == "worktree","rounded worktree")
 }
-for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
+for term in ["copium","isekai","roguelike","roguelikes","roguelite","roguelites","femtech",
+             "timebox","timeboxed","timeboxes","timeboxing","swiftie","swifties","trekkie","trekkies","beyhive",
+             "subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
     expect(expanded.recognizes(term),"recognized modern term "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"modern swipe "+term)
 }

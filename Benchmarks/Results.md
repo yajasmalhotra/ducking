@@ -1,5 +1,41 @@
 # Ducking keyboard benchmarks
 
+## Build 44 · Reading turns inside longer words
+
+On the public test split, Ducking gained 78 first choices across 48,401 words. The gain was smaller on 9,871 gestures downloaded after the weights and thresholds were frozen. On that sample, “module” replaced “middle” correctly, but “weekly” became “willy”. Two- and three-letter target accuracy was unchanged in all five public comparisons.
+
+[Replay instructions](Human/README.md#reading-rounded-turns) compare 26b8366 against the release with no personal profile. The [FUTO swipe-1](https://huggingface.co/datasets/futo-org/swipe.futo.org) prompts supply up to two preceding words. Counts include rejected gestures. The first four files were used in previous releases. Development and the first range sample informed the new decision rules. The fresh sample uses different byte ranges, but contributors and prompts may overlap. These data measure prompted prose, and do not establish a gain for a particular person's messages.
+
+| Recorded gestures | Attempts | First, 43 → 44 | Top three, 43 → 44 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,310 → 46,387 | 48,079 → 48,086 | 105 | 28 |
+| Test | 48,401 | 42,500 → 42,578 | 44,251 → 44,255 | 113 | 35 |
+| First range sample | 11,222 | 9,913 → 9,929 | 10,263 → 10,263 | 21 | 5 |
+| Second range sample | 11,604 | 10,097 → 10,106 | 10,489 → 10,490 | 24 | 15 |
+| Fresh sample | 9,871 | 8,924 → 8,931 | 9,189 → 9,188 | 12 | 5 |
+
+Of the 78 additional correct first choices on test, 43 came from four to six letters and 35 from seven or more. Six “these” swipes previously read as “the” improved. The tests also preserve a deliberate “the”, “starts” and “suicidal” alongside three rounded development paths for “these”, “stars” and “social”.
+
+A temporal convolutional network reads nine neighboring frames together. A direct swap for the existing sequence reader lost one correct first choice overall on development (58 gains, 59 losses). The released keyboard uses both readings on ambiguous curved strokes. A 12-unit network compares the motion, word frequency, context and evidence for each sequence. A strong phrase prediction can yield to a longer common word only when both readers favor it. Exact paths, saved spellings, shorthand and matching corrections keep their existing handling. The new networks trained on 54,170 strokes and 10,273 candidate comparisons respectively. The model resource grew by 57,659 bytes. The vocabulary grew by 162 bytes.
+
+[Dictionary.com’s 2026 winter additions](https://www.dictionary.com/articles/fan-favorite-winter-word-drop-2026) informed a small vocabulary update including “copium”, “isekai”, “roguelike”, “femtech” and “timebox”. These words have earlier histories. The update includes related forms and words for fandoms. Adding “Beyhive” alone displaced eight previously correct “beehive” swipes on the first seed. Including both spellings cut that loss to two.
+
+| Simulation | Attempts | First, 43 → 44 | Top three, 43 → 44 |
+| --- | ---: | ---: | ---: |
+| Current vocabulary, first seed | 768 | 142 → 731 | 144 → 762 |
+| Current vocabulary, second seed | 768 | 143 → 727 | 144 → 762 |
+| All six groups, first seed | 4,608 | 3,400 → 3,994 | 3,692 → 4,321 |
+| All six groups, second seed | 4,608 | 3,369 → 3,976 | 3,703 → 4,331 |
+| Earlier modern vocabulary suite | 5,376 | 4,663 → 4,665 | 5,047 → 5,046 |
+| Specificity suite | 4,750 | 4,525 → 4,524 | 4,674 → 4,674 |
+| Extended vocabulary | 3,200 | 3,006 → 3,005 | 3,034 → 3,034 |
+
+Both seeds repeat the same 96 prompts. Most of the large gains come from making previously missing words available. With the vocabulary change alone, the first seed reached 3,998 and the second reached 3,977. The new motion check cost four and one respectively. Both short groups stayed flat. A separate run of the standard benchmark got 600 of 600 specialist words and 476 of 480 current words. All four misses in the latter were “worktrees”.
+
+Three interleaved runs per release on the same 4,000 recorded gestures used the Mac command-line decoder. The median of the three per-run medians was 0.625 → 0.628 ms. The median 95th percentile was 1.754 → 1.735 ms. These small changes are within the run-to-run variation. Median peak process footprint rose from 21.55 to 23.52 MiB. The measurements include the resource load in peak memory and exclude UI and activation from decoder timing.
+
+Swift regression and audio checks, release builds, signature checks and the Mac preview passed. All 24 expected strings matched in the iPhone simulator host test. “Subagent” stayed first on all 96 simulated attempts across the two new seeds. There is no new physical iPhone memory or latency measurement.
+
 ## Build 43 · Fast swipes and slips at lift
 
 Balanced now checks whether your thumb moved early and slowed near the next key. A short W to E can register as “we” even when the stroke covers less than one key. When the finger barely moves initially and accelerates just before lift, a tap can stay a tap. The eight-unit model uses up to 40 timestamps from the current contact, which are cleared at lift or cancellation. It trained on 71,429 synthetic contacts, including 37,667 deliberate swipes. Low, High, Off, overlapping thumbs and taps inside a word keep their earlier behavior.

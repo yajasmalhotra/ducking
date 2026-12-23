@@ -77,6 +77,18 @@ def export(model, filename):
     filename.write_text(json.dumps(layers, separators=(",", ":")))
 
 
+class Neighbors(nn.Module):
+    """Collect the past, current and future states in the same order as Swift."""
+    def __init__(self, step):
+        super().__init__()
+        self.step = step
+
+    def forward(self, x):
+        d = self.step
+        return torch.cat((torch.cat((x[:, :d]*0, x[:, :-d]), 1), x,
+                          torch.cat((x[:, d:], x[:, :d]*0), 1)), 2)
+
+
 def train(args):
     torch.set_num_threads(3)
     torch.manual_seed(7831)
@@ -98,6 +110,13 @@ def train(args):
     y, n = torch.tensor(labels), torch.tensor(lengths)
     print("inputs", x.shape, flush=True)
     model = nn.Sequential(nn.Linear(x.shape[-1], 64), nn.ReLU(), nn.Linear(64, 48), nn.ReLU(), nn.Linear(48, 27))
+    if args.temporal:
+        # Two small temporal convolutions share evidence across nine frames.
+        # Express them as dense layers over three neighbors for vDSP.
+        model = nn.Sequential(nn.Linear(x.shape[-1], 64), nn.ReLU(),
+                              Neighbors(1), nn.Linear(192, 64), nn.ReLU(),
+                              Neighbors(3), nn.Linear(192, 48), nn.ReLU(),
+                              nn.Linear(48, 27))
     criterion = nn.CTCLoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=.004)
     for epoch in range(22):
@@ -119,4 +138,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--temporal",action="store_true")
     train(parser.parse_args())

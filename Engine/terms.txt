@@ -101,6 +101,8 @@ bcs
 bcz
 be
 bedrotting
+beehive
+beehives
 been
 benchmark
 benchmarking
@@ -109,6 +111,7 @@ Bengaluru
 bestie
 besties
 bet
+Beyhive
 BF
 BFF
 bffr
@@ -246,6 +249,7 @@ COO
 cooked
 cool
 Copilot
+copium
 copypasta
 copypastas
 cortisol
@@ -443,6 +447,7 @@ FBI
 feed
 feeds
 feelin
+femtech
 fibermaxxer
 fibermaxxers
 fibermaxxing
@@ -670,6 +675,7 @@ IPO
 IPv6
 IRL
 IRS
+isekai
 isn't
 IST
 istg
@@ -1101,6 +1107,10 @@ RNA
 roadmap
 ROAS
 ROFL
+roguelike
+roguelikes
+roguelite
+roguelites
 ROI
 rollback
 rollbacks
@@ -1279,6 +1289,8 @@ SVG
 SVP
 SWE
 swicy
+Swiftie
+Swifties
 SwiftUI
 swipe
 swipes
@@ -1326,6 +1338,10 @@ TikTok
 tiktoks
 TIL
 till
+timebox
+timeboxed
+timeboxes
+timeboxing
 timecode
 timecodes
 timelapse
@@ -1365,6 +1381,8 @@ tradwives
 trains
 transformer
 transformers
+Trekkie
+Trekkies
 tryin
 tryna
 TTS
