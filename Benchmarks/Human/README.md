@@ -90,6 +90,27 @@ swiftc -O -D DUCKING_BASELINE "$d"/old/Engine/*.swift Benchmarks/Human/Next.swif
 (cd "$d/old" && "$d/base" < "$d/test.tsv")
 ```
 
+## Repeated phrase replay
+
+Use the English CC0 text prepared below. Keep the file order. This simulates someone tapping each recognizable word and pressing Space. It includes short sequences from within sentences. The first 14,000 fragments were used for development. The second run starts with an empty profile. The underlying language network trained on the same source, so use this comparison to measure the incremental effect of the local counts only.
+
+```sh
+python3 - "$d" <<'FRAGMENTS'
+import re, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+text = (d / "english.txt").read_text()
+samples = [s.strip() for s in re.split("[^a-z' ]+", text.lower().replace("’", "'")) if len(s.split()) > 1]
+for name, rows in (("dev", samples[:14000]), ("eval", samples[14000:])):
+    (d / ("habits-" + name)).write_text("\n".join(rows) + "\n")
+FRAGMENTS
+swiftc -O Engine/*.swift Benchmarks/Human/Habits.swift -o "$d/habits"
+"$d/habits" < "$d/habits-dev"
+"$d/habits" < "$d/habits-eval"
+```
+
+The replay scores the next word before learning it. Unknown words, tokens over 24 letters and contractions break the learned context. We compare raw word suggestions with the same three slots after promotion. A two-word alternative consumes a slot and is counted separately. Manual phrase completions, capitalization, error correction, emoji, and keyboard rendering are excluded. Timings cover the extra lookup at a word boundary. The one-time dictionary scan is timed separately.
+
 ## Regenerate the word-context network and swipe vocabulary
 
 Only the two text resources ship. Python and NumPy are needed for training. [Tatoeba's CC0 export](https://tatoeba.org/en/downloads) changes weekly. The December 19, 2026 archive had SHA-256 `a96e817d3cd8fbf6a33f22fff0ded29f91a0b43413335ba3d8c58eb43dd20775`. Extracting its 41,516 English rows gave SHA-256 `6eb97203d4df390ff3672b3d9f8e60e5f5260a2880b233126e4ed4cc664f64f0`. A different export or math library can change the weights. The committed resource is used for exact replay.

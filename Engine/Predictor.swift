@@ -1163,6 +1163,12 @@ extension Predictor {
         s.dropFirst().contains(where: { $0.isUppercase }) || s.contains { !$0.isLetter && $0 != "'" }
     }
     func isTerm(_ s:String) -> Bool { terms[s] != nil }
+    func habitVocabulary() -> Set<String> {
+        recognized.union(known).union(terms.keys)
+    }
+    func spelling(_ word:String) -> String {
+        known.contains(word) || Self.shorthand.contains(word) ? word : terms[word] ?? word
+    }
     func recognizes(_ s: String) -> Bool {
         let w = s.lowercased()
         if w.count >= 5, w.hasSuffix("in"), recognized.contains(w+"g") || known.contains(w+"g") { return true }

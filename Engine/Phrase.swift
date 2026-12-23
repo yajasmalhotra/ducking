@@ -170,6 +170,54 @@ struct TypingHabits {
     private var counts: [String:Int]
     private var completed: Int
     var hasHistory:Bool { !counts.isEmpty }
+    // In-memory word candidates only. The persisted model remains the same
+    // bounded set of keyed frequency counts used for swipe ranking.
+    private var candidates = Set<String>()
+    var needsCandidates:Bool { counts.values.lazy.filter { $0 >= 2 }.prefix(2).count == 2 }
+    private func count(_ words:[String]) -> Int { counts[fingerprint(words)] ?? 0 }
+
+    // Score vocabulary once off the typing path after a restart. Only
+    // retain words common enough to appear in a learned completion.
+    func frequentWords(in words:Set<String>) -> Set<String> {
+        words.filter { count([$0]) >= 2 }
+    }
+    mutating func include(_ words:Set<String>) {
+        for word in words where count([word]) >= 2 { candidates.insert(word) }
+    }
+
+    struct Ending {
+        let word:String
+        let second:String?
+    }
+
+    // Require a repeated, dominant continuation of this exact context.
+    // A frequent word alone must never take over the suggestion strip.
+    func ending(after prefix:[String]) -> Ending? {
+        guard !prefix.isEmpty, !candidates.isEmpty else { return nil }
+        func leader(_ context:[String], minimum:Int, share:Double) -> (String,Int)? {
+            let exposures = count(context)
+            guard exposures >= minimum else { return nil }
+            var winner = "", best = 0, next = 0
+            for word in candidates {
+                let hits = count(context+[word])
+                if hits > best { next = best; best = hits; winner = word }
+                else if hits > next { next = hits }
+            }
+            guard best >= minimum, best >= next+2,
+                  Double(best) >= share*Double(exposures) else { return nil }
+            return (winner,best)
+        }
+        let cue = Array(prefix.suffix(2))
+        guard let (first,hits) = leader(cue,minimum:3,share:cue.count == 1 ? 0.72 : 0.55) else { return nil }
+        // Only extend from a single word. The full three-word sequence
+        // must have been typed together, never spliced from two pairs.
+        if cue.count == 1, hits >= 4,
+           let (second,_) = leader(cue+[first],minimum:4,share:0.9),
+           first != second, first.utf8.count+second.utf8.count <= 15 {
+            return Ending(word:first,second:second)
+        }
+        return Ending(word:first,second:nil)
+    }
 
     init(_ store:UserDefaults?) {
         self.store = store
@@ -199,10 +247,14 @@ struct TypingHabits {
                 counts = Dictionary(uniqueKeysWithValues:keep.map { ($0.key,$0.value) })
             }
             completed = 0
+            candidates = candidates.filter { count([$0]) >= 2 }
         }
         for length in 1...min(3,window.count) {
             let id = fingerprint(Array(window.suffix(length)))
             counts[id] = min(16,(counts[id] ?? 0)+1)
+            if length == 1, (counts[id] ?? 0) >= 2, let word = window.last {
+                candidates.insert(word.lowercased())
+            }
         }
         completed += 1
         guard let store else { return }

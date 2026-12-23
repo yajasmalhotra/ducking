@@ -1,5 +1,23 @@
 # Ducking keyboard benchmarks
 
+## Build 18 · Personalized suggestions
+
+Ducking can promote the next word from a repeated sequence of taps. One preceding word needs 72% support and two need 55%. Either requires at least three examples and a lead of two over any other repeated ending. If a three-word sequence has appeared at least four times with 90% support for the last word, the strip can show both remaining words together in the second slot. The underlying counts saturate at 16 and decay, so these thresholds are ratios of current counts.
+
+We ran a [sequential replay](Human/README.md#repeated-phrase-replay) on the last 62,835 fragments of the public Tatoeba CC0 sample. Each prediction used only preceding taps. The base language network trained on the same text. This measures the difference from switching on personal ranking within this sample. It cannot establish accuracy on a new person's messages.
+
+| Raw next-word measure | Result |
+| --- | ---: |
+| Personal suggestion offered | 1,179 of 391,862 opportunities |
+| Personal first choice matched | 834 of 1,179 (70.7%) |
+| First choices gained / lost | 506 / 35 |
+| Top-three matches gained / lost | 384 / 17 |
+| Both words of an extended suggestion matched | 18 of 32 |
+
+The net gain in first choices was 471, or 0.12 percentage points across all opportunities. Full two-word matches were less reliable and uncommon, so the single word remains first. On the development Mac the extra lookup took 0.11 ms at the 95th percentile. The one-time background vocabulary scan took 104 ms. These figures exclude rendering and the existing word predictor.
+
+On a separate copy of the prepared iOS simulator, XCUITest tapped “run my app ” in four drafts, cleared Practice between drafts and relaunched the app. After “Run ” the strip showed “my” first and “my app” second. Tapping the second suggestion inserted both words. Undo restored “Run ”. The same choices were visible after another relaunch. The fixed swipe replay matched Build 17 with 6,840 of 7,072 first choices, 2,080 of 2,304 whole phrases and all 64 simulated “subagent” attempts.
+
 ## Build 17 · Learning from swipe corrections
 
 Ducking now considers which word you rejected, the shape you traced and up to two preceding words you entered. It checks a correction after ordinary ranking. It can promote a similar stroke in “yeah ig” while keeping “what if” intact.

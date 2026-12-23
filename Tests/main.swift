@@ -670,6 +670,102 @@ for _ in 0..<4 {
 }
 expect(TypingHabits(prefs).bonus("good",after:[]) == 0,"swipes do not teach their own results")
 expect(prefs.dictionary(forKey:"ducking.typingHabits.v1") == nil,"separate usage reset")
+// Learn suggestions from verified taps. No changes to the host until selection.
+do {
+    let editor = fresh()
+    editor.resetTypingHabits()
+    tapMessage(editor,"daily ")
+    let baseline = editor.options
+    expect(!baseline.contains("build link"),"no custom ending on a clean profile")
+    editor.resetTypingHabits()
+    for _ in 0..<2 { tapMessage(editor,"daily build link ") }
+    tapMessage(editor,"daily ")
+    expect(editor.options == baseline,"two examples cannot change suggestions")
+    // Two unfinished cues also count as exposures. Six of eight must
+    // still support this continuation for the partial-word trial.
+    for _ in 0..<4 { tapMessage(editor,"daily build link ") }
+    tapMessage(editor,"daily ")
+    expect(text == "daily " && editor.options.prefix(2) == ["build","build link"],"single and full learned ending: \(editor.options)")
+    editor.choose("build link")
+    expect(text == "daily build link " && editor.undoLast() && text == "daily ","accept and undo a personal phrase")
+    tapMessage(editor,"daily bu")
+    expect(editor.options.first == "build" && editor.displayedOptions.first == "bu","complete the matching partial and preserve literal: \(editor.displayedOptions)")
+    editor.choose("build")
+    expect(text == "daily build ","complete only the partial")
+    tapMessage(editor,"daily xy")
+    expect(!editor.options.contains("build"),"stop promoting on a conflicting letter")
+    tapMessage(editor,"daily build ")
+    expect(editor.options.first == "link","use both words as context")
+    for _ in 0..<5 { tapMessage(editor,"nightly build report ") }
+    tapMessage(editor,"nightly build ")
+    expect(editor.options.first == "report","different cue with the same final word")
+    tapMessage(editor,"daily build ")
+    expect(editor.options.first == "link","more specific cue survives a tie on the last word")
+    tapMessage(editor,"")
+    editor.insertVerbatim("daily ")
+    expect(editor.options == baseline,"paste cannot summon a learned ending")
+    editor.field = .email
+    tapMessage(editor,"daily ")
+    expect(editor.options == baseline,"no personal phrase in literal fields")
+    editor.field = .normal
+    var paused = Preferences()
+    paused.learnFromTyping = false
+    editor.apply(paused)
+    tapMessage(editor,"daily ")
+    expect(editor.options == baseline,"paused suggestions")
+    let relaunched = fresh()
+    let deadline = Date().addingTimeInterval(3)
+    while Date() < deadline {
+        // Wait for the asynchronous vocabulary preparation without training.
+        RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+        if relaunched.vocabulary == .ready { break }
+    }
+    tapMessage(relaunched,"daily build ")
+    expect(relaunched.options.first == "link","restore predictions from aggregate counts")
+    relaunched.resetTypingHabits()
+    expect(relaunched.options == expanded.suggest("",after:"build",phrasePrefix:["daily","build"]),"reset immediately removes a pending suggestion")
+    tapMessage(relaunched,"daily ")
+    expect(relaunched.options == baseline,"reset clears recurring endings")
+    for _ in 0..<4 { tapMessage(relaunched,"check api ") }
+    tapMessage(relaunched,"check ")
+    expect(relaunched.options.first == "API","learned technical terms keep their canonical case")
+    for _ in 0..<4 { tapMessage(relaunched,"yeah ig ") }
+    tapMessage(relaunched,"yeah ")
+    expect(relaunched.options.first == "ig","learn a shorthand ending")
+    tapMessage(relaunched,"yeah if")
+    expect(text == "yeah if" && relaunched.displayedOptions.first == "if","typed if beats a learned alternative")
+    var custom = Preferences()
+    custom.words = ["ZyxQuack"]
+    relaunched.apply(custom)
+    for _ in 0..<4 { tapMessage(relaunched,"check zyxquack ") }
+    tapMessage(relaunched,"check ")
+    expect(relaunched.options.first != "ZyxQuack","a tied phrase cannot take over")
+    for _ in 0..<4 { tapMessage(relaunched,"open zyxquack ") }
+    tapMessage(relaunched,"open ")
+    expect(relaunched.options.first == "ZyxQuack","personal spelling in learned suggestions")
+    relaunched.apply(Preferences())
+    tapMessage(relaunched,"open ")
+    expect(!relaunched.options.contains("ZyxQuack"),"do not suggest a removed personal word")
+    relaunched.resetTypingHabits()
+    var weak = TypingHabits(nil)
+    for _ in 0..<5 { weak.record(["daily"]); weak.record(["daily","build"]) }
+    weak.record(["daily"])
+    expect(weak.ending(after:["daily"])?.word == "build","five of six is dominant")
+    weak.record(["daily"])
+    expect(weak.ending(after:["daily"]) == nil,"five of seven no longer dominates")
+    var contested = TypingHabits(nil)
+    for _ in 0..<5 {
+        for word in ["standup","build"] { contested.record(["daily"]); contested.record(["daily",word]) }
+    }
+    expect(contested.ending(after:["daily"]) == nil,"no winner on conflicting habits")
+    for _ in 0..<6 { contested.record(["build","report"]) }
+    expect(contested.ending(after:["daily","build"]) == nil,"never join separate pairs")
+    var fading = TypingHabits(nil)
+    for _ in 0..<4 { fading.record(["daily"]); fading.record(["daily","build"]) }
+    expect(fading.ending(after:["daily"])?.word == "build","repeated cue is active")
+    for i in 0..<1200 { fading.record(["old","phrase",String(i)]) }
+    expect(fading.ending(after:["daily"]) == nil,"expired phrases disappear")
+}
 // Hold overall counts equal. The preceding word alone must now tip
 // the same gesture either way, independently of the base language model.
 var equalUse = TypingHabits(nil)

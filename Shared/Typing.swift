@@ -61,6 +61,9 @@ final class Typing: ObservableObject {
     private var digitSuffix = ""
     private var habits: TypingHabits
     private var tappedPrefix = [String]()
+    private var ending:TypingHabits.Ending?
+    enum VocabularyState { case pending, preparing, ready }
+    private(set) var vocabulary:VocabularyState
     private var useHabits: Bool { predictions && !field.literal && preferences.learnFromTyping }
     private var memory: EditMemory
     private var recent = [String]()
@@ -86,7 +89,9 @@ final class Typing: ObservableObject {
 
     init(url: URL?, defaults: UserDefaults? = .standard) {
         self.defaults = defaults
-        habits = TypingHabits(defaults)
+        let initial = TypingHabits(defaults)
+        habits = initial
+        vocabulary = initial.needsCandidates ? .pending : .ready
         memory = EditMemory(defaults)
         if let data = defaults?.data(forKey:storageKey),
            let stored = try? JSONDecoder().decode(TouchProfile.self,from:data) { profile = stored }
@@ -96,6 +101,7 @@ final class Typing: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 predictor.setPersonal(self?.preferences.words ?? [])
                 self?.model = predictor
+                self?.prepareEndings()
                 self?.refresh()
             }
         }
@@ -124,12 +130,36 @@ final class Typing: ObservableObject {
             }
         }
         model?.setPersonal(settings.words)
+        prepareEndings()
         endSession()
         refresh()
+    }
+    private func prepareEndings() {
+        guard preferences.learnFromTyping, let model else { return }
+        habits.include(Set(personal.keys))
+        guard vocabulary == .pending else { return }
+        vocabulary = .preparing
+        // The base dictionary is immutable after loading. Scoring it must
+        // never block keyboard appearance or the first tap.
+        let profile = habits
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let words = profile.frequentWords(in:model.habitVocabulary())
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // Recheck counts in case learning was reset during the scan.
+                self.habits.include(words)
+                self.vocabulary = .ready
+            }
+        }
     }
     func resetTypingHabits() {
         habits.clear()
         tappedPrefix = []
+        vocabulary = .ready
+        if ending != nil {
+            ending = nil
+            refresh()
+        }
     }
     func resetPreferences() {
         memory.clear()
@@ -173,6 +203,7 @@ final class Typing: ObservableObject {
         replacing = ""
     }
     private func resetWord() {
+        ending = nil
         tappedPrefix = []
         typed = ""
         literalKeys = ""
@@ -252,6 +283,22 @@ final class Typing: ObservableObject {
         if partial.isEmpty, !capsLock, let completion = model?.continuation(after:text) {
             options = [completion]+Array(options.prefix(2))
         }
+        guard let ending, useHabits, !capsLock, let model,
+              typed == partial, literalKeys == typed, !tappedPrefix.isEmpty,
+              text.hasSuffix(tappedPrefix.joined(separator:" ")+" "+typed),
+              personal[ending.word] != nil || model.recognizes(ending.word) else { return }
+        let start = Self.normalized(partial)
+        guard ending.word.hasPrefix(start), ending.word != start,
+              start.isEmpty || !Predictor.shorthand.contains(start) else { return }
+        let word = format(model.spelling(ending.word),upper:partial.first?.isUppercase ?? shift)
+        var preferred = [word]
+        if partial.isEmpty, let next = ending.second, personal[next] != nil || model.recognizes(next) {
+            preferred.append(word+" "+format(model.spelling(next),upper:false))
+        }
+        let alternatives = options.filter { option in
+            !preferred.contains { Self.normalized($0) == Self.normalized(option) }
+        }
+        options = Array((preferred+alternatives).prefix(3))
     }
     // Multiword edits must be confined to the contiguous input we just
     // produced. A selection change, deletion or external edit clears the span.
@@ -381,12 +428,15 @@ final class Typing: ObservableObject {
             [".",",","?","!",";",":","\n"].contains(key) { erase() }
         insert(value)
         if key == " " || key == "\n" { symbols = false }
-        refresh()
-        if !completedTaps.isEmpty, let snapshot,
-           snapshot.hasSuffix(completedTaps.joined(separator:" ")+value) {
+        if !completedTaps.isEmpty, let current = context(),
+           current.hasSuffix(completedTaps.joined(separator:" ")+value) {
+            if value == " " {
+                tappedPrefix = Array(completedTaps.suffix(2))
+                ending = habits.ending(after:tappedPrefix)
+            }
             habits.record(completedTaps)
-            if value == " " { tappedPrefix = Array(completedTaps.suffix(2)) }
         }
+        refresh()
         if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
     }
     func moveCursor(_ delta:Int) {

@@ -144,7 +144,7 @@ struct Personalization: View {
                 } header: {
                     Text("Swipe predictions").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("The limit keeps everyday words, texting slang and your dictionary. Turn it off for the full vocabulary. Ducking can also learn from words and phrases you type repeatedly, alternatives you pick and swipes you delete and retype. Hold 123 to reset either learning history.").foregroundStyle(Color.duckingDetail)
+                    Text("The limit favors everyday words, slang and your dictionary. Repeated typing helps Ducking predict swipes and suggest familiar phrases after Space. Picking another word or retyping a swipe teaches corrections. Hold 123 to reset either history.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Button { calibrating = true } label: {
