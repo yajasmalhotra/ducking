@@ -360,7 +360,7 @@ final class Typing: ObservableObject {
         let suffix = window.joined(separator:" ")+separator
         guard snapshot.hasSuffix(suffix) else { recent=[]; return }
         recent = separator == " " ? window : []
-        let preceding = window.count > 1 ? Self.swipeContext(String(snapshot.dropLast(suffix.count).suffix(96))).last : nil
+        let preceding = window.count > 1 ? Self.repairContext(String(snapshot.dropLast(suffix.count).suffix(96)),word:window[0]).last : nil
         var candidate = model.phraseSuggestion(window,preceding:preceding ?? "")
         if let split, let raw = window.last { candidate = (raw,split) }
         guard let candidate,
@@ -692,6 +692,18 @@ final class Typing: ObservableObject {
         }
     }
 
+    // A second comma can end a parenthetical after a plural subject.
+    // Keep "they, like us, were" distinct from "hey, we're". The marker
+    // belongs only to the repair comparison, never the learning history.
+    private static func repairContext(_ text:String, word:String) -> [String] {
+        if word.lowercased() == "were" {
+            let clause = text.reversed().drop(while:{ $0 == " " })
+            if clause.first == ",",
+               clause.dropFirst().prefix(while:{ !".!?\n".contains($0) }).contains(",") { return [","] }
+        }
+        return swipeContext(text)
+    }
+
     // Associate feedback only with words Ducking entered in this session.
     // Host text can inform a prediction without becoming a training example.
     private func authoredPrefix(_ text:String,context:[String]) -> [String]? {
@@ -713,7 +725,7 @@ final class Typing: ObservableObject {
         // The top suggestion can be a repair of an earlier phrase.
         // Use the word actually inserted, never that label.
         return PreviousSwipe(path:lastPath,word:old,alternatives:Array(options.dropFirst()),
-                             prefix:Self.swipeContext(String(text.suffix(96).dropLast(replacing.count))),
+                             prefix:Self.repairContext(String(text.suffix(96).dropLast(replacing.count)),word:old),
                              authored:swipePrefix)
     }
     private func repair(_ prior:PreviousSwipe, next:String, separator:String, tapped:Bool = false) -> PhraseEdit? {

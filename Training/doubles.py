@@ -1,4 +1,4 @@
-"""Distill repeated-key spelling choices from CC0 text and the frozen word embeddings."""
+"""Distill same-path spelling choices from CC0 text and the frozen word embeddings."""
 import argparse
 import base64
 from collections import Counter
@@ -42,6 +42,20 @@ def features(model):
     return tables
 
 
+def balanced_fit(x, n, penalty):
+    weight = np.log1p(n)
+    weight *= weight.sum(axis=0).min()/weight.sum(axis=0)
+    mass = weight.sum(axis=1)
+    beta = np.zeros(x.shape[1])
+    ridge = np.eye(len(beta))*penalty
+    for _ in range(10):
+        p = 1/(1+np.exp(-(x @ beta)))
+        grad = x.T @ (mass*p-weight[:,1])+ridge @ beta
+        hess = x.T @ ((mass*p*(1-p))[:,None]*x)+ridge
+        beta -= np.linalg.solve(hess, grad)
+    return x @ beta
+
+
 def fit(counts, tables):
     words = sorted(set(counts[0]) | set(counts[1]) | set(tables[0]))
     zero = np.zeros(24)
@@ -50,23 +64,14 @@ def fit(counts, tables):
     n = np.array([[group[w] for group in counts] for w in words], dtype=float)
     # Limit the leverage of a few very common function words. Balance the
     # classes so that the usual first choice doesn't win a second time.
-    weight = np.log1p(n)
-    weight *= weight.sum(axis=0).min()/weight.sum(axis=0)
-    mass = weight.sum(axis=1)
-    beta = np.zeros(x.shape[1])
-    ridge = np.eye(len(beta))*1.5
-    for _ in range(10):
-        p = 1/(1+np.exp(-(x @ beta)))
-        grad = x.T @ (mass*p-weight[:,1])+ridge @ beta
-        hess = x.T @ ((mass*p*(1-p))[:,None]*x)+ridge
-        beta -= np.linalg.solve(hess, grad)
+    logits = balanced_fit(x, n, 1.5)
     # A word-specific residual preserves idioms. Export only votes with a
     # clear margin so the keyboard needs one dictionary lookup per word.
     residual = np.log1p(n[:,1]) - np.log1p(n[:,0])
     # The single-letter spelling can be orders of magnitude more frequent.
     # Cap the frequency adjustment to avoid overrating rare forms.
     residual += np.clip(0.25*np.log(n[:,0].sum()/n[:,1].sum()), -0.55, 0.55)
-    odds = np.clip(x @ beta, -1.25, 1.25) + residual
+    odds = np.clip(logits, -1.25, 1.25) + residual
     return {w: int(np.sign(v)) for w, v in zip(words, odds) if abs(v) >= 2.9}
 
 
@@ -96,6 +101,83 @@ forms = {
         (subjects, "him her you them us me people everyone users players"),
         ("okay ok hey alright so please anyway now", actions+" not do build")),
 }
+
+
+def grammatical_roles(rows, before, following, tables):
+    # Learn what can follow an auxiliary without needing the contraction
+    # itself in the corpus. Use one set of contexts for supervision and
+    # disjoint contexts plus the frozen embeddings as predictors.
+    words = sorted(w for w, group in before.items()
+                   if w.isalpha() and len(w) >= 2 and w in following and sum(group.values()) >= 4)
+    def counts(context, reverse=False):
+        groups = following if reverse else before
+        cues = context.split()
+        return np.array([sum(groups[w][c] for c in cues) for w in words], dtype=float)
+
+    # Requiring an explicit subject avoids labeling inverted questions
+    # (e.g. "will you" or "were those") as verbs or predicates.
+    modal, copula = Counter(), Counter()
+    for row in rows:
+        for subject, aux, word in zip(row, row[1:], row[2:]):
+            if subject not in {"he","she","it","we","they","i","you","who","that","this"}:
+                continue
+            if aux in {"will","would","wouldn't","could","couldn't","should","won't","might","must","shall"}:
+                modal[word] += 1
+            if aux in {"is","was","are","were","am","isn't","wasn't","aren't"}:
+                copula[word] += 1
+    verbs = counts("he'll she'll you'll they'll i'd you'd we'd they'd") + [modal[w] for w in words]
+    predicates = counts("i'm you're they're he's she's that's") + [copula[w] for w in words]
+    nouns = counts("his their our your my this every each")
+    # Avoid using rare or ambiguous training labels at full weight.
+    def features(table):
+        zero = np.zeros(24)
+        return np.array([table.get(w, zero) for w in words])
+    columns = [np.ones(len(words))]
+    for position in (0,-1):
+        boundary = Counter(row[position] for row in rows)
+        columns.append(np.log1p([boundary[w] for w in words]))
+    for context in ("the", "a an", "that these those", "and or but", "to",
+                    "can can't don't didn't doesn't", "you we i they", "he she it",
+                    "be been being", "very too so quite really",
+                    "in on by at of for from", "have had has", "not just"):
+        columns.append(np.log1p(counts(context)))
+    for context in ("is are was were been have has", "it you me him her us them",
+                    "the an a this that", "of", "to"):
+        columns.append(np.log1p(counts(context, True)))
+    for suffix in ("ed","ly","ing","ous","al","ic","able","s","tion","ment","ity","er","en"):
+        columns.append([w.endswith(suffix) for w in words])
+    x = np.column_stack(columns + [features(table) for table in tables])
+    def classify(positive, negative):
+        n = np.column_stack((negative, positive))
+        return balanced_fit(x, n, 2) + np.log1p(positive) - np.log1p(negative)
+
+    base = classify(verbs, predicates+nouns)
+    complement = classify(predicates, nouns)
+    # Words that freely introduce subjects or attach to noun phrases
+    # don't distinguish an initial question from a statement.
+    closed = set(("the only those this that these each both most which all more some any our his their her your its my "
+                  "what who why how where when there here whose you she they him them then also because and but "
+                  "such much for with one two tom mary someone anyone everyone something everything nothing").split())
+    determiner = counts("the this that our his her your a an my their")
+    infinitive = counts("to can can't don't didn't doesn't")
+    # Common modal adverbs can also start a future construction.
+    future = counts("will would won't")
+    result = {"verbs":[], "predicates":[], "subjects":[], "clauses":[]}
+    for i,w in enumerate(words):
+        if w in closed or len(w) < 3:
+            continue
+        if (base[i] >= 2.2 or (base[i] >= 1.25 and infinitive[i] >= 5)
+                or (w.endswith("ly") and future[i] >= 3)):
+            result["verbs"].append(w)
+        if complement[i] >= 2.6 and (predicates[i] or w.endswith(("ed","ing","ly"))):
+            result["predicates"].append(w)
+        if complement[i] <= -2.1 and determiner[i] >= 3 and not w.endswith("s"):
+            result["subjects"].append(w)
+    # Use clause introductions only for an offer, never for automatic
+    # insertion. "If" permits both "if its ..." and "if it's ...".
+    clauses = counts("i'm he's she's we're you're they're", True)
+    result["clauses"] = [w for w,n in zip(words, clauses) if n >= 4]
+    return result
 
 
 def apostrophes(before, following, opening, tables):
@@ -199,6 +281,7 @@ def train(rows, model):
                 and max(a[w], b[w]) >= 6*(1+min(a[w], b[w]))}
         result[pair[0]] = {"other": pair[1], "scores": votes, "left": left}
     result.update(apostrophes(before,next_words,opening,tables))
+    model["roles"] = grammatical_roles(rows, before, next_words, tables)
     return result
 
 

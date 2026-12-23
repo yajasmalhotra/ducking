@@ -3,6 +3,28 @@ import XCTest
 // Use a disposable simulator with Ducking already enabled and selected.
 // The coordinates are measured on a 440 × 956 point portrait iPhone.
 final class KeyboardUITests: XCTestCase {
+    func testNewVerb() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        let field = app.textFields["sample"]
+        for (x,y) in [(67.0,684.0),(111,684),(394,740),(394,740),(222,852),
+                      (133,740),(111,684),(176,797),(328,684),(133,740),(111,684),(222,852)] {
+            tap(x,y)
+        }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"well decide ")
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "New verb offer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(90,634)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"we'll decide ")
+    }
+
     func testContraction() throws {
         let app = XCUIApplication()
         app.launch()

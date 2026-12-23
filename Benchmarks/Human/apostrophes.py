@@ -2,6 +2,7 @@
 import argparse
 from random import Random
 import sys
+import re
 
 from sequence import gesture
 
@@ -79,6 +80,71 @@ challenge = [
     ("the system lets anyone", "let's split"),
 ]
 
+# New phrases after fitting grammatical roles. Preserve the initial
+# motion for both messages, including in the recorded-motion comparison.
+transfer = [
+    ("the lights were flashing", "we're flying"),
+    ("our orders were delayed", "we're delayed"),
+    ("their bags were packed", "we're packed"),
+    ("were your", "we're moving"),
+    ("were some", "we're different"),
+    ("the guests, however, were seated", "we're seated"),
+    ("find its address", "it's beautiful"),
+    ("if its screen", "if it's available"),
+    ("love its design", "it's incredible"),
+    ("its second", "it's completely"),
+    ("its biggest", "it's complicated"),
+    ("its latest", "it's happening"),
+    ("well balanced", "we'll discuss"),
+    ("well trained", "we'll learn"),
+    ("well respected", "we'll wait"),
+    ("well suited", "we'll change"),
+    ("well informed", "we'll respond"),
+    ("got ill recently", "i'll cover"),
+    ("ill will", "i'll pay"),
+    ("my phone lets anyone", "let's switch"),
+    ("the service lets customers", "let's compare"),
+]
+
+
+def paired_recordings():
+    # The target here is a counterfactual. Match the order of keys
+    # exactly while varying the prefix and continuation.
+    groups = {}
+    for pair in transfer:
+        groups.setdefault(pair[0].split()[-2], []).append(pair)
+    for i, line in enumerate(sys.stdin):
+        row = line.rstrip("\n").split("\t")
+        choices = groups.get(row[0].replace("'",""))
+        if not choices:
+            continue
+        for phrase in choices[i % len(choices)]:
+            stem, right = phrase.rsplit(" ",1)
+            prefix, _, word = stem.rpartition(" ")
+            assert word.replace("'","") == row[0].replace("'","")
+            print(word, prefix, *row[2:5], right, sep="\t")
+
+
+def corpus(path):
+    # An in-sample diagnostic for interference on naturally occurring
+    # phrases. The role model and embeddings both use this CC0 file.
+    from pathlib import Path
+    targets = {s.split()[-2] for pair in development for s in pair}
+    rng = Random(391847)
+    for line in Path(path).read_text().splitlines():
+        line = line.lower().replace("’", "'")
+        for span in re.finditer("[a-z' ]+", line):
+            row = re.findall("[a-z]+(?:'[a-z]+)?", span.group())
+            for i, word in enumerate(row[:-1]):
+                right = row[i+1]
+                if word in targets and right.isalpha():
+                    prefix = " ".join(row[max(0,i-2):i])
+                    if i == 0 and line[:span.start()].endswith(","):
+                        prefix = line[max(0,span.start()-96):span.start()].replace("\t"," ")
+                    motion = gesture(word.replace("'",""),rng,rng.random() < .5)
+                    print(word, prefix, *motion, right, sep="\t")
+
+
 def recorded():
     # Use only adjacent recorded prompts whose two-word window verifies
     # the continuation. Preserve the actual earlier motion and timestamps.
@@ -101,8 +167,17 @@ if __name__ == "__main__":
     mode.add_argument("--challenge",action="store_true")
     parser.add_argument("--count",type=int,default=32)
     parser.add_argument("--both",action="store_true")
-    parser.add_argument("--recorded",action="store_true")
+    mode.add_argument("--recorded",action="store_true")
+    mode.add_argument("--corpus")
+    mode.add_argument("--transfer",action="store_true")
+    mode.add_argument("--paired-recordings",action="store_true")
     args = parser.parse_args()
+    if args.paired_recordings:
+        paired_recordings()
+        sys.exit()
+    if args.corpus:
+        corpus(args.corpus)
+        sys.exit()
     if args.recorded:
         recorded()
         sys.exit()
@@ -111,6 +186,8 @@ if __name__ == "__main__":
         pairs, start = check, 341290
     if args.challenge:
         pairs, start = challenge, 892384
+    if args.transfer:
+        pairs, start = transfer, 552044
     for i, pair in enumerate(pairs):
         for attempt in range(args.count):
             seed = start+i*100+attempt

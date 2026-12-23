@@ -16,6 +16,8 @@ Try a loose A-to-S swipe that ends closer to D. The same motion can give “just
 
 Type **were ready** and press Space. Tap **we’re ready** in the suggestion bar to accept the apostrophe. Try **they were ready** next. Ducking uses the subject to keep “were”. When swiping, try the same W–E–L motion after “as” and “I think” for “as well” and “I think we’ll”. These decisions run on the device.
 
+Try **well decide** followed by Space. Ducking can use patterns like “could decide” to offer **we’ll decide**. With **well prepared**, the original spelling stays in place. These phrase suggestions wait for a complete word when the evidence comes from a related construction.
+
 Try swiping “our son” and “sometime soon”. The letters trace the same path, so Ducking can use the previous word to choose the spelling. For different paths like “at” and “art”, it also checks how close your thumb came to the middle key and how long it stayed there.
 
 If a word is missing from all three suggestions, Ducking can now use the order of keys along your swipe to find it. A strong match can take first place. A weaker one can appear on the right without changing your text. [See how this works on recorded swipes](Benchmarks/Results.md).

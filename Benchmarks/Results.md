@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 63 · Recognizing new phrases from related constructions
+
+Ducking can learn that “decide” follows “could” and transfer that evidence to “we’ll decide”. A second classifier compares likely predicates with noun phrases. Both learn from CC0 text and the existing word embeddings. Training exports four small sets, adding 17,905 bytes to the context file. On the keyboard a new role-based repair waits for the next word to finish. It needs a tap to change text. A clear determiner and singular subject can instead choose “lets” at swipe release, as in “my phone lets anyone”.
+
+[Reproduction instructions](Human/README.md#transferring-evidence-between-grammatical-constructions) describe the comparisons with Build 62. Immediate successes require the complete phrase. The extra column counts a successful one-tap repair, verified in the editor. All attempts include rejections.
+
+| Input | Attempts | Immediate before | Immediate after | Extra before | Extra after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier challenge, swipe then type | 1,344 | 581 | 641 | 76 | 361 |
+| Earlier challenge, two swipes | 1,344 | 520 | 579 | 54 | 327 |
+| Fresh phrases, swipe then type | 1,344 | 544 | 599 | 59 | 323 |
+| Fresh phrases, two swipes | 1,344 | 497 | 551 | 58 | 315 |
+| Recorded strokes with changed messages | 1,326 | 601 | 603 | 103 | 397 |
+| Recorded strokes with original messages | 663 | 613 | 613 | 2 | 2 |
+| Training sentences with simulated swipes | 4,028 | 2,469 | 2,470 | 552 | 633 |
+
+The recorded comparison uses each stroke twice with opposite intended spellings. Both messages succeeded within one tap for 399 of 663 motions, up from 103. Most of that improvement required selecting the suggestion. The gestures are real and the paired messages are invented. The 663 source prompts only target plain spellings. They include 368 “were” and 248 “its” strokes, with just three for “lets”.
+
+On those original prompts, conflicts with correct text increased from six to nine. The five new conflicts all had an empty supplied prefix, including “were raised” and “its likely”. Two previous conflicts disappeared. The model can still miss a T in “its” and read “is”. An extra comma check protects plural subjects in sentences like “the guests, however, were seated”. The CC0 rows were used in training and serve only as an interference check.
+
+On the fresh simulated pairs, both messages were correct within one tap for 378 of 672 paired motions with typed continuations, up from 59. With two swipes it was 346 of 672, up from 58. The full 100,966-gesture cold replay produced identical ranked lists to Build 62. It measures initial choices, before the next word is available.
+
+On the Mac, four alternating runs per build of the paired recording test with `/usr/bin/time -l` gave median process peak footprints of 24.47 MB before and 24.70 MB after. Median per-run p95 time inside the editor's letter tap handler went from 0.189 to 0.198 ms. This excludes space, rendering, haptic delivery and host updates. Xcode and simulator tests were running concurrently. These are local estimates for the Swift replay process. The iPhone extension still needs device profiling.
+
 ## Build 62 · When the same motion needs an apostrophe
 
 “Were” and “we’re” trace the same keys. So do “its” and “it’s”, “well” and “we’ll”, “ill” and “I’ll”, and “lets” and “let’s”. Ducking uses the preceding word to choose between those spellings on a swipe. It can offer a correction once the next word supplies more evidence. This second step always needs a tap. A typed phrase can also get a suggestion. The learned spelling tables add 7,198 bytes to the context file.

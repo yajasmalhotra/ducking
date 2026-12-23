@@ -2920,7 +2920,7 @@ final class Predictor {
         // selects one spelling, retain the other as the first alternative.
         // Only these two spellings compete here, never a shorter path.
         if preferCommon, !prev.isEmpty, let lead = best.first,
-           let form = language?.apostrophe(after:prev,for:lead.text), form != lead.text,
+           let form = language?.apostrophe(after:prev,for:lead.text,before:phrasePrefix.dropLast().last), form != lead.text,
            known.contains(form), personal[lead.text] == nil, personal[form] == nil,
            habits?.frequent(lead.text) != true, match(lead.text) == nil {
             best.removeAll { $0.text == form }
@@ -5188,6 +5188,11 @@ private final class SwipeLanguage {
         let left: [String:Int]
         let opening: [String:Int]?
     }
+    // Shared across pairs. No tagging or language-model pass on the UI thread.
+    private struct Roles: Decodable {
+        let verbs, predicates, subjects, clauses: Set<String>
+    }
+    private let roles: Roles?
     private let doubles: [String:DoubleLetter]
     private let single: [String:String]
 
@@ -5199,11 +5204,16 @@ private final class SwipeLanguage {
         doubles[single[word] ?? word]?.other.contains("'") == true
     }
 
-    func apostrophe(after previous:String, for word:String) -> String? {
+    func apostrophe(after previous:String, for word:String, before:String? = nil) -> String? {
         let key = single[word] ?? word
-        guard let pair = doubles[key], pair.other.contains("'"),
-              let vote = pair.left[previous] else { return nil }
-        return vote > 0 ? pair.other : key
+        guard let pair = doubles[key], pair.other.contains("'") else { return nil }
+        if let vote = pair.left[previous] { return vote > 0 ? pair.other : key }
+        // A determiner and a subject give independent evidence for the
+        // singular verb in phrases such as "the website lets you".
+        if key == "lets", let before,
+           ["the","a","an","this","that","my","his","her","your","our","their"].contains(before),
+           roles?.subjects.contains(previous) == true { return key }
+        return nil
     }
 
     func spellingChoice(_ word:String, previous:String, right:String, partial:Bool = false) -> String? {
@@ -5211,7 +5221,25 @@ private final class SwipeLanguage {
         guard let pair = doubles[key] else { return nil }
         let direction = key == word ? 1 : -1
         if pair.left[previous] == -direction { return word }
-        guard let value = pair.scores[right] ?? (previous.isEmpty ? pair.opening?[right] : nil) else { return nil }
+        // A following modifier can begin a possessive phrase ("its only
+        // flaw"). Suppress unrelated repairs such as "is only" as well.
+        if key == "its", ["only","still","very","quite","too","most","more"].contains(right) { return word }
+        guard let value = pair.scores[right] ?? (previous.isEmpty ? pair.opening?[right] : nil) else {
+            // Distributional roles generalize to words that rarely appear
+            // with this contraction. Require a complete continuation and
+            // keep ambiguous mid-sentence subjects out of this fallback.
+            guard !partial, let roles else { return nil }
+            switch key {
+            case "were", "its":
+                if (previous.isEmpty || pair.left[previous] == 1 || (key == "its" && roles.clauses.contains(previous))),
+                   roles.predicates.contains(right) { return pair.other }
+            case "well", "ill", "lets":
+                if (previous.isEmpty || pair.left[previous] == 1),
+                   roles.verbs.contains(right) { return pair.other }
+            default: break
+            }
+            return nil
+        }
         // Both "they were working" and "we're working" fit this
         // predicate. Don't infer a missing subject in mid-sentence.
         if key == "were", !previous.isEmpty, pair.left[previous] == nil, value > 0 { return word }
@@ -5224,6 +5252,7 @@ private final class SwipeLanguage {
     }
 
     private final class Parameters: Decodable {
+        let roles: Roles?
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
@@ -5297,6 +5326,7 @@ private final class SwipeLanguage {
         drift = p.drift
         neighbors = p.neighbors
         fluency = p.fluency
+        roles = p.roles
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }

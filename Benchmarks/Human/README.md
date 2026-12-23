@@ -1528,3 +1528,26 @@ done
 Run the loop in Bash. For the baseline, use the same runner with Engine and Shared from `532d3df` and run from that checkout so it reads the corresponding resources. Use `--rows` on the executable for individual results. The synthetic prompts overlap the training examples. The second set varies the phrases and seeds and was used during development. The challenge set was added after freezing Build 62 and uses additional phrases and seeds.
 
 The recorded control requires the original prompt order from `prepare.py --intent`. It preserves the physical stroke and checks that the next row has the expected history before tapping its target word. All qualifying first words in these files use plain spellings. This measures unwanted changes to ordinary words. It cannot establish recall for human attempts at contractions.
+
+## Transferring evidence between grammatical constructions
+
+Build 63 fits two regularized classifiers when you run the [spelling model training command](#repeated-letters-and-the-next-word). They use the frozen embeddings, word endings and counts on each side of a word. The training script looks for explicit subjects before auxiliaries, so an inverted question such as “will you” does not supply a positive verb label for “you”. The exported word sets only require membership checks during editing.
+
+Compile Mixed.swift as above and run the following from the repository root. Use the same runner with the Engine directory and Shared sources at `2a41ac6` for the baseline. Run the old executable from that checkout to load the old context file.
+
+```sh
+python3 Benchmarks/Human/apostrophes.py --transfer | "$d/mixed" --pairs
+python3 Benchmarks/Human/apostrophes.py --transfer --both | "$d/mixed" --pairs
+for split in dev test; do
+    python3 Benchmarks/Human/apostrophes.py --recorded < "$d/$split-motion.tsv" > "$d/$split-control.tsv"
+    "$d/mixed" < "$d/$split-control.tsv"
+done
+cat "$d/dev-control.tsv" "$d/test-control.tsv" |
+    python3 Benchmarks/Human/apostrophes.py --paired-recordings |
+    "$d/mixed" --pairs
+python3 Benchmarks/Human/apostrophes.py --corpus "$d/english.txt" | "$d/mixed"
+```
+
+The transfer set uses different seeds and 21 new phrase pairs. The first version was tested after training. The final comma check and modifier guard were refined afterward. The recorded comparison matches each control stroke to one of those pairs with the same letters. It changes the supplied contexts and intended punctuation while leaving coordinates and timing intact. It does not establish what a participant intended in a conversation. The original controls retain the source prompt history where available.
+
+The paired runner verifies equal first motions. A pair succeeds if both messages are correct immediately or after one offered repair per message. A rejected gesture disqualifies the pair. The corpus check reuses the training sentences with simulated strokes and retains up to 96 characters before a comma boundary. It measures interference with known constructions.

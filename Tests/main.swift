@@ -1291,6 +1291,14 @@ for (literal,offer) in [("were ready","we're ready"),("well meet","we'll meet"),
 }
 _ = typeLine("were ready ",prefix:"they ")
 expect(!typing.displayedOptions.contains("we're ready"),"respect host context outside the current typing window")
+_ = typeLine("were delayed ",prefix:"the guests, however, ")
+expect(!typing.displayedOptions.contains("we're delayed"),"respect plural subjects across a parenthetical")
+_ = typeLine("were delayed ",prefix:"hey, ")
+expect(typing.displayedOptions.contains("we're delayed"),"allow a greeting before a shared predicate")
+_ = typeLine("well decide ")
+expect(typing.displayedOptions.contains("we'll decide"),"generalize from auxiliary verbs")
+typing.choose("we'll decide")
+expect(text == "we'll decide " && typing.undoLast() && text == "well decide ","undo a role-based repair")
 _ = typeLine("well played ")
 expect(!typing.displayedOptions.contains("we'll played"),"respect completed adjective")
 _ = typeLine("they were going ")
@@ -1753,6 +1761,16 @@ do {
         expanded.reconsider(Layout.path(word.lowercased()),alternatives:[word,"other"],
                             next:following,previous:cue)
     }
+    expect(double("Were","invited") == "We're","recognize a participle without a memorized pair")
+    expect(double("were","invited",after:"guests") == nil,"keep plural subjects before participles")
+    expect(double("Well","discuss") == "We'll","use a modal verb construction")
+    expect(double("well","discuss",after:"very") == nil,"left context can veto a learned role")
+    expect(double("well","RESPOND") == nil,"role comparisons preserve acronyms")
+    expect(double("its","only") == nil,"a possessive modifier does not identify a contraction")
+    expect(expanded.reconsider(Layout.path("well"),alternatives:["well","other"],next:"decide",input:.typing) == nil,
+           "wait for a word boundary when inferring the role")
+    let lets = expanded.swipe(Layout.path("lets"),after:"site",phrasePrefix:["the","site"])
+    expect(lets.first == "lets","a determiner and a singular subject select the verb lets")
     expect(double("Were","ready") == "We're","keep sentence case on contractions")
     expect(double("Well","meet") == "We'll","distinguish identical well and we'll paths")
     expect(double("Its","time") == "It's","offer contracted pronoun at sentence start")

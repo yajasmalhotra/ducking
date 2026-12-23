@@ -20,6 +20,8 @@ import Foundation
         }
         precondition(!editor.options.isEmpty)
         let verbose = CommandLine.arguments.contains("--rows")
+        let paired = CommandLine.arguments.contains("--pairs")
+        var previousMotion: [String] = [], previousSuccess = false, bothCorrect = 0
         var total = 0, rejected = 0, correct = 0, recovered = 0, other = 0, premature = 0
         var early = 0, misleading = 0, againstCorrect = 0
         var times = [Double]()
@@ -45,6 +47,21 @@ import Foundation
                 return path
             }
             total += 1
+            var success = false
+            // Keep both rows of every pair in the denominator, even
+            // when the first or second gesture was rejected.
+            defer {
+                if paired {
+                    let motion = f[2...4].map(String.init)
+                    if total % 2 == 1 {
+                        previousMotion = motion
+                        previousSuccess = success
+                    } else {
+                        precondition(motion == previousMotion)
+                        if previousSuccess && success { bothCorrect += 1 }
+                    }
+                }
+            }
             guard let path = gesture(2) else { rejected += 1; continue }
             editor.endSession()
             text = prefix.isEmpty ? "" : prefix+" "
@@ -80,19 +97,24 @@ import Foundation
             }
             let after = offer(right)
             let good = text.lowercased() == (prefix.isEmpty ? "" : prefix+" ")+intended+" "
-            if good { correct += 1 }
+            if good { correct += 1; success = true }
             if let after {
                 if after == intended {
                     let label = editor.displayedOptions.first { $0.lowercased() == after }!
                     editor.choose(label)
                     precondition(editor.canUndo && text.lowercased() == (prefix.isEmpty ? "" : prefix+" ")+intended+" ")
                     recovered += 1
+                    success = true
                 } else { other += 1 }
                 if good { againstCorrect += 1 }
             }
             if verbose {
                 print(prefix,target,right,first,preview ?? "_",after ?? "_",partial,separator:"\t")
             }
+        }
+        if paired {
+            precondition(total % 2 == 0)
+            print("both phrases within one tap",bothCorrect,"of",total/2)
         }
         print("total",total,"rejected",rejected,"correct",correct,"recoverable",recovered,
               "other",other,"offered against correct",againstCorrect)
