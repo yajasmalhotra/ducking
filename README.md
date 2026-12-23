@@ -4,6 +4,8 @@ An English keyboard for iOS 26 and later. Ducking learns where you tap, uses nea
 
 The extension uses UIKit’s keyboard-style input view for its backdrop, translucent keycaps and SF Symbols. The Mac preview and dark calibration screen use SwiftUI Liquid Glass. Light calibration uses a gray backdrop for contrast. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
 
+For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).
+
 ## First launch
 
 Tap the highlighted letters at your normal pace, skipping spaces. The 32 taps cover all 26 letters and save a touch profile on your device. If you miss a key, try it again. You can skip the exercise and calibrate later under **Personalize keyboard**. Existing calibrations are preserved.

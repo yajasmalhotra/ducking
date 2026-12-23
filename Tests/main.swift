@@ -259,6 +259,25 @@ for term in ["tasteslop","frictionmaxxing","algospeak","moodboard","compaction",
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
     expect(typeLine(term+" ",prefix:"a ") == "a "+term+" ","keep "+term)
 }
+// Development strokes with an off-center turn or an early lift.
+// A short article should still leave the shorthand reading selectable.
+do {
+    let article = [Point(4.78,0.58),Point(4.94,0.65),Point(5.21,0.76),Point(6.12,1.26),
+                   Point(6.37,1.47),Point(6.19,1.48),Point(4.60,1.15),Point(3.75,0.95),Point(3.52,0.94)]
+    let options = expanded.swipe(article)
+    expect(options.first == "the" && options.contains("tmr"),"recover the and retain tmr: \(options)")
+    let initials = [Point(5.80,2.76),Point(5.85,2.68),Point(5.73,2.57),Point(5.54,2.36),
+                    Point(4.79,1.48),Point(4.25,0.89),Point(3.85,0.80),Point(2.67,0.78),
+                    Point(2.01,0.88),Point(1.89,0.85),Point(1.76,0.82),Point(1.66,0.81)]
+    expect(expanded.swipe(initials).first == "btw","recognize an offset BTW")
+    let name = [Point(0.96,1.83),Point(1.06,1.87),Point(1.15,1.89),Point(2.90,2.00),
+                Point(4.99,2.16),Point(6.23,2.17),Point(6.66,2.33),Point(6.29,2.27),
+                Point(5.06,2.05),Point(1.49,1.50),Point(1.31,1.60),Point(1.25,1.52)]
+    expect(expanded.swipe(name).first?.lowercased() == "anna","recognize a return to A")
+    for w in ["tmr","tbr","tbf","ig","idk","anna","anne","and","the"] {
+        expect(expanded.swipe(Layout.path(w)).first?.lowercased() == w,"preserve a clear "+w)
+    }
+}
 // The same polyline travels past T or slows down to hit it.
 // Change only the spacing between samples, keeping both endpoints.
 do {
@@ -905,12 +924,13 @@ do {
     tapMessage(editor,"daily ")
     expect(editor.options == baseline,"paused suggestions")
     let relaunched = fresh()
-    let deadline = Date().addingTimeInterval(3)
-    while Date() < deadline {
-        // Wait for the asynchronous vocabulary preparation without training.
+    // Preparation runs at utility priority. Distinguish a slow worker
+    // under parallel builds from an incorrect prediction after restore.
+    let deadline = Date().addingTimeInterval(10)
+    while relaunched.vocabulary != .ready && Date() < deadline {
         RunLoop.main.run(until:Date().addingTimeInterval(0.05))
-        if relaunched.vocabulary == .ready { break }
     }
+    expect(relaunched.vocabulary == .ready,"vocabulary did not finish preparing after relaunch")
     tapMessage(relaunched,"daily build ")
     expect(relaunched.options.first == "link","restore predictions from aggregate counts")
     relaunched.resetTypingHabits()

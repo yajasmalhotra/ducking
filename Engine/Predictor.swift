@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 struct Point: Equatable {
@@ -1093,6 +1094,75 @@ final class Predictor {
             chosen.score = lead.score-0.16
             best.insert(chosen,at:0)
         }
+        #if !DUCKING_SKIP_RECOGNITION
+        // The classifier sees the complete path even if the correct
+        // spelling fell outside the endpoint search. Compare both readings
+        // before applying personal corrections and phrase preferences.
+        func eligible(_ w:String) -> Bool {
+            #if DUCKING_TRAIN_SELECTION
+            return true
+            #else
+            // Leave the subject-sensitive are/ate decision and explicit
+            // user choices to the models that have that information.
+            if !prev.isEmpty && (w == "are" || w == "ate") { return false }
+            return w.utf8.count <= 6 && personal[w] == nil && !Self.frequentMessages.contains(w) &&
+                   (chat[w] ?? 0) < 0.60 && !(w == "if" && Self.conditionalCues.contains(prev))
+            #endif
+        }
+        func canPropose(_ w:String) -> Bool {
+            #if DUCKING_TRAIN_SELECTION
+            return true
+            #else
+            return personal[w] == nil && (common.contains(w) || Self.shorthand.contains(w)) &&
+                !w.contains("'") && !Self.fragments.contains(w)
+            #endif
+        }
+        if preferCommon, !exact, let lead = best.first, eligible(lead.text), let language,
+           let recognizer = language.recognizer,
+           let vote = recognizer.recognize(points,trail:trail,length:length),
+           lead.text != vote.word, canPropose(vote.word), VisitRanker.path(lead.text) != VisitRanker.path(vote.word) {
+            let w = lead.text, c = vote.word
+            let state = language.encode(previous:prev,prefix:phrasePrefix)
+            let i = best.firstIndex(where:{$0.text == c})
+            let diff = i.map { best[$0].score-lead.score } ?? 5
+            let gap = best.count > 1 ? best[1].score-lead.score : 5
+            var values = [vote.margin,diff,gap,length,straight,Double(points.count)]
+            for text in [w,c] {
+                let keys = Layout.path(text)
+                let fit = Self.flexibleFit(trail,keys:keys)
+                let g = GestureRanker.score(GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit))
+                values += [fit,g,spoken[text] ?? 0,chat[text] ?? 0,context?[text] ?? 0]
+                values += [state.map{language.lift(text,after:$0)} ?? 0,
+                           keys[0].distance(a),keys.last!.distance(b),Self.shorthand.contains(text) ? 1:0,
+                           Self.frequentMessages.contains(text) ? 1:0,common.contains(text) ? 1:0]
+            }
+            #if DUCKING_TRAIN_SELECTION
+            print("vote",w,c,values.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+            #else
+            let confidence = recognizer.confidence(values,original:w,candidate:c)
+            // Require more evidence to turn a frequent word into a
+            // shortcut. Keep close alternatives for a one-tap correction.
+            let shortcut = Self.shorthand.contains(c) && !Self.shorthand.contains(w)
+            var threshold = shortcut && spoken[w,default:0] > 3.5 ? 2.0 : 1.1
+            if w.utf8.count >= 3, w.dropLast() == c.dropLast() {
+                // Endpoints of neighboring words like "buy" and "but"
+                // are easy to blur. Avoid reversing a plausible lift.
+                threshold = max(threshold,1.9)
+            }
+            let protect = recognizer.preserveSpecific(w,over:c,listed:terms[w] != nil)
+            if !protect, confidence > threshold, values[6] >= 0.30 {
+                if let i { best.remove(at:i) }
+                let score = lead.score-min(0.55,0.10+0.1*(confidence-threshold))
+                best.insert((c,score,0),at:0)
+            } else if confidence > 0, vote.margin > 1, values[6] >= 0.30,
+                      (i ?? best.count) >= 3, best[2].score-lead.score > 0.74 {
+                if let i { best.remove(at:i) }
+                let score = (max(best[1].score,lead.score+0.74)+best[2].score)*0.5
+                best.insert((c,score,0),at:2)
+            }
+            #endif
+        }
+        #endif
         // Personal usage only settles close calls. Keep explicit corrections
         // stronger and never promote a word with a distant gesture.
         if let habits, let lead = best.first?.score {
@@ -1172,6 +1242,11 @@ final class Predictor {
         let landing = b.x - 0.37*(a.x-start.x) - 0.1*(end.x-start.x)/max(1,end.distance(start))
         return abs(landing-other.x) < abs(landing-end.x)
     }
+
+    // Subtitle lists include tokenization fragments of contractions.
+    private static let fragments:Set<String> = [
+        "don","didn","isn","ain","weren","doesn","wasn","wouldn","couldn","shouldn","aren","hasn","hadn","haven"
+    ]
 
     private static let conditionalCues:Set<String> = [
         "what","only","even","as","but","wonder","wondering","know","see","ask","asked",
@@ -2062,6 +2137,127 @@ private enum JointRanker {
     }
 }
 
+// Predict likely short paths independently of the endpoint buckets.
+// The first output represents words outside the classifier vocabulary.
+private struct StrokeRecognizer {
+    struct Parameters: Decodable {
+        struct Layer: Decodable {
+            let data: Data
+            let scales, bias: [Float]
+        }
+        struct Selection: Decodable {
+            let weights: [[Double]]
+            let bias: Double
+        }
+        let selection: Selection?
+        let words: [String]
+        let layers: [Layer]
+    }
+
+    private struct Dense {
+        let weights, bias: [Float]
+        init?(_ layer:Parameters.Layer, input:Int, output:Int) {
+            guard layer.scales.count == output, layer.bias.count == output,
+                  layer.data.count == input*output else { return nil }
+            bias = layer.bias
+            weights = layer.data.enumerated().map { i, byte in
+                Float(Int8(bitPattern:byte))*layer.scales[i/input]
+            }
+        }
+
+        func callAsFunction(_ x:[Float], rectify:Bool = true) -> [Float] {
+            var result = [Float](repeating:0,count:bias.count)
+            vDSP_mmul(weights,1,x,1,&result,1,vDSP_Length(result.count),1,vDSP_Length(x.count))
+            for i in result.indices {
+                let z = result[i]+bias[i]
+                result[i] = rectify ? max(0,z) : z
+            }
+            return result
+        }
+    }
+
+    private let words:[String]
+    private let labels:Set<String>
+    private let selection:Parameters.Selection?
+    private let first, second, final:Dense
+
+    init?(_ p:Parameters) {
+        guard p.layers.count == 3, (2...1024).contains(p.words.count), p.words.first == "?",
+              let first = Dense(p.layers[0],input:96,output:96),
+              let second = Dense(p.layers[1],input:96,output:96),
+              let final = Dense(p.layers[2],input:96,output:p.words.count) else { return nil }
+        self.first = first
+        self.second = second
+        self.final = final
+        guard p.words.dropFirst().allSatisfy({ $0.utf8.count <= 12 && Layout.path($0).count >= 2 }) else { return nil }
+        words = p.words
+        labels = Set(p.words)
+        selection = p.selection
+    }
+
+    // A closed vocabulary cannot weigh a specialist term it never
+    // learned. A near spelling may still be useful as an alternative.
+    func preserveSpecific(_ word:String,over other:String,listed:Bool) -> Bool {
+        guard word.utf8.count >= 5, !labels.contains(word) else { return false }
+        if listed { return true }
+        guard word.utf8.count == other.utf8.count else { return false }
+        return zip(word.utf8,other.utf8).filter { $0 != $1 }.count <= 1
+    }
+
+    func confidence(_ features:[Double],original:String,candidate:String) -> Double {
+        guard let selection else { return -.infinity }
+        var x = features
+        x += [labels.contains(original) ? 1:0, Double(original.utf8.count), Double(candidate.utf8.count),
+              original.first == candidate.first ? 1:0, original.last == candidate.last ? 1:0,
+              features[6]-features[17],features[7]-features[18],features[8]-features[19]]
+        var score = selection.bias
+        for row in selection.weights {
+            guard row.count == x.count+2 else { return -.infinity }
+            var value = row[x.count]
+            for i in x.indices { value += row[i]*x[i] }
+            score += max(0,value)*row[x.count+1]
+        }
+        return score
+    }
+
+    func recognize(_ points:[Point], trail:[Point], length:Double) -> (word:String,margin:Double)? {
+        guard points.count >= 6, trail.count == 24, (0.25...15).contains(length) else { return nil }
+        var input = [Float](repeating:0,count:96)
+        for (i,p) in trail.enumerated() {
+            input[i] = Float(p.x)
+            input[i+24] = Float(p.y)
+        }
+        // Sample both by distance and by event order, keeping the
+        // speed and direction changes that an arc-length path loses.
+        var last = points[0]
+        for i in 0..<12 {
+            let t = Double(i)*Double(points.count-1)/11
+            let a = points[Int(t)], b = points[min(points.count-1,Int(t)+1)]
+            let u = t-Double(Int(t))
+            let p = Point(a.x+u*(b.x-a.x),a.y+u*(b.y-a.y))
+            input[48+i] = Float(p.x)
+            input[60+i] = Float(p.y)
+            if i > 0 {
+                input[71+i] = Float(p.x-last.x)
+                input[82+i] = Float(p.y-last.y)
+            }
+            last = p
+        }
+        input[94] = Float(length)
+        input[95] = Float(length-points[0].distance(last))
+        let logits = final(second(first(input)),rectify:false)
+        var best = 0, next = -Float.infinity
+        for i in 1..<logits.count {
+            if logits[i] > logits[best] {
+                next = logits[best]
+                best = i
+            } else { next = max(next,logits[i]) }
+        }
+        guard best > 0 else { return nil }
+        return (words[best],Double(logits[best]-next))
+    }
+}
+
 // Separate from gesture geometry. Compare the odds of a common word
 // after the current prefix to its general frequency. Rare and unknown
 // candidates share a neutral reference, and never require a full softmax.
@@ -2073,6 +2269,7 @@ private final class SwipeLanguage {
     }
     private final class Parameters: Decodable {
         let bridge: Parameters?
+        let stroke: StrokeRecognizer.Parameters?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2083,6 +2280,7 @@ private final class SwipeLanguage {
     private static let width = 24, units = 48
 
     let bridge: SwipeLanguage?
+    let recognizer: StrokeRecognizer?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2109,6 +2307,7 @@ private final class SwipeLanguage {
         head = p.head.values
         bias = p.bias
         offsets = p.offsets
+        recognizer = p.stroke.flatMap(StrokeRecognizer.init)
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

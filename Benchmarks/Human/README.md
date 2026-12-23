@@ -340,3 +340,51 @@ The network uses two shared 24-dimensional word embeddings, 48 hidden units and 
 The second network in the same resource estimates the middle word from its neighbors. It has 2,061 input entries, 196 output classes including unknown, and the same hidden dimensions. Training masks the right neighbor on 40% of samples to estimate what the prefix alone predicted. The public sentences are supplemented with short generated constructions. The motion generator is separate, though some of the same phrases occur in training and replay. The first network's parameters are unchanged.
 
 The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,548 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.
+
+## Short swipe recognition
+
+The classifier reads a whole gesture independently of the endpoint search. Its 96 inputs include positions sampled by distance and by event order, changes in position, length and excess distance. Two hidden layers of 96 units predict 838 short paths plus an unknown class. Consecutive copies of a letter share a key. The classifier stores signed 8-bit weights with a scale per output neuron. The extension unpacks them once and uses Accelerate for inference. A separate 12-unit network looks at 36 features when the two readings disagree. It learns from examples where exactly one reading was right. The final decision also protects precise paths, personal vocabulary and contextual cues.
+
+Run from the repository root with the shell setup, training TSV and English text above. Regenerating the word-context network replaces the resource, so run that step first. The second stage uses five different 48 MiB blocks of the training file. Only compile the logging flag into the offline trainer. Its input must consist of public or simulated traces.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+python3 Training/recognition.py "$d/train.tsv" "$d/stroke.json"
+python3 Training/selection.py --model "$d/stroke.json" --install Engine/context.txt
+for start in 500000000 1500000000 2500000000 3500000000 4100000000; do
+    curl -fsSL --range "$start-$((start+50331647))" --max-filesize 50331648 \
+        "$root/train.jsonl" -o "$d/cal-$start" || exit 1
+    test "$(wc -c < "$d/cal-$start")" -eq 50331648 || exit 1
+    sed '1d;$d' "$d/cal-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/part-$start.tsv"
+done
+cat "$d"/part-*.tsv > "$d/calibration.tsv"
+python3 Training/selection.py --simulate "$d/english.txt" > "$d/sim.tsv"
+swiftc -O -D DUCKING_TRAIN_SELECTION Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/compare"
+"$d/compare" --rows < "$d/calibration.tsv" > "$d/public.log"
+"$d/compare" --rows < "$d/sim.tsv" > "$d/sim.log"
+python3 Training/selection.py --model "$d/stroke.json" "$d/public.log" "$d/sim.log" --install Engine/context.txt
+```
+
+The first stage used 26,655 public and 141,000 simulated examples. The second stage used 1,271 public and 4,285 simulated disagreements. To measure the model independently of other changes, compile with `-D DUCKING_SKIP_RECOGNITION` or compare with Build 26 as below. Use the motion files generated above. For paired comparisons, add `--rows` to both binaries and compare by input order. The top-three count includes the first choice.
+
+```sh
+mkdir -p "$d/build26"
+git archive d86c39e Engine | tar -x -C "$d/build26"
+swiftc -O "$d"/build26/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/control"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/recognize"
+python3 Benchmarks/Human/drift.py --check > "$d/drift.tsv"
+for start in 650000000 1650000000 2650000000; do
+    curl -fsSL --range "$start-$((start+33554431))" --max-filesize 33554432 \
+        "$root/train.jsonl" -o "$d/extra-$start" || exit 1
+    test "$(wc -c < "$d/extra-$start")" -eq 33554432 || exit 1
+    sed '1d;$d' "$d/extra-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/val-$start.tsv"
+done
+cat "$d"/val-*.tsv > "$d/additional.tsv"
+for set in drift dev-motion test-motion additional; do
+    echo "$set"
+    (cd "$d/build26" && "$d/control" --top-three < "$d/$set.tsv")
+    "$d/recognize" --top-three < "$d/$set.tsv"
+done
+```
+
+The additional rows come from unused byte ranges of the public training file. They were opened after the two decoders were frozen. Writers or prompts may overlap. The generated drift set uses 96 fixed prompts with 100 motions each. Half include a smooth extra displacement towards lift, with a random direction, magnitude of 0.40–1.12 key widths and vertical component scaled by 0.75. Omit `--check` for development seeds.

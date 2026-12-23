@@ -6,6 +6,8 @@ import Foundation
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")
         let model = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
+        let topThree = CommandLine.arguments.contains("--top-three")
+        var offered = [String:Int]()
         var groups = [String:(count:Int,accepted:Int,correct:Int)]()
         while let line = readLine() {
             let f = line.split(separator:"\t",omittingEmptySubsequences:false)
@@ -39,7 +41,9 @@ import Foundation
             var guess = "_"
             if ok && isSwipe {
                 let prefix = f[1].split(separator:" ").map(String.init)
-                guess = model.swipe(path,after:prefix.last ?? "",phrasePrefix:prefix).first?.lowercased() ?? "_"
+                let choices = model.swipe(path,after:prefix.last ?? "",phrasePrefix:prefix).map { $0.lowercased() }
+                guess = choices.first ?? "_"
+                if topThree && choices.contains(target) { offered[kind,default:0] += 1 }
             }
             var g = groups[kind] ?? (count:0,accepted:0,correct:0)
             g.count += 1
@@ -50,6 +54,7 @@ import Foundation
         }
         for kind in groups.keys.sorted() {
             let g = groups[kind]!
+            if topThree, let hits = offered[kind] { print(kind,"top3",hits) }
             print(kind,"total",g.count,"accepted",g.accepted,"correct",g.correct)
         }
     }

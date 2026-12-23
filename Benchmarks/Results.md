@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 27 · Short swipes that miss the last key
+
+A second reading of the entire gesture can now recover a word missed by the endpoint search. A small selection model compares the two readings using path fit, language context and evidence for shorthand. For example, an off-center swipe can put “the” first while keeping “tmr” selectable. The classifier gets no vote on exact paths. [Training and reproduction](Human/README.md#short-swipe-recognition)
+
+| Correct first choices | Build 26 | Build 27 |
+| --- | ---: | ---: |
+| Public development, 52,565 | 45,231 | 45,683 |
+| Public test, 48,401 | 41,528 | 41,957 |
+| Additional public sample, 17,976 | 15,669 | 15,799 |
+| Generated motions, 4,800 | 4,117 | 4,188 |
+| Same prompts with extra drift, 4,800 | 3,550 | 3,709 |
+| Confusable pairs, 8,400 | 7,184 | 7,356 |
+| Context check without cues, 2,000 | 1,687 | 1,730 |
+| Same paths with cues, 2,000 | 1,860 | 1,888 |
+| Vocabulary check, 4,750 | 4,497 | 4,501 |
+
+On the reused [FUTO](https://huggingface.co/datasets/futo-org/swipe.futo.org) test split, first choices improved from 85.80% to 86.69%. There were 452 gains and 23 losses. Top-three hits rose from 43,367 to 43,735. Rejections count as misses. We checked three more unused ranges of the training file after freezing both decoders. These ranges may share writers or prompts with the training data. Of 17,976 multi-letter swipes, 141 improved and 11 regressed. Two- and three-letter targets rose from 6,071 to 6,176 of 6,480. Targets with four to six letters rose from 5,353 to 5,378 of 6,406. Longer targets held at 4,245 of 5,090. Both builds accepted the same 10 of 454 single-letter inputs as swipes.
+
+The generated motions use 96 prompts chosen in advance. Across both drift conditions, shorthand and casual messages improved from 2,422 to 2,516 of 3,200. “Tmr” rose from 165 to 175 of 200. “Anna” fell from 172 to 170 of 200. “Hi” held at 91 of 100 and “subagent” at 95 of 100. Top-three hits overall rose from 8,727 to 8,834 of 9,600. The separate conversation challenge lost two first choices, dropping from 591 to 589 of 600, with 599 top-three hits in both builds. Complete phrases across the three longer replays improved from 2,116 to 2,120 of 2,304.
+
+For 8,000 public development swipes on the Mac, median p95 decoder time across three alternating optimized runs per version was 1.64 ms for Build 26 and 1.62 ms for Build 27. The difference is within run-to-run variation. Median peak process footprint rose from 18.14 to 19.16 MiB. The resource grew by 189,477 bytes. These measurements exclude iOS touch delivery and drawing.
+
+The signed iPhone and simulator builds passed. On a clone of the configured iPhone simulator, a separate host app passed all ten input checks including “hi”, “yeah ig” and “what if” without opening Settings. These checks cover real extension input. Curved path accuracy above comes from offline replay. Physical iPhone performance remains unmeasured.
+
 ## Build 26 · Passing a key or aiming for it
 
 Ducking now uses the spacing of touch samples to distinguish passing a letter from intentionally visiting it. For example, a swipe from I to S crosses near T. Slowing down there gives “its” a better chance. A regression test uses identical endpoints and the same two line segments with different sample spacing. The output changes from “is” to “its”. See [training and replay instructions](Human/README.md#interior-key-visits).
