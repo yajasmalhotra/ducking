@@ -427,3 +427,60 @@ for set in compact-check drift dev-motion test-motion unseen; do
     "$d/updated" --top-three < "$d/$set.tsv"
 done
 ```
+
+## Short words and their longer neighbors
+
+Build 29 compares candidates that start on the same key, such as “to” and “typo”. It uses 62 inputs, including the number and spacing of samples, approach to the final key, alignment with both words and evidence from the prefix. The hidden layer has 16 units. In normal use the extra comparison is limited to ambiguous swipes involving a two-letter first choice or a compact everyday term. It runs before personal corrections. The training build considers a wider range of competitors, including shorthand, to learn from difficult negatives.
+
+Use the shell variables, Tatoeba English text and training files from short swipe recognition. `calibration.tsv` contains public training gestures and `sim.tsv` contains simulated swipes. The additional generator samples compact words, frequent alternatives and actual Tatoeba prefixes. The offline build logs the two candidates and their numeric features. Only use public or generated traces as input. Training counts a comparison only when one candidate was correct.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+python3 Training/phrasing.py --simulate "$d/english.txt" > "$d/extra.tsv"
+swiftc -O -D DUCKING_TRAIN_PHRASING Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/compare-phrases"
+mkdir -p "$d/build28"
+git archive 6449400 Engine | tar -x -C "$d/build28"
+for set in calibration extra sim; do
+    (cd "$d/build28" && "$d/compare-phrases" --rows < "$d/$set.tsv") > "$d/phrasing-$set.log"
+done
+python3 Training/phrasing.py "$d/phrasing-calibration.log" "$d/phrasing-extra.log" \
+    "$d/phrasing-sim.log" --install Engine/context.txt
+```
+
+The shipped weights used Build 28 text resources and the expanded common-word list in the new code. Five missing dictionary entries were added after training. The fit had 123,064 comparisons, with 3,582 cases where the alternative was right.
+
+For the comparison, use both versions’ own resources. The generated test includes 32 pairs of prompts with 50 attempts per prompt. Every path is scored once with a prefix and once without it. The check seed changes the motions while retaining the same prompts. Use `--rows` and group by the seventh TSV field to break out results for each condition.
+
+```sh
+swiftc -O "$d"/build28/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/build28-replay"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/build29-replay"
+python3 Benchmarks/Human/phrasing.py --check > "$d/phrasing.tsv"
+for start in 900000000 1900000000; do
+    curl -fsSL --range "$start-$((start+33554431))" --max-filesize 33554432 \
+        "$root/train.jsonl" -o "$d/new-$start" || exit 1
+    test "$(wc -c < "$d/new-$start")" -eq 33554432 || exit 1
+    sed '1d;$d' "$d/new-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/region-$start.tsv"
+done
+cat "$d"/region-*.tsv > "$d/regions.tsv"
+for set in phrasing compact-check drift dev-motion test-motion regions; do
+    echo "$set"
+    (cd "$d/build28" && "$d/build28-replay" --top-three < "$d/$set.tsv")
+    "$d/build29-replay" --top-three < "$d/$set.tsv"
+done
+```
+
+To isolate the contribution of the phrase selector, keep the same Build 29 executable and expanded vocabulary. Remove only the selector weights in a temporary resource copy. Run this from the repository root with the same absolute scratch path in `$d`.
+
+```sh
+mkdir -p "$d/dictionary/Engine"
+cp Engine/*.txt Engine/*.tsv "$d/dictionary/Engine/"
+python3 - "$d/dictionary/Engine/context.txt" <<'WEIGHTS'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+model = json.loads(p.read_text())
+del model["phrasing"]
+p.write_text(json.dumps(model))
+WEIGHTS
+(cd "$d/dictionary" && "$d/build29-replay" --rows --top-three < "$d/phrasing.tsv")
+```

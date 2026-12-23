@@ -53,5 +53,14 @@ final class KeyboardUITests: XCTestCase {
             drag(328,684,198,740,540)
             check(phrase)
         }
+        // An uninterrupted T to O stroke should stay "to" even though
+        // it passes Y and the dictionary also admits "typo".
+        drag(198,684,373,684,840)
+        check("to")
+        for (x,y) in [(67.0,684.0),(46,740),(308,797),(198,684),(222,852)] {
+            point(x,y).tap()
+        }
+        drag(198,684,373,684,780)
+        check("want to")
     }
 }

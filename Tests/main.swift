@@ -359,6 +359,29 @@ for (context,shape,want) in [
 }
 expect(expanded.recognizes("cryptic"),"recognition dictionary loads")
 expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
+// T through Y toward P, then back toward O. The same ambiguous trace
+// should keep the short word by default and respond to sentence context.
+do {
+    let glide = [4.55,4.817,5.085,5.353,5.62,6.44,7.26,8.08,8.9,8.75,8.6,8.45,8.3]
+        .map { Point($0,0.58) }
+    expect(expanded.swipe(glide).first == "to","default to the common spelling")
+    let alternatives = expanded.swipe(glide,after:"a",phrasePrefix:["made","a"])
+    expect(alternatives.first == "typo" && alternatives.contains("to"),"typo after an article: \(alternatives)")
+    for (prompt,expected) in [("made a ","typo"), ("i want ","to"), ("i'm going ","to")] {
+        typing.endSession()
+        text = prompt
+        typing.refresh(external:true)
+        typing.swipe(glide,fallback:"t")
+        expect(text == prompt+expected+" ","contextual glide: \(text)")
+    }
+    typing.endSession()
+    text = ""
+    typing.refresh(external:true)
+    for word in ["fork","form","edit","exit","typo","debug","fonts","italic"] {
+        let matches = expanded.swipe(Layout.path(word))
+        expect(matches.first == word,"specific motion \(word): \(matches)")
+    }
+}
 // An off-center R can still anchor a precise turn through A and N.
 // Retain the original guess for correction with one tap.
 do {

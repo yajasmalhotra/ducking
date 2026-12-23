@@ -1,5 +1,27 @@
 # Ducking keyboard benchmarks
 
+## Build 29 · When “to” is really “typo”
+
+Ducking now recognizes more everyday digital terms and objects in common-word mode. A separate on-device selector compares nearby words with the same first key using motion, word frequency and the previous two words. A regression test feeds the exact same stroke to the keyboard after different prefixes. It produces “to” by default, “made a typo” and “I want to”. [Training and reproduction](Human/README.md#short-words-and-their-longer-neighbors)
+
+The focused check used 32 pairs, with 50 simulated attempts for each phrase. Each motion ran with and without the prefix. The table shows first-choice counts with the prefix. These are intentionally challenging pairs, so this gain should not be extrapolated to everyday usage.
+
+| Correct first choices | Build 28 | Expanded vocabulary alone | Build 29 |
+| --- | ---: | ---: | ---: |
+| typo, 150 | 0 | 53 | 140 |
+| to, 100 | 100 | 100 | 100 |
+| fork, 150 | 31 | 113 | 120 |
+| form, 150 | 136 | 135 | 135 |
+| All 3,200 | 2,465 | 2,755 | 2,859 |
+
+Without the prefix the same 3,200 gestures improved from 2,321 to 2,716. Among the 1,600 context-bearing control words on the other side of the pairs, 1,454 were right, down from 1,459. The separate 5,600 compact-word checks improved from 4,575 to 5,043. Complete phrases in the longer replay rose from 2,120 to 2,121 of 2,304.
+
+The [FUTO](https://huggingface.co/datasets/futo-org/swipe.futo.org) development split rose from 45,904 to 45,914 of 52,565. The reused test split went from 42,131 to 42,137 of 48,401, with 12 gains and six losses. A separate sample from two unused 32 MiB training ranges went from 10,830 to 10,828 of 12,628. There were no gains in this sample, with one “mall” becoming “mask” and one “field” becoming “forks”. Prompts and writers may overlap across ranges. Rejections count as misses.
+
+Across three interleaved optimized runs per build on the first 8,000 public development swipes, median p95 Mac decode time was 1.665 ms for Build 28 and 1.678 ms for Build 29. Median peak process footprint was 18.56 and 18.34 MiB respectively. The model resource grew by 22,631 bytes. These figures exclude iOS touch delivery and drawing.
+
+Both iOS release builds passed and the device signature was verified. A separate app on the configured simulator passed all twelve input checks, including straight “to” and “want to” swipes. The curved motions above are offline replays. Physical iPhone behavior remains unverified.
+
 ## Build 28 · Recovering compact words
 
 A four-letter word could be in Ducking’s dictionary and still have no chance of winning a swipe. A new selector considers one more candidate when the trace has enough detail. It requires stronger evidence when the existing answer is frequent or only the last letter changes. The previous answer remains available if the new candidate wins. See [training and replay instructions](Human/README.md#compact-word-recovery).

@@ -95,6 +95,18 @@ final class Predictor {
         biking commute delivery errands hiking intersection parking pharmacy sneakers
         subway takeout traffic uber workout
         """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+    // Everyday objects and actions that are easy to lose to the
+    // subtitle frequency cutoff. This list only affects swipes.
+    private static let compactWords = Set("""
+        typo typos text edit edits undo redo font fonts bold italic cursor paste link links
+        clip clips copy draft drafts note notes memo file files docs form forms logo logos
+        crop blur blurbs zoom feed post posts poll polls pics photo video voice audio
+        code debug build diff fork forks push pull fixes sync patch merge port
+        perk perks rank ranks grip knot worm silk fold rail quiz mint bulb mask plug cord
+        cable lamp lens lock desk spoon plate bowl soap sink cups food snack lime milk
+        tram fare flight curb route trip ride lane park bike tire yoga lift hike
+        """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+
     // Keyed by first and last letter. Extra entries stay out of tap autocorrection.
     private struct Stroke {
         let text: String
@@ -208,6 +220,7 @@ final class Predictor {
         // Model-only builds lack the ranked resource. Keep the base model usable.
         if recognized.isEmpty { common = known }
         common.formUnion(Self.everyday)
+        common.formUnion(Self.compactWords)
         // Everyday words omitted by the short subtitle-frequency cutoff.
         common.formUnion(["oil","fed","ate","pot","tie","pie","pig","shy","spy","fox",
                           "web","via","bay","aid","led","row","bud","rat","rip","sec"])
@@ -1240,6 +1253,93 @@ final class Predictor {
             }
             #endif
         }
+        // A short word and a much more detailed stroke can share both
+        // endpoints. Recheck the rhythm against a small set of alternatives.
+        #if DUCKING_TRAIN_PHRASING
+        let compare = true
+        #else
+        let compare = language?.phrasing != nil
+        #endif
+        if compare, preferCommon, !exact, points.count >= 6, length >= 1.7, length <= 18,
+           let lead = best.first, lead.text.utf8.count <= 6, personal[lead.text] == nil {
+            let root = lead.text
+            #if !DUCKING_TRAIN_PHRASING
+            let revisit = !Self.shorthand.contains(root) && !Self.frequentMessages.contains(root)
+                && (chat[root] ?? 0) <= 0.65 && !(root == "if" && Self.conditionalCues.contains(prev))
+            let short = root.utf8.count == 2
+            let expanded = Self.compactWords.contains(root)
+            #endif
+            let candidates = best.indices.dropFirst().prefix(4).filter { i in
+                let word = best[i].text
+                guard (2...6).contains(word.utf8.count), max(root.utf8.count,word.utf8.count) >= 4,
+                      word.utf8.first == root.utf8.first, personal[word] == nil else { return false }
+                #if DUCKING_TRAIN_PHRASING
+                // Include harder negatives in the offline training set.
+                guard best[i].score-lead.score < 3.5,
+                      common.contains(word) || Self.shorthand.contains(word) else { return false }
+                #else
+                guard revisit, best[i].score-lead.score < 2.5, common.contains(word),
+                      short || expanded || Self.compactWords.contains(word),
+                      !Self.shorthand.contains(word) else { return false }
+                #endif
+                return VisitRanker.path(root) != VisitRanker.path(word)
+            }
+            if !candidates.isEmpty {
+                let state = language?.encode(previous:prev,prefix:phrasePrefix)
+                func reading(_ i:Int) -> [Double] {
+                    let hit = best[i], word = hit.text
+                    let keys = Layout.path(word)
+                    let fit = Self.flexibleFit(trail,keys:keys)
+                    let path = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
+                    var x = jointFeatures(word,trail:trail,points:points,length:length,fit:fit,prior:hit.prior,
+                        pair:context?[word] ?? 0,hint:chat[word] ?? 0,hidden:state,shape:path)
+                    let joint = JointRanker.score(x)
+                    Self.endpoints(&x,keys:keys,points:points)
+                    x += [min(5,hit.score-lead.score),min(120,Double(points.count)),
+                          everydayBonus(word),Double(keys.count)/length]
+                    TimingRanker.append(&x,points:points,keys:keys)
+                    // Each word contributes 22 values. Reuse the joint and timing
+                    // inputs for key proximity, dwell, lift and language evidence.
+                    var features = [fit,GestureRanker.score(path),joint,TimingRanker.score(x)]
+                    features += [Double(keys.count),a.distance(keys[0]),b.distance(keys.last!)]
+                    features += [x[41],x[42],x[43],x[44],x[54],x[55],x[57],x[58]]
+                    features += [hit.prior,spoken[word] ?? 0,x[36],x[37],x[38],
+                                 common.contains(word) ? 1:0, Self.shorthand.contains(word) ? 1:0]
+                    return features
+                }
+                let original = reading(0)
+                #if !DUCKING_TRAIN_PHRASING
+                var choice = 0, margin = 0.0
+                #endif
+                for i in candidates {
+                    let hit = best[i], word = hit.text
+                    var inputs = [length,straight,Double(points.count),deviation,lead.score,hit.score-lead.score,
+                                  Double(i),root.last == word.last ? 1:0]
+                    let other = reading(i)
+                    inputs += original + other
+                    for j in 0..<10 { inputs.append(original[j]-other[j]) }
+                    #if DUCKING_TRAIN_PHRASING
+                    print("compare",root,word,inputs.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                    #else
+                    // A stronger reading is needed to change a common word
+                    // or to reach past the visible alternatives.
+                    var threshold = Self.compactWords.contains(word) ? 0.55 : 1.4
+                    if !short && (spoken[root] ?? 0) > 3.5 { threshold += 0.8 }
+                    if i >= 3 { threshold += 0.3 }
+                    if short && (spoken[root] ?? 0) > 4 && (chat[root] ?? 0) > 0 { threshold += 0.75 }
+                    let advantage = (language?.phrasing?.score(inputs) ?? -.infinity) - threshold
+                    if advantage > margin { choice = i; margin = advantage }
+                    #endif
+                }
+                #if !DUCKING_TRAIN_PHRASING
+                if choice != 0 {
+                    var chosen = best.remove(at:choice)
+                    chosen.score = lead.score-0.15
+                    best.insert(chosen,at:0)
+                }
+                #endif
+            }
+        }
         // Personal usage only settles close calls. Keep explicit corrections
         // stronger and never promote a word with a distant gesture.
         if let habits, let lead = best.first?.score {
@@ -2214,7 +2314,7 @@ private enum JointRanker {
     }
 }
 
-// A small binary network shared by the two candidate selection stages.
+// A small binary network shared by the candidate selection stages.
 // Each stage has its own input features and trained parameters.
 private struct SwipeDecision: Decodable {
     let weights: [[Double]]
@@ -2354,7 +2454,7 @@ private final class SwipeLanguage {
     private final class Parameters: Decodable {
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
-        let recovery: SwipeDecision?
+        let recovery, phrasing: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2366,7 +2466,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
-    let recovery: SwipeDecision?
+    let recovery, phrasing: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2395,6 +2495,7 @@ private final class SwipeLanguage {
         offsets = p.offsets
         recognizer = p.stroke.flatMap(StrokeRecognizer.init)
         recovery = p.recovery
+        phrasing = p.phrasing
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

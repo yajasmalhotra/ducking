@@ -123,6 +123,7 @@ BLM
 blockchain
 Bluesky
 Bluetooth
+blurbs
 BMI
 BMR
 BOGO
@@ -271,6 +272,7 @@ dawg
 deadass
 deadline
 deadlines
+debug
 debugger
 debugging
 deepfake
@@ -426,6 +428,7 @@ flights
 fo
 followers
 FOMO
+fonts
 forwards
 fosho
 founder
@@ -626,6 +629,7 @@ IST
 istg
 IT
 it's
+italic
 iykyk
 jailbreaks
 jaldi
@@ -1257,6 +1261,7 @@ tvOS
 twin
 TY
 TypeScript
+typos
 tysm
 tyvm
 UAE
