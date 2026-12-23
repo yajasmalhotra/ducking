@@ -294,6 +294,34 @@ for set in targets check dev-motion test-motion; do
 done
 ```
 
+## Interior key visits
+
+Use the same training partition and Python environment as above. The pair generator takes frequent spellings from the first 2,000 ranked entries, collapses repeated letters and compares paths with the same endpoints. Removing an interior key can also collapse a return, as in W → E → R → E. Public gestures and simulated gestures from Training/timing.py use the same feature extraction. The 48,825 training comparisons include repeated motions paired with different alternatives.
+
+```sh
+swiftc -O Engine/*.swift Training/Visits.swift -o "$d/visits"
+python3 Training/visits.py --prompts "$d/train.tsv" | "$d/visits" > "$d/visits.bin"
+VECLIB_MAXIMUM_THREADS=1 python3 Training/visits.py "$d/visits.bin" > "$d/visits.weights"
+```
+
+The model sees opposite signs of the same 72 features for the two candidates. The 20 rows of VisitRanker each contain 72 weights, a bias and an output coefficient. Only an interior visit can promote the longer path. The decoder also checks the existing ranking margin, word frequency and prefix. Exact paths, shorthand leaders and personal spellings are protected.
+
+To reproduce from Build 26, use the motion files from “Tap and swipe intent” above. Build 25 uses the same text resources. The first generator uses 42 pairs, including blank and shared prefixes. The second uses ten pairs with individual cues. It emits each identical motion twice, first without a prefix and then with one. Use `--rows` for individual predictions. For development seeds, omit `--check`. The two splits share vocabulary. The synthetic training and evaluation generators model different motions.
+
+```sh
+mkdir -p "$d/build25"
+git archive 388221a Engine | tar -x -C "$d/build25"
+swiftc -O "$d"/build25/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/older"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/visiting"
+python3 Benchmarks/Human/visits.py --check > "$d/visits.tsv"
+python3 Benchmarks/Human/visit_context.py --check > "$d/cues.tsv"
+for set in visits cues dev-motion test-motion; do
+    echo "$set"
+    "$d/older" < "$d/$set.tsv"
+    "$d/visiting" < "$d/$set.tsv"
+done
+```
+
 ## Regenerate the word-context network and swipe vocabulary
 
 Only the two text resources ship. Python and NumPy are needed for training. [Tatoeba's CC0 export](https://tatoeba.org/en/downloads) changes weekly. The December 19, 2026 archive had SHA-256 `a96e817d3cd8fbf6a33f22fff0ded29f91a0b43413335ba3d8c58eb43dd20775`. Extracting its 41,516 English rows gave SHA-256 `6eb97203d4df390ff3672b3d9f8e60e5f5260a2880b233126e4ed4cc664f64f0`. A different export or math library can change the weights. The committed resource is used for exact replay.

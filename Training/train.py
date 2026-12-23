@@ -67,10 +67,10 @@ def simulate(public=None, joint=False):
         return data
 
 
-def train(data, joint=False, dimensions=None):
+def train(data, joint=False, dimensions=None, choices=4):
     features, units = dimensions or shape(joint)
-    # One positive and three hard negatives from the real candidate search.
-    raw = np.frombuffer(data, dtype=np.float32).reshape(-1, 4, features).astype(np.float64)
+    # Each training group starts with its correct choice.
+    raw = np.frombuffer(data, dtype=np.float32).reshape(-1, choices, features).astype(np.float64)
     rng = np.random.default_rng(97)
     mean = raw.mean(axis=(0, 1))
     scale = raw.std(axis=(0, 1))
@@ -89,7 +89,7 @@ def train(data, joint=False, dimensions=None):
             step += 1
             batch = inputs[order[start:start+256]].reshape(-1, features)
             hidden = np.maximum(0, batch @ weights + bias)
-            logits = (hidden @ output).reshape(-1, 4)
+            logits = (hidden @ output).reshape(-1, choices)
             prob = np.exp(logits - logits.max(axis=1, keepdims=True))
             prob /= prob.sum(axis=1, keepdims=True)
             prob[:, 0] -= 1
@@ -105,7 +105,7 @@ def train(data, joint=False, dimensions=None):
     # Fold normalization into the first layer. Store one neuron per row.
     weights /= scale[:, None]
     bias -= mean @ weights
-    print(f"Trained on {len(raw)} gestures with 3 alternatives each", file=sys.stderr)
+    print(f"Trained on {len(raw)} groups of {choices} candidates", file=sys.stderr)
     return np.column_stack((weights.T, bias, output))
 
 

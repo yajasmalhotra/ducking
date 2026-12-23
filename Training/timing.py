@@ -58,22 +58,23 @@ def curves(sentences):
         print(word, prefix, *motion(word, rng), sep="\t")
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--curves", type=Path, help="generate swipes from CC0 sentences")
-parser.add_argument("--prompts", action="store_true")
-parser.add_argument("sources", nargs="*", type=Path)
-args = parser.parse_args()
-if args.curves:
-    curves(args.curves)
-    sys.exit()
-if args.prompts:
-    words = [w for w in train.vocabulary() if len(w) >= 4]
-    rng = random.Random(7194)
-    rng.shuffle(words)
-    print("\n".join(words[:14000]))
-    sys.exit()
-if not args.sources:
-    parser.error("provide one or more feature matrices")
-data = b"".join(p.read_bytes() for p in args.sources)
-for row in train.train(data, dimensions=(72, 20)):
-    print("        [" + ",".join(f"{n:.7g}" for n in row) + "],")
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--curves", type=Path, help="generate swipes from CC0 sentences")
+    parser.add_argument("--prompts", action="store_true")
+    parser.add_argument("sources", nargs="*", type=Path)
+    args = parser.parse_args()
+    if args.curves:
+        curves(args.curves)
+        sys.exit()
+    if args.prompts:
+        words = [w for w in train.vocabulary() if len(w) >= 4]
+        rng = random.Random(7194)
+        rng.shuffle(words)
+        print("\n".join(words[:14000]))
+        sys.exit()
+    if not args.sources:
+        parser.error("provide one or more feature matrices")
+    data = b"".join(p.read_bytes() for p in args.sources)
+    for row in train.train(data, dimensions=(72, 20)):
+        print("        [" + ",".join(f"{n:.7g}" for n in row) + "],")

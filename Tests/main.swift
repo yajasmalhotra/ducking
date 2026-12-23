@@ -259,6 +259,30 @@ for term in ["tasteslop","frictionmaxxing","algospeak","moodboard","compaction",
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
     expect(typeLine(term+" ",prefix:"a ") == "a "+term+" ","keep "+term)
 }
+// The same polyline travels past T or slows down to hit it.
+// Change only the spacing between samples, keeping both endpoints.
+do {
+    func crossing(_ power:Double) -> [Point] {
+        let knot = Point(4.5,0.74)
+        return (-6...6).map { step in
+            let target = step < 0 ? Point(7.5,0.5) : Point(2,1.5)
+            let t = pow(abs(Double(step)/6),power)
+            return Point(knot.x+t*(target.x-knot.x),knot.y+t*(target.y-knot.y))
+        }
+    }
+    expect(expanded.swipe(crossing(1)).first == "is","passing through the middle key")
+    expect(expanded.swipe(crossing(1.8)).first == "its","deliberate visit to the middle key")
+    let three = [Point(4.42,0.61),Point(4.56,0.64),Point(4.90,0.84),Point(5.65,1.30),
+                 Point(5.88,1.42),Point(5.91,1.46),Point(5.75,1.47),Point(5.31,1.19),
+                 Point(4.25,0.73),Point(3.70,0.54),Point(3.50,0.42),Point(3.32,0.36),
+                 Point(3.10,0.47),Point(2.89,0.59),Point(2.85,0.70),Point(2.85,0.73),Point(2.77,0.77)]
+    let result = expanded.swipe(three,after:"all",phrasePrefix:["all"])
+    expect(result.first == "three" && result.contains("the"),"deliberate R keeps the shorter choice accessible")
+    expect(expanded.swipe(Layout.path("the"),after:"all",phrasePrefix:["all"]).first == "the","clear article")
+    expect(VisitRanker.extra(VisitRanker.path("we"),VisitRanker.path("were")) == 2,"return to E")
+    expect(VisitRanker.extra(VisitRanker.path("three"),VisitRanker.path("there")) == 2,"extra E before R")
+    expect(VisitRanker.extra(VisitRanker.path("is"),VisitRanker.path("if")) == nil,"different endpoint")
+}
 // Sparse development strokes with rounded turns. The timing pass
 // distinguishes these from "computer" and "worker", respectively.
 do {
