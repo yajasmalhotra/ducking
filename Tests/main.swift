@@ -267,7 +267,7 @@ do {
 // prefixes. A global preference for one of the spellings fails this test.
 do {
     let rows = try String(contentsOfFile:"Tests/SwipeContext.tsv",encoding:.utf8).split(separator:"\n")
-    expect(rows.count == 10,"contrasting swipe fixtures")
+    expect(rows.count == 13,"contrasting swipe fixtures")
     for row in rows {
         let f = row.split(separator:"\t").map(String.init)
         precondition(f.count == 7 && f[3] != f[5])
@@ -279,6 +279,19 @@ do {
             let choices = expanded.swipe(path,after:prefix.last!,phrasePrefix:prefix)
             expect(choices.first == f[i+1],"swipe \(f[0]) row \(f[1]) expected \(f[i]) \(f[i+1]) got \(choices)")
         }
+    }
+}
+// A weak recovery can be offered without changing the insertion.
+// Landing simulation, seed 642917, rows 1050 and 398.
+do {
+    for (context,first,alternative,samples) in [
+        ("say","guy","hi","5.95479 1.2108 5.97388 1.27028 6.02149 1.18294 6.00302 1.1609 6.04055 1.18097 6.0704 1.13316 6.1361 1.10873 6.21724 1.05295 6.25354 0.95159 6.43356 0.82839 6.64286 0.60857 6.8033 0.47382 6.90628 0.4619 6.95258 0.38467 6.93779 0.279 6.84935 0.30794 6.74773 0.27281 6.54409 0.23176 6.34597 0.21009 6.08456 0.1405"),
+        ("find","put","out","10.0 0.74875 9.88076 0.72438 9.54831 0.67883 9.35702 0.7306 9.1531 0.66292 8.9265 0.68416 8.68082 0.62528 8.23581 0.6051 7.75821 0.55427 7.38541 0.4535 7.07603 0.52975 6.88386 0.51731 6.8072 0.45358 6.66464 0.48262 6.38645 0.40269 5.92161 0.40627 5.4432 0.32393 4.97208 0.26315 4.77635 0.23256 4.70734 0.25929 4.6654 0.28994 4.57991 0.22263 4.50917 0.2742 4.52553 0.27133")
+    ] {
+        let xy = samples.split(separator:" ").map { Double($0)! }
+        let path = stride(from:0,to:xy.count,by:2).map { Point(xy[$0],xy[$0+1]) }
+        let choices = expanded.swipe(path,after:context,phrasePrefix:[context])
+        expect(choices.first == first && choices.last == alternative,"recover a missed endpoint \(choices)")
     }
 }
 // Off-center and quick synthetic strokes. An independent key sequence

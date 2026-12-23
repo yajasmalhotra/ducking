@@ -310,6 +310,11 @@ final class Predictor {
         strokes[bucket].append(Stroke(text:text,prior:prior,bonus:everydayBonus(text)))
         guard language != nil, let slot = UInt16(exactly:index),
               !Self.deliberateOnly.contains(text) else { return }
+        if (2...4).contains(text.utf8.count), (recognized[text] ?? .max) < 220 || text == "hi",
+           !Self.shorthand.contains(text), terms[text] == nil, !Self.fragments.contains(text),
+           text.utf8.allSatisfy({ (97...122).contains($0) }) {
+            shortPaths.append((text,prior,Self.sample(Layout.path(text))))
+        }
         let ranked = recognized[text].map { log(12000/Double(Int($0)+1))+2.7 }
         let frequency = max(prior,ranked ?? prior)
         let item = Completion(bucket:UInt16(bucket),index:slot,frequency:Float(frequency))
@@ -336,6 +341,7 @@ final class Predictor {
     private(set) var known = Set<String>()
     private var recognized = [String:UInt16]()
     private var common = Set<String>()
+    private var shortPaths = [(word:String,prior:Double,path:[Point])]()
     private var spoken = [String:Double]()
     private var preferredDoubles = Set<String>()
     private var terms = [String:String]()
@@ -2625,6 +2631,104 @@ final class Predictor {
             }
             #endif
         }
+        // Endpoint pruning can drop a very common short word completely.
+        // Compare at most two paths outside the three visible readings,
+        // including words with a start or lift in the neighboring column.
+        #if DUCKING_TRAIN_DRIFT
+        let checkDrift = true
+        #else
+        let checkDrift = language?.drift != nil
+        #endif
+        if checkDrift, preferCommon, !exact, learned.isEmpty, best.count >= 3, let language,
+           let lead = best.first, (2...4).contains(lead.text.utf8.count),
+           points.count >= 5, length <= 15, !recovered, habits?.needsCandidates != true,
+           best.prefix(3).allSatisfy({ personal[$0.text] == nil && habits?.frequent($0.text) != true }),
+           !Self.shorthand.contains(lead.text), terms[lead.text] == nil {
+            let third = best[2]
+            var candidates = [(hit:Match,cost:Double)]()
+            for item in shortPaths {
+                let word = item.word
+                guard a.distance(item.path[0]) <= 1.85, b.distance(item.path[23]) <= 1.85,
+                      !best.prefix(3).contains(where:{ $0.text == word }), personal[word] == nil else { continue }
+                var error = 0.0
+                for j in stride(from:1,to:24,by:3) { error += trail[j].distance(item.path[j]) }
+                guard error <= 8.8 else { continue }
+                let cost = error - 0.25*(spoken[word] ?? 0) - min(1,chat[word] ?? 0)
+                if candidates.count == 2 && cost >= candidates[1].cost { continue }
+                let hit:Match = (word,lead.score+5,item.prior)
+                if let first = candidates.first, first.cost > cost { candidates.insert((hit,cost),at:0) }
+                else if candidates.count < 2 { candidates.append((hit,cost)) }
+                else { candidates[1] = (hit,cost) }
+                if candidates.count > 2 { candidates.removeLast() }
+            }
+            func signals(_ word:String) -> [Double] {
+                let local = max(-36,sequenceReading?.likelihood(word) ?? -36)
+                let temporal = max(-36,temporalReading?.likelihood(word) ?? -36)
+                let prior = swipeContext.flatMap { language.evidence(word,after:$0) } ?? 0
+                return [local,temporal,language.classLift(word,after:prev),min(6,max(-6,prior)),
+                        spoken[word] ?? 0,chat[word] ?? 0,context?[word] ?? 0]
+            }
+            lazy var original = signals(lead.text)
+            lazy var displaced = signals(third.text)
+            #if !DUCKING_TRAIN_DRIFT
+            var choice:Match?, margin = -Double.infinity, promote = false
+            #endif
+            for item in candidates {
+                let word = item.hit.text
+                let rank = best.firstIndex { $0.text == word }
+                let hit = rank.map { best[$0] } ?? item.hit
+                var x = comparison(lead,hit,rank:rank ?? 18).features
+                let alternative = signals(word)
+                x += original + alternative + displaced
+                x += zip(alternative,original).map(-)
+                x += [item.cost,third.score-lead.score,common.contains(third.text) ? 1:0,prev.isEmpty ? 1:0]
+                #if DUCKING_TRAIN_DRIFT
+                print("drift",lead.text,third.text,word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                #else
+                guard let model = language.drift else { break }
+                let score = model.score(x)
+                guard score > margin else { continue }
+                margin = score
+                choice = nil
+                // Do not fall through to a weaker reading if the winner
+                // would displace a protected spelling or a familiar phrase.
+                let local = 0, temporal = 1, association = 2, languageScore = 3
+                let conversation = 5, pair = 6
+                func motionAdvantage(over other:[Double]) -> Double {
+                    max(alternative[local]-other[local],alternative[temporal]-other[temporal])
+                }
+                let motion = motionAdvantage(over:original)
+                let grammar = alternative[association], phrase = alternative[languageScore]
+                guard score > -1.85, !Self.shorthand.contains(third.text),
+                      terms[third.text] == nil, lead.text != "hi", third.text != "hi",
+                      displaced[conversation] <= 0.55, displaced[pair] < 3, displaced[association] < 1.85,
+                      motionAdvantage(over:displaced) >= -3,
+                      original[conversation] <= 0.55, grammar >= -2 || phrase >= 0,
+                      original[pair] <= 3 || alternative[pair] >= original[pair] || motion >= 2 else { continue }
+                choice = hit
+                // To change what gets inserted, require stronger agreement
+                // from the path models and the words before this gesture.
+                let fitPenalty = x[25]-x[9] // challenger minus current path error
+                let support = motion >= 0 || (fitPenalty <= 0.15 && motion > -0.55)
+                    || (phrase > 4 && motion > -0.9)
+                let contextual = grammar >= 0 && (grammar-original[association] > 0.45 ||
+                    phrase-original[languageScore] > 1 || alternative[conversation] > 0.7)
+                // When either phrase works ("my friend had/has"), keep
+                // the closer shape unless the sequence or phrase is clear.
+                let ambiguous = original[association] > 0.5 && fitPenalty > 0.4 &&
+                    motion <= 1.65 && alternative[pair] <= 3
+                promote = score > (prev.isEmpty ? 1.8 : 1.15) && support && !ambiguous &&
+                    (contextual || motion > 1.8) && grammar >= -1.3
+                #endif
+            }
+            #if !DUCKING_TRAIN_DRIFT
+            if var hit = choice {
+                best.removeAll { $0.text == hit.text }
+                hit.score = promote ? lead.score-0.16 : max(third.score,lead.score+0.75)
+                best.insert(hit,at:promote ? 0:2)
+            }
+            #endif
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -4795,7 +4899,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -4811,7 +4915,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -4858,6 +4962,7 @@ private final class SwipeLanguage {
         reread = p.reread
         finish = p.finish
         priority = p.priority
+        drift = p.drift
         fluency = p.fluency
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)

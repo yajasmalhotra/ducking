@@ -1366,3 +1366,53 @@ for split in dev test; do
     done
 done
 ```
+
+## Short swipes with a shifted start or lift
+
+Use the public training motion blocks from [Short swipe recognition](#short-swipe-recognition), the English sentence file from [Short swipe alternatives](#short-swipe-alternatives) and the public replay files from [Reading key sequences](#reading-key-sequences). The feature collector gives the decoder the motion and prior words only. The training program reads the target after the prediction. Use only public or synthetic input with this offline collector.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+repo="$PWD"
+mkdir -p "$d/base54"
+git archive 4c46c84 Engine | tar -x -C "$d/base54"
+python3 Training/brief.py --simulate "$d/english.txt" > "$d/natural.tsv"
+python3 Training/drift.py --simulate "$d/natural.tsv" > "$d/offset.tsv"
+swiftc -O -D DUCKING_TRAIN_DRIFT Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/drift"
+for sample in calibration natural offset; do
+    awk -F '\t' 'length($1)>=2 && length($1)<=5' "$d/$sample.tsv" |
+        (cd "$d/base54" && "$d/drift" --cold --rows) > "$d/$sample.log"
+done
+python3 Training/drift.py --fit "$d/fit54.txt" "$d/calibration.log" "$d/natural.log" "$d/offset.log"
+```
+
+The additional 12-unit network reads 82 features. It compares up to two common words missing from all three suggestions with the current winner. The features include the existing 50 pairwise signals, seven scores each for the winner, candidate and displaced suggestion, seven differences and four measures of fit and context. The model, stored under `drift` in `Engine/context.txt`, needs stronger support to change the insertion than to offer the third suggestion.
+
+```sh
+(cd "$d/base54" && swiftc -O Engine/*.swift "$repo/Benchmarks/Human/Preference.swift" -o "$d/before54")
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/after54"
+python3 Benchmarks/Human/landing.py > "$d/landing.tsv"
+python3 Benchmarks/Human/landing.py --seed 315786 > "$d/extra54.tsv"
+python3 Benchmarks/Human/brief.py > "$d/paired.tsv"
+python3 Benchmarks/Human/brief.py --seed 632147 > "$d/repeatbrief.tsv"
+for sample in landing extra54 paired repeatbrief dev test sample blind; do
+    (cd "$d/base54" && "$d/before54" --cold --rows < "$d/$sample.tsv") > "$d/before-$sample"
+    "$d/after54" --cold --rows < "$d/$sample.tsv" > "$d/after-$sample"
+    echo "$sample"
+    grep '^gesture correct' "$d/before-$sample" "$d/after-$sample"
+done
+```
+
+The landing generator fixes 48 prompts before drawing 32 paths each. Every path gets a baseline, a shifted start and a shifted end. Columns seven and eight identify the prompt group and motion. Both simulations and the development replay informed tuning. The `landing`, `extra` and `repeatbrief` fixtures in `Tests/SwipeContext.tsv` use one-based rows from landing, extra54 and repeatbrief with the same sub-point filter as the replay runner. Each test reuses the exact motion with a different prefix. The two weaker recovery cases in `Tests/main.swift` check the alternative without accepting it.
+
+For decoder timings, use the first 4,000 multi-letter gestures of the development split. Run each version three times and compare the median of each reported percentile.
+
+```sh
+awk -F '\t' '$6 == "gesture" {print; if (++n == 4000) exit}' "$d/dev.tsv" > "$d/latency.tsv"
+for version in before54 after54 after54 before54 before54 after54; do
+    dir="$repo"
+    if [ "$version" = before54 ]; then dir="$d/base54"; fi
+    echo "$version"
+    (cd "$dir" && "$d/$version" --cold < "$d/latency.tsv") | tail -1
+done
+```

@@ -1,5 +1,39 @@
 # Ducking keyboard benchmarks
 
+## Build 54 · Recovering common words after a shifted start or lift
+
+When a short swipe misses its first or last key, the ordinary search can lose the intended word completely. Ducking now compares up to two additional common words. A likely alternative gets the third slot. Changing the insertion requires stronger evidence. The same synthetic motion now produces “just as” or “please add” depending on the previous word. Another produces “salt and” or “ask anna”.
+
+[Training and replay instructions](Human/README.md#short-swipes-with-a-shifted-start-or-lift) compare Build 53 with Build 54. The on-device model adds 22,131 bytes to the language resource. It learned from 128,985 comparisons, including 1,995 missing targets, from public training gestures and simulated motions. No personal history was used for these tests.
+
+| Recorded English gestures | Attempts | First in 53 | First in 54 | Top three in 53 | Top three in 54 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 52,565 | 46,833 | 46,849 | 48,556 | 48,620 |
+| Test | 48,401 | 43,026 | 43,039 | 44,709 | 44,756 |
+| Test, 2–3 letters | 17,401 | 16,446 | 16,459 | 16,803 | 16,847 |
+| Test, 4 letters | 6,794 | 5,879 | 5,879 | 6,236 | 6,239 |
+| Test, 5+ letters | 24,206 | 20,701 | 20,701 | 21,670 | 21,670 |
+| First range sample | 11,222 | 10,019 | 10,021 | 10,358 | 10,368 |
+| Third range sample | 9,871 | 9,000 | 9,002 | 9,264 | 9,270 |
+
+The public [FUTO swipe-1 recordings](https://huggingface.co/datasets/futo-org/swipe.futo.org) include up to two prior prompt words. Rejections count as misses. The three length rows partition the test set. All 13 changed first choices there were gains. The intended word entered the top three 49 times and dropped out twice (“to” and “shot”). The first range sample lost “on” to “in” and gained three first choices. We have evaluated these prompts repeatedly during development.
+
+Among 942 remaining first-choice misses on two- and three-letter test prompts, 388 had the target elsewhere in the bar, 438 returned different words and 116 returned no swipe choice. Of the 388 near misses, 48 confused “has” and “had” and 26 confused “in” and “on”. The maximum distance from the starting point stayed below half a key unit in 83 of the 116 empty results. Simply lowering the activation threshold risks turning taps into swipes.
+
+For the endpoint simulation, we chose the target first and ran each trajectory three ways. The two seeds gave the following combined results.
+
+| Motion | Attempts | First in 53 | First in 54 | Top three in 53 | Top three in 54 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 3,072 | 2,877 | 2,877 | 2,983 | 2,983 |
+| Shifted start | 3,072 | 2,143 | 2,157 | 2,627 | 2,656 |
+| Shifted lift | 3,072 | 2,413 | 2,420 | 2,575 | 2,602 |
+
+No previously correct first choice or top-three hit was lost in these simulations. An earlier version changed “my friend had” to “my friend has”. Protecting the closer shape when both readings fit fixed that case. Two further sets of 4,608 paired gestures went from 4,139 to 4,140 and 4,085 to 4,085 correct first choices. Across the specificity, current vocabulary, idiom and quick simulations, “subagent” came first on 221 of 226 attempts.
+
+Three runs per version on the same 4,000 public rows gave median decoder times of 0.663 ms in Build 53 and 0.700 ms in Build 54 on the development Mac. The median of the 95th percentiles rose from 1.870 ms to 1.904 ms. Timing excludes activation, rendering and insertion.
+
+The editing, prediction and audio suites passed. All 29 independent simulator text comparisons passed, including “hi”, “yeah ig”, “what if” and “merge the PR”. The signed iOS device and simulator builds and the Mac preview passed signature checks. Physical iPhone accuracy and typing latency remain unmeasured.
+
 ## Build 53 · Highlighting the best continuation
 
 The middle slot now offers **morning** after “good mon” and **money** after “save mon”. The literal stays on the left and the other prediction stays available. This comparison runs locally and only changes the order of suggestions. Pressing Space still uses the existing correction rules.
