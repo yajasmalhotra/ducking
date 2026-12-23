@@ -1,5 +1,10 @@
 import SwiftUI
 
+// Grouped forms need more contrast than the default footer color.
+extension Color {
+    static let duckingDetail = Color.primary.opacity(0.73)
+}
+
 struct Personalization: View {
     @Environment(\.dismiss) private var dismiss
     @State private var settings = Preferences.load()
@@ -25,7 +30,7 @@ struct Personalization: View {
     }
     private var delayControls: some View {
         HStack(spacing:8) {
-            Text("\(settings.deleteDelay) ms").monospacedDigit().foregroundStyle(.secondary)
+            Text("\(settings.deleteDelay) ms").monospacedDigit().foregroundStyle(Color.duckingDetail)
                 .fixedSize()
             HStack(spacing:0) {
                 delayButton(-25)
@@ -59,7 +64,7 @@ struct Personalization: View {
                     #endif
                 } footer: {
                     #if os(iOS)
-                    Text("Haptics depend on device and system settings. Try without Full Access first. Enabling it in Settings also permits network access.")
+                    Text("Haptics depend on device and system settings. Try without Full Access first. Enabling it in Settings also permits network access.").foregroundStyle(Color.duckingDetail)
                     #endif
                 }
                 Section {
@@ -85,18 +90,18 @@ struct Personalization: View {
                         }
                     }
                 } header: {
-                    Text("Gestures")
+                    Text("Gestures").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("Choose Low if taps turn into swipes. Delete removes one character immediately. The delay sets when it starts repeating. Keep holding to erase one word at a time, then two. Reopen the keyboard to use changes.")
+                    Text("Choose Low if taps turn into swipes. Delete removes one character immediately. The delay sets when it starts repeating. Keep holding to erase one word at a time, then two. Reopen the keyboard to use changes.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Toggle("Limit swipes to common words",isOn:binding(\.preferCommon))
                     Toggle("Learn from normal typing",isOn:binding(\.learnFromTyping))
                     Toggle("Learn from swipe corrections",isOn:binding(\.learnSwipes))
                 } header: {
-                    Text("Swipe predictions")
+                    Text("Swipe predictions").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("The limit keeps everyday words, texting slang and your dictionary. Turn it off for the full vocabulary. Ducking can also learn from words and phrases you type repeatedly, alternatives you pick and swipes you delete and retype. Hold 123 to reset either learning history.")
+                    Text("The limit keeps everyday words, texting slang and your dictionary. Turn it off for the full vocabulary. Ducking can also learn from words and phrases you type repeatedly, alternatives you pick and swipes you delete and retype. Hold 123 to reset either learning history.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Button { calibrating = true } label: {
@@ -106,7 +111,7 @@ struct Personalization: View {
                         Button("Clear calibration",role:.destructive) { update { $0.calibrate(nil) } }
                     }
                 } footer: {
-                    Text("Type \(Calibration.text.count) letters to tune the keyboard to your thumbs. Applying or clearing a calibration replaces the current touch profile.")
+                    Text("Type \(Calibration.text.count) letters to tune the keyboard to your thumbs. Applying or clearing a calibration replaces the current touch profile.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     HStack {
@@ -120,7 +125,7 @@ struct Personalization: View {
                     }
                     if !entry.isEmpty && Preferences.clean(entry) == nil {
                         Text("Start with a letter. Use up to 40 letters, numbers or apostrophes.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Color.duckingDetail)
                     }
                     ForEach(settings.words,id:\.self) { word in
                         HStack {
@@ -133,9 +138,9 @@ struct Personalization: View {
                         }
                     }
                 } header: {
-                    Text("Personal dictionary · \(settings.words.count)")
+                    Text("Personal dictionary · \(settings.words.count)").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("Ducking preserves the words you type. Pick a suggestion to use your saved capitalization. To change capitalization, add the word again. Changes apply when you reopen the keyboard.")
+                    Text("Ducking preserves the words you type. Pick a suggestion to use your saved capitalization. To change capitalization, add the word again. Changes apply when you reopen the keyboard.").foregroundStyle(Color.duckingDetail)
                 }
                 Section("Sentence review") {
                     Text(SentenceReview.available
@@ -169,23 +174,23 @@ private struct TapAreaSettings: View {
             Section {
                 AreaSlider(title:"Side margins",value:$areas.edgeReach) { "\($0)% active" }
             } footer: {
-                Text("At 100%, taps all the way to the screen edges type Q, P, A or L. Lower this to ignore part of each margin, starting at the screen edge.")
+                Text("At 100%, taps all the way to the screen edges type Q, P, A or L. Lower this to ignore part of each margin, starting at the screen edge.").foregroundStyle(Color.duckingDetail)
             }
             Section {
                 AreaSlider(title:"Between letters",value:$areas.leftShare) { "\($0)% left · \(100-$0)% right" }
                 AreaSlider(title:"Between rows",value:$areas.upperShare) { "\($0)% upper · \(100-$0)% lower" }
             } footer: {
-                Text("Every tap in a gap counts. At 50%, the boundary is halfway between the two keys.")
+                Text("Every tap in a gap counts. At 50%, the boundary is halfway between the two keys.").foregroundStyle(Color.duckingDetail)
             }
             Section {
                 AreaSlider(title:"Beside Shift and Delete",value:$areas.letterShare) { "\($0)% to Z and M" }
             } footer: {
-                Text("Raise this if you hit Shift or Delete when aiming for Z or M. The visible keys stay the same size.")
+                Text("Raise this if you hit Shift or Delete when aiming for Z or M. The visible keys stay the same size.").foregroundStyle(Color.duckingDetail)
             }
             Section {
                 Button("Reset tap areas") { areas = TapAreas() }.disabled(areas == TapAreas())
             } footer: {
-                Text("Switch away from Ducking and back to apply changes.")
+                Text("Switch away from Ducking and back to apply changes.").foregroundStyle(Color.duckingDetail)
             }
         }
         .formStyle(.grouped)
@@ -209,11 +214,11 @@ private struct AreaSlider: View {
                 HStack {
                     Text(title)
                     Spacer()
-                    Text(summary(amount)).foregroundStyle(.secondary).monospacedDigit()
+                    Text(summary(amount)).foregroundStyle(Color.duckingDetail).monospacedDigit()
                 }.fixedSize(horizontal:true,vertical:false)
                 VStack(alignment:.leading) {
                     Text(title)
-                    Text(summary(amount)).foregroundStyle(.secondary).monospacedDigit()
+                    Text(summary(amount)).foregroundStyle(Color.duckingDetail).monospacedDigit()
                 }
             }
             Slider(value:Binding(get:{ Double(draft ?? value) },set:{ draft = Int($0.rounded()) }),
@@ -238,22 +243,15 @@ private struct AreaSlider: View {
     }
 }
 
-private struct CalibrationView: View {
-    let settings: Preferences
-    let apply: (TouchProfile)->Void
-    @Environment(\.dismiss) private var dismiss
-    @StateObject private var keyboard = Typing(url:nil,defaults:nil)
-    @State private var session = Calibration()
-    @State private var retry = false
-
-    private var prompt: Text {
+extension Calibration {
+    var prompt: Text {
         var text = AttributedString()
         var index = 0
         for letter in Calibration.prompts.joined(separator:" ") {
             var part = AttributedString(String(letter))
             if letter != " " {
-                if index < session.count { part.foregroundColor = .secondary }
-                if index == session.count {
+                if index < count { part.foregroundColor = .primary.opacity(0.6) }
+                if index == count {
                     part.foregroundColor = .blue
                     part.underlineStyle = .single
                 }
@@ -263,6 +261,15 @@ private struct CalibrationView: View {
         }
         return Text(text)
     }
+}
+
+private struct CalibrationView: View {
+    let settings: Preferences
+    let apply: (TouchProfile)->Void
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var keyboard = Typing(url:nil,defaults:nil)
+    @State private var session = Calibration()
+    @State private var retry = false
 
     var body: some View {
         NavigationStack {
@@ -270,7 +277,7 @@ private struct CalibrationView: View {
                 ScrollView {
                     VStack(spacing:16) {
                         ProgressView(value:Double(session.count),total:Double(Calibration.text.count))
-                        prompt.font(.system(.title2,design:.rounded,weight:.medium)).multilineTextAlignment(.center)
+                        session.prompt.font(.system(.title2,design:.rounded,weight:.medium)).multilineTextAlignment(.center)
                         if session.finished {
                             Label("Calibration complete",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
                             Text("Save these touch offsets and keep adapting as you type.")
@@ -278,7 +285,7 @@ private struct CalibrationView: View {
                             Button("Start over") { session = Calibration() }
                         } else {
                             Text(retry ? "Try the highlighted key again." : "Tap the highlighted letters at your usual pace. Skip spaces.")
-                                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                .foregroundStyle(Color.duckingDetail).multilineTextAlignment(.center)
                             Text("\(session.count) of \(Calibration.text.count)").font(.caption.monospacedDigit())
                         }
                     }.padding()

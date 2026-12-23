@@ -541,8 +541,10 @@ struct Board: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(ink)
-        .padding(.bottom,systemBackdrop ? 0 : 3)
-        .modifier(KeyboardMaterial(opaque:reduceTransparency,dark:dark,systemBackdrop:systemBackdrop))
+        .padding(.bottom,systemBackdrop || calibrating ? 0 : 3)
+        // The light calibration screen has a white background behind white keycaps.
+        .modifier(KeyboardMaterial(opaque:reduceTransparency || (calibrating && !dark),
+                                   dark:dark,systemBackdrop:systemBackdrop))
         .task {
             guard !calibrating else { return }
             supportsReview = SentenceReview.available

@@ -97,6 +97,13 @@ class Simulator:
                 raise RuntimeError("Ducking is missing from the enabled keyboard list")
         print("Opening Practice", flush=True)
         self.action("launch", APP)
+        # Use the visible onboarding controls. Never seed synthetic tap offsets.
+        self.read()
+        if self.find("ducking.skipCalibration"):
+            self.open_row("ducking.skipCalibration")
+            self.read()
+        if self.find("ducking.openPractice"):
+            self.open_row("ducking.openPractice")
         self.open_row("ducking.practice")
         time.sleep(1)
         self.read()
