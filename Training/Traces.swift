@@ -64,10 +64,10 @@ import Foundation
                 trace = stride(from:0,to:xy.count,by:2).map { Point(xy[$0],xy[$0+1]) }
                 guard SwipeSensitivity.balanced.accepts(trace,duration:Double(fields[2])!,midWord:false) else { continue }
             } else {
-                precondition(fields.count == 1)
+                precondition(fields.count <= 2)
                 trace = generator.trace(target)
             }
-            #if DUCKING_TRAIN_JOINT
+            #if DUCKING_TRAIN_JOINT || DUCKING_TRAIN_LIFT
             let prefix = fields.count > 1 ? fields[1].split(separator:" ").map(String.init) : []
             _ = model.swipe(trace,after:prefix.last ?? "",phrasePrefix:prefix)
             #else

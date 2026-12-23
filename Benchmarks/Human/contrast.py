@@ -6,6 +6,8 @@ import sys
 groups = {
     "close": "as soon as|please add|one of|only if|she has|i had|here is|join us|on the|all three|lost its|turn it|just in|leave on|you were|can we|i said|it was|this is|go to|go out|meet at|it seems|be there|from here|come over|im so|on my|do you|she did",
     "messages": "hi|ig|idk|honestly idk|yeah ig|ikr|i mean|ok|no|oh|nah|fr|wyd|hmu|brb|smh|ngl|tbh|rn|dw|wya|lmk|omw|btw|for me|imma|finna|tryna|yo|yall",
+    "spelling": "will they meet|how they met|should i meet|have you met|are we meeting|did you meet|first time we met|who we meet|invite me to|me too|want to|need to|not too|far too|go to|say to|top of|part of|number of|half of|made of|turn it off|drop it off|back off|kick off|piece of|take off|in front of|out of|get rid of|feel better|they fell|i feel|did you feel|how you feel|came loose|could lose|got loose|we lose|can lose",
+    "pairs": "just as|could you add|she has|they had|it is|lost its|the two|all three|look at|modern art|can we meet|where we met|one of|wonder if|lights off|used to|me too|on my|come in|hey hi|yeah ig|honestly idk|still here|did he|the list|i lost|will give|at five|my son|see you soon|no way|my charger|the chatter|the bug|written by|at work|the world|their home|in our|come out",
     "specific": "a subagent|two subagents|parallel worktrees|the motherboard|an algorithm|the clipboard|incremental|the emulator|permissions|the compiler|our codebase|a screenshot|my passkey|a pull request|new guidelines|the assignment|the meeting|a reminder|a delivery|my password"
 }
 keys = {c: (x + (11-len(row))/2, y+.5)
@@ -54,4 +56,5 @@ if __name__ == "__main__":
     for i, phrase in enumerate(groups[sys.argv[1]].split("|")):
         prefix, _, word = phrase.rpartition(" ")
         for j in range(40):
-            print(word, prefix, *swipe(word, 918473+i*61+j), sep="\t")
+            seed = {"pairs":2705297, "spelling":632783}.get(sys.argv[1],918473)
+            print(word, prefix, *swipe(word, seed+i*61+j), sep="\t")

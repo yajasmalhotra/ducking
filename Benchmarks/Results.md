@@ -1,5 +1,45 @@
 # Ducking keyboard benchmarks
 
+## Build 19 · Short swipes and repeated letters
+
+An additional on-device neural scorer compares how the finger arrives at and leaves the endpoints of up to four plausible swipes. It can promote a different winner while leaving weaker suggestions alone. In early tests, penalizing every lower choice knocked “ig” out of the suggestion bar. A separate set of grammar rules handles spellings that trace the same keys, such as “will they meet” and “have they met”. The model has 20 hidden units and 1,320 coefficients. [Training and evaluation instructions](Human/README.md#endpoint-ranking)
+
+### Volunteer swipes
+
+The model was frozen after development replay. It got 44,980 of 52,565 development swipes right, up from 44,788. The table uses the separate public FUTO test split with the same supplied prompt prefix and Balanced gesture threshold as before. The previous decoder used for comparison was compiled at Build 17. Build 18 added personal suggestions and kept the same swipe predictions without a typing history.
+
+| Metric | Previous | Build 19 |
+| --- | ---: | ---: |
+| First choice, 48,401 swipes | 41,056 (84.82%) | 41,255 (85.24%) |
+| Top three | 43,286 | 43,288 |
+| First choice, 2–3 letters | 15,911 / 17,401 | 16,028 / 17,401 |
+| First choice, 4–6 letters | 14,057 / 17,326 | 14,140 / 17,326 |
+| First choice, 7+ letters | 11,088 / 13,674 | 11,087 / 13,674 |
+| Gestures rejected | 125 | 125 |
+
+The net gain was 199 correct first choices. Top-three coverage barely moved. These are prompted English prose gestures with no personal history. The same test split has been used for prior release comparisons.
+
+### Generated gestures
+
+| First choices | Previous | Build 19 |
+| --- | ---: | ---: |
+| Short contrast pairs, 1,600 | 1,232 | 1,387 |
+| Repeated-letter contexts, 1,600 | 1,130 | 1,487 |
+| Close alternatives, 1,200 | 1,051 | 1,058 |
+| Text messages, 1,200 | 1,045 | 1,047 |
+| Specialist words, 800 | 777 | 777 |
+| Two-letter set, 1,500 | 1,472 | 1,472 |
+| Whole phrase replay, 7,072 words | 6,840 | 6,847 |
+| Entire phrases correct, 2,304 | 2,080 | 2,084 |
+
+These are development checks. Both new contrast sets helped choose the rules. Of the 225 word misses in phrase replay, 53 differed only by an apostrophe. We kept the original exact-spelling metric. All 64 “subagent” attempts and all 50 short “hi” attempts passed. The noisier texting set still gave “if” for nine of 80 “ig” attempts. The separate 200-word corner-cutting, drift and mixed checks each lost one first choice. Continuous curves stayed at 195 of 200.
+
+### Runtime and simulator
+
+Three interleaved runs of each optimized decoder on the same 4,000 development traces gave median p95 times of 1.56 ms before and 1.57 ms after, with median process peak footprints of 18.10 MB and 18.22 MB. Retired instructions rose about 0.8%. Another run during UI testing measured 1.78 and 1.88 ms respectively. These Mac timings exclude rendering and haptics.
+
+On a separate 440 × 956 point iOS simulator, XCUITest tapped each prefix in Practice and swiped the same coordinates for each group. An O → F drag at 680 points per second produced “one of”, “lights off”, “out of” and “switch off”. A T → O drag at 620 points per second produced “me too”, “ask me to”, “way too” and “the way to”. Three speeds for “hi” and distinct drags for “ig” and “if” passed. The iOS device and simulator Release builds passed. No physical phone was involved.
+
 ## Build 18 · Personalized suggestions
 
 Ducking can promote the next word from a repeated sequence of taps. One preceding word needs 72% support and two need 55%. Either requires at least three examples and a lead of two over any other repeated ending. If a three-word sequence has appeared at least four times with 90% support for the last word, the strip can show both remaining words together in the second slot. The underlying counts saturate at 16 and decay, so these thresholds are ratios of current counts.

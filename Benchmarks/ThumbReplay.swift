@@ -111,6 +111,7 @@ enum ThumbReplay {
         if unseen { print("Fresh phrases") }
         else if personalized { print("With history and additional phrases") }
         var errors = [String:Int]()
+        var apostrophes = 0
         var times = [Double](), top = 0, three = 0, full = 0, rejected = 0
         var misses = [String:Int](), sub = 0, subCount = 0
         for round in 0..<32 {
@@ -132,6 +133,9 @@ enum ThumbReplay {
                         subCount += 1
                         if previous == word { sub += 1 }
                     }
+                    if previous != word, previous.filter({ $0 != "'" }) == word.filter({ $0 != "'" }) {
+                        apostrophes += 1
+                    }
                     if previous == word { top += 1 }
                     else { correct = false; misses[word,default:0] += 1; errors[word+"→"+previous,default:0] += 1 }
                     if result.contains(word) { three += 1 }
@@ -142,6 +146,7 @@ enum ThumbReplay {
         times.sort()
         print("Replay first",top,"top 3",three,"of",times.count,"rejected",rejected,"whole phrases",full,"of",32*corpus.count)
         if subCount > 0 { print("Subagent",sub,"of",subCount) }
+        print("Replay misses from apostrophes",apostrophes)
         print("Replay median and p95 ms",times[times.count/2],times[times.count*95/100])
         print("Frequent errors",errors.filter{$0.value >= 4}.map{$0.key+"="+String($0.value)}.sorted())
         print("Replay misses",misses.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { $0.key+"="+String($0.value) }.joined(separator:" "))

@@ -244,6 +244,20 @@ expect(expanded.swipe(Layout.path("meet"),after:"we",phrasePrefix:["when","we"])
 expect(expanded.swipe(Layout.path("of"),after:"turn").first == "off","turn off with no double trace")
 expect(expanded.swipe(Layout.path("of"),after:"out").first == "of","out of")
 expect(expanded.swipe(Layout.path("met"),after:"we").contains("met"),"keep close alternative")
+// The finger can follow exactly the same path in each pair.
+for (context,shape,want) in [
+    ("me","to","too"), ("send me","to","to"), ("way","to","too"),
+    ("the way","to","to"), ("try not","to","to"), ("part","of","of"),
+    ("the power","of","of"), ("switch them","of","off"), ("lights","of","off"),
+    ("the back","of","of"), ("back","of","off"), ("would you","met","meet"),
+    ("have they","met","met"), ("when they","met","met"), ("did you","met","meet"),
+    ("has she","met","met"), ("could we","lose","lose"), ("came","lose","loose"),
+    ("how you","feel","feel")
+] {
+    let prefix = context.split(separator:" ").map(String.init)
+    let matches = expanded.swipe(Layout.path(shape),after:prefix.last!,phrasePrefix:prefix)
+    expect(matches.first == want,"same-key spelling: \(context) \(want) got \(matches)")
+}
 expect(expanded.recognizes("cryptic"),"recognition dictionary loads")
 expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
 // Common swipe mode filters both winners and alternatives. A brief

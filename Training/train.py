@@ -67,8 +67,8 @@ def simulate(public=None, joint=False):
         return data
 
 
-def train(data, joint=False):
-    features, units = shape(joint)
+def train(data, joint=False, dimensions=None):
+    features, units = dimensions or shape(joint)
     # One positive and three hard negatives from the real candidate search.
     raw = np.frombuffer(data, dtype=np.float32).reshape(-1, 4, features).astype(np.float64)
     rng = np.random.default_rng(97)

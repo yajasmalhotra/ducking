@@ -56,6 +56,29 @@ for group in close messages specific; do
 done
 ```
 
+## Endpoint ranking
+
+Use `train.tsv` from the public training instructions and the CC0 `english.txt` prepared below. Use the checkout's word lists and earlier models. The feature extractor ranks the candidates with the endpoint model disabled. It includes close calls where the correct spelling is in the first four, before personal preferences or repeated-letter adjustments. Each group has one target and three competing candidates. The training target is never passed into the predictor.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+swiftc -O -D DUCKING_TRAIN_LIFT Engine/*.swift Training/Traces.swift -o "$d/lift"
+python3 Training/lift.py --prompts "$d/english.txt" > "$d/prompts.tsv"
+"$d/lift" < "$d/train.tsv" > "$d/public.bin"
+"$d/lift" < "$d/prompts.tsv" > "$d/generated.bin"
+python3 Training/lift.py "$d/public.bin" "$d/generated.bin" > "$d/lift.weights"
+```
+
+Build 19 used 19,765 public training gestures and 20,322 synthetic ones. The synthetic prompts mix CC0 sentences with general and texting vocabulary. Copy the 20 rows into `LiftRanker.weights`. The 64 inputs include the existing 48 joint features, the candidate's score gap, presence of preceding context, sample count and shorthand membership. At each endpoint the model sees average distance, closest approach, fraction of samples within 0.48 key widths, perpendicular offset, travel along the segment and segment length. All measurements use the same six time offsets per endpoint at training and inference. Fit and evaluate on the same checkout because the generated targets depend on the vocabulary and benchmark exclusions. Use `-D DUCKING_SKIP_LIFT` for a replay without the endpoint network. This keeps the repeated-letter rules.
+
+The extra `pairs` and `spelling` groups use the same contrast generator with different seeds. Each group has 40 prespecified targets with 40 variants apiece. Both are development checks, including prompts that influenced the contextual rules.
+
+```sh
+for group in pairs spelling; do
+    python3 Benchmarks/Human/contrast.py "$group" | "$d/replay" --errors
+done
+```
+
 ## Replay a single correction
 
 Run after preparing the TSVs above. The two binaries use their own dictionaries. Use the same line order for both because the perturbation depends on row number.
