@@ -8,6 +8,8 @@ For a short swipe that ends between keys, Ducking uses an on-device neural netwo
 
 When a swipe could mean “developer” or “developed”, Ducking checks the preceding word and the last part of the stroke together. Try the same loose swipe after “a” and “we”. An ambiguous ending can change with the sentence. A precise swipe still wins.
 
+Try a loose swipe from I toward the gap between T, F and G. Ducking can read it as “if” after “What”, “it” after “I know what”, or “ig” after “Yeah”. A saved two-letter spelling gets priority when you land clearly nearer its last key.
+
 For a two-letter swipe, Ducking checks how far your thumb drifted along the stroke and across it. If there’s no preceding word, landing clearly on both keys can settle a close call. In a phrase, a small on-device model weighs those offsets against the preceding words. You can still pick the other reading from the suggestions when it’s available.
 
 ## First launch

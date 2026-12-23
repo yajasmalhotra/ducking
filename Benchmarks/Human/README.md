@@ -945,3 +945,43 @@ done
 ```
 
 Compare fields two and four of matching gesture rows. Keep rejected swipes in the denominator. For speed, repeat the modern set three times per build under `/usr/bin/time -l` without `--rows`. Alternate the order. The elapsed times printed by the Swift harness cover decoding after gesture acceptance.
+
+## Context for two-letter swipes
+
+Use an absolute directory `d` containing the pinned CC0 English corpus `english.txt`. Use Python with NumPy and run from the project root. The training flag logs the existing motion score before any new comparison. Use only public or generated input. The model learns from two-letter words in public sentences plus simulated replies. The first word of a sentence can have its own row of counts. Keep an event only when it occurs at least eight times.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+swiftc -O -D DUCKING_TRAIN_CUE Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/pair-features"
+python3 Training/pairs.py "$d/english.txt" --simulate |
+    "$d/pair-features" --cold --rows |
+    python3 Training/pairs.py "$d/english.txt" --fit "$d/pair-model.txt"
+cmp Engine/context.txt "$d/pair-model.txt"
+```
+
+For evaluation, use the public motion sets in [Reading key sequences](#reading-key-sequences). Filter by the prompted word and the presence of earlier text. Keep all rejections. Sample both from the curved path generator in `contrast.py` and the fast and hesitant paths in `sequence.py`. Repeat each phrase 60 times per seed. The fresh set changes the prompts too.
+
+```sh
+mkdir -p "$d/build41"
+git archive 882e0bb Engine | tar -x -C "$d/build41"
+swiftc -O "$d"/build41/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/prior"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/current"
+python3 Benchmarks/Human/pair_context.py > "$d/context.tsv"
+python3 Benchmarks/Human/pair_context.py --seed 5340490 > "$d/repeat.tsv"
+python3 Benchmarks/Human/pair_context.py --seed 858991 --fresh > "$d/fresh.tsv"
+python3 Benchmarks/Human/modern.py > "$d/modern.tsv"
+python3 Benchmarks/Human/two_keys.py --check > "$d/paired.tsv"
+python3 Benchmarks/Human/two_keys.py --check --reverse > "$d/reverse.tsv"
+python3 Benchmarks/Human/two_keys.py --check --arcs > "$d/arcs.tsv"
+python3 Benchmarks/Human/short.py check | python3 Benchmarks/Human/two_keys.py --convert > "$d/check.tsv"
+for set in dev-motion test-motion sample unseen; do
+    awk -F '\t' 'length($1)==2 && $2!=""' "$d/$set.tsv" > "$d/pair-$set.tsv"
+done
+for set in context repeat fresh modern paired reverse arcs check pair-dev-motion pair-test-motion pair-sample pair-unseen; do
+    (cd "$d/build41" && "$d/prior" --cold --rows < "$d/$set.tsv" > "$d/old-$set.log")
+    "$d/current" --cold --rows < "$d/$set.tsv" > "$d/new-$set.log"
+    grep '^gesture correct' "$d/old-$set.log" "$d/new-$set.log"
+done
+```
+
+For the development versions of the paired and reverse sets remove `--check`. For the balanced development set substitute `short.py dev` for `short.py check`. Compare columns two and four of corresponding gesture rows for first choices and use field five for alternatives.

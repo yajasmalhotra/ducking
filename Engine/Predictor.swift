@@ -1653,6 +1653,24 @@ final class Predictor {
                 }
             }
         }
+        // A saved short spelling can already be in the base dictionary.
+        // Give it priority only when the stroke starts on the same key
+        // and finishes clearly closer to its own last letter.
+        if !personalMatches.isEmpty, !exact, learned.isEmpty, deviation < 0.6,
+           let lead = best.first, lead.text.utf8.count == 2, personal[lead.text] == nil,
+           let first = lead.text.first, let start = Layout.centers[first], a.distance(start) < 0.7,
+           let end = lead.text.last.flatMap({ Layout.centers[$0] }),
+           let index = best.indices.dropFirst().prefix(5).first(where:{ i in
+               let hit = best[i]
+               guard hit.text.utf8.count == 2, hit.text.first == first,
+                     personal[hit.text] != nil, hit.score-lead.score < 3,
+                     let last = hit.text.last.flatMap({ Layout.centers[$0] }) else { return false }
+               return b.distance(last) < 0.48 && b.distance(last)+0.2 < b.distance(end)
+           }) {
+            var hit = best.remove(at:index)
+            hit.score = lead.score-0.1
+            best.insert(hit,at:0)
+        }
         // A nearly straight swipe can look like several two-key words.
         // Compare start and lift offsets in the direction of each stroke
         // while both preceding words are still available to the ranker.
@@ -1663,7 +1681,13 @@ final class Predictor {
         #else
         let compareEnds = language?.diagonal != nil
         #endif
-        if compareEnds, preferCommon, !exact, points.count >= 5, deviation < 0.72,
+        let directStroke = points.count >= 5 && deviation < 0.72
+        #if DUCKING_TRAIN_CUE
+        let usePairContext = true
+        #else
+        let usePairContext = !prev.isEmpty && learned.isEmpty && language?.pairContext != nil
+        #endif
+        if compareEnds, preferCommon, !exact, directStroke || (usePairContext && points.count >= 4 && deviation < 0.82),
            let lead = best.first, lead.text.utf8.count == 2, personal[lead.text] == nil,
            habits?.frequent(lead.text) != true, let language {
             func endpoints(_ word:String) -> (Point,Point)? {
@@ -1672,7 +1696,8 @@ final class Predictor {
                 return (start,end)
             }
             if let (start,end) = endpoints(lead.text),
-               max(a.distance(start),b.distance(end)) > 0.40 {
+               max(a.distance(start),b.distance(end)) > (usePairContext ? 0.32 : 0.40) {
+                let useMotion = directStroke && max(a.distance(start),b.distance(end)) > 0.40
                 #if !DUCKING_TRAIN_DIAGONAL
                 let protect = Self.frequentMessages.contains(lead.text) || Self.shorthand.contains(lead.text)
                 var choice = 0, margin = 0.0
@@ -1723,9 +1748,19 @@ final class Predictor {
                     // A common phrase can resist an adjacent-key error.
                     // Require extra confidence to replace a message shortcut.
                     let advantage = original.cue-candidate.cue
-                    guard max(a.distance(first),b.distance(last)) < 1 || advantage < -2 else { continue }
+                    let motion = language.diagonal?.score(x) ?? -.infinity
+                    #if DUCKING_TRAIN_CUE
+                    guard motion.isFinite else { continue }
+                    let features = x + [motion,phrasePrefix.count < 2 ? 1.0 : 0.0]
+                    print("ends",lead.text,alt.text,features.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                    #endif
                     let threshold = (protect ? 1.6 : 1.0) + 0.20*max(0,advantage-1)
-                    let score = (language.diagonal?.score(x) ?? -.infinity)-threshold
+                    var score = useMotion && (max(a.distance(first),b.distance(last)) < 1 || advantage < -2)
+                        ? motion-threshold : -Double.infinity
+                    if usePairContext, motion.isFinite, let cues = language.pairContext {
+                        score = max(score,cues.margin(lead.text,alt.text,previous:prev,opening:phrasePrefix.count < 2,
+                            original:input,candidate:other,comparison:x,motion:motion,protected:protect))
+                    }
                     if score > margin { margin = score; choice = i }
                     #endif
                 }
@@ -3264,6 +3299,50 @@ private enum JointRanker {
     }
 }
 
+// Resolve ambiguous two-letter strokes. The opening row is specific
+// to a single preceding word. A longer phrase uses the general row
+// and the neural reading of both preceding words.
+private struct SwipePairContext: Decodable {
+    let counts: [String:[String:Int8]]
+    let choice: SwipeDecision
+
+    func margin(_ lead:String, _ other:String, previous:String, opening:Bool,
+                original:[Double], candidate:[Double], comparison:[Double],
+                motion:Double, protected:Bool) -> Double {
+        let a = original, b = candidate
+        // Respect a precise start, a plausible conversational shortcut
+        // and a word well supported by the preceding phrase.
+        let phrase = b[13]-a[13], pair = b[14]-a[14]
+        // When only the first key differs, e.g. in/on, the same lift
+        // supports both words. Only reconsider a near-tie at the start.
+        let startTolerance = lead.last == other.last ? 0.08 : 0.25
+        guard max(b[0],b[1]) < 1, b[0] < a[0]+startTolerance,
+              phrase+pair >= -1.5 || b[16] > 0.6,
+              b[19] == 0 || phrase >= -0.5 else { return -.infinity }
+        if protected {
+            // A shortcut such as "ig" should not turn into "if" just
+            // because ordinary prose is much more common in training.
+            guard max(a[0],a[1]) > 0.55, b[1] < a[1]+0.35,
+                  b[16] > 0.6 || (phrase+pair > 1 && b[1]+0.2 < a[1])
+            else { return -.infinity }
+        }
+
+        let row = (opening ? counts["^"+previous] : nil) ?? counts[previous]
+        let left = Double(row?[lead] ?? 0)*0.1, right = Double(row?[other] ?? 0)*0.1
+        // Same order as Training/pairs.py. Share the direction, drift and
+        // language measurements already computed for the motion model.
+        var x = [comparison[1],comparison[3],comparison[4],comparison[5],
+                 comparison[7],comparison[8],motion,opening ? 1.0 : 0.0]
+        x.reserveCapacity(38)
+        for f in [a,b] {
+            x += [f[0],f[1],f[2],f[3],f[9],f[10],f[13],f[14],f[16],f[17],f[19],f[20]]
+        }
+        x += [left,right,right-left,phrase,pair,b[16]-a[16]]
+        let threshold = protected ? 1.25 : (right-left > 1.5 ? 0.4 : 0.8)
+        return choice.score(x)-threshold
+    }
+}
+
 // The suffix classes and their order are shared with Training/endings.py.
 // These are spelling patterns, not a grammatical tagger. Compare a pair
 // only when both spellings are already plausible readings of this stroke.
@@ -3612,6 +3691,7 @@ private final class SwipeLanguage {
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
+        let pairContext:SwipePairContext?
         let endings:SwipeEnding?
         let sequence:[StrokeRecognizer.Parameters.Layer]?
         let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice: SwipeDecision?
@@ -3626,6 +3706,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
+    let pairContext:SwipePairContext?
     let endings:SwipeEnding?
     let sequence:KeySequence?
     let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice: SwipeDecision?
@@ -3664,6 +3745,7 @@ private final class SwipeLanguage {
         initials = p.initials
         tapContext = p.tapContext
         sequence = p.sequence.flatMap(KeySequence.init)
+        pairContext = p.pairContext
         endings = p.endings
         sequenceChoice = p.sequenceChoice
         doubles = (p.doubles ?? [:]).filter { key, pair in

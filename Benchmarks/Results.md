@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 42 · Context for two-letter swipes
+
+One ambiguous stroke now gives “what if” at the start of a sentence, “I know what it” in the middle, and “yeah ig” in a reply. A ten-unit on-device model combines the motion score, the two preceding words and counts for common two-letter continuations. It distinguishes openings from longer phrases. When the words share the same last key, the starting position has to be close for context to change the answer. Saved two-letter words get priority on a close, same-start swipe that lands clearly nearer the saved last letter. Tests repeat the stroke with different contexts, punctuation and a personal “IG”, then check a direct swipe for “if”.
+
+[Replay instructions](Human/README.md#context-for-two-letter-swipes) compare 882e0bb with Build 42. The training run produced 17,640 close contests including 1,396 correct alternatives. The model and 1,046 rows of counts add 33,169 bytes. No keyboard text leaves the device for training or prediction.
+
+| Simulation | Attempts | First, 41 → 42 | Top three, 41 → 42 | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Context development | 3,840 | 3,446 → 3,470 | 3,679 → 3,682 | 24 | 0 |
+| Same prompts, different motion | 3,840 | 3,441 → 3,455 | 3,678 → 3,678 | 17 | 3 |
+| Different prompts | 960 | 891 → 892 | 907 → 907 | 2 | 1 |
+| Modern vocabulary and controls | 5,376 | 4,649 → 4,661 | 5,045 → 5,045 | 12 | 0 |
+| Paired contexts | 3,000 | 2,743 → 2,748 | 2,899 → 2,899 | 6 | 1 |
+| Reversed contexts | 3,000 | 2,134 → 2,127 | 2,838 → 2,838 | 3 | 10 |
+| Balanced neighbors | 4,200 | 3,315 → 3,321 | 3,943 → 3,944 | 14 | 8 |
+| Arcs without context | 1,500 | 1,464 → 1,464 | 1,476 → 1,476 | 0 | 0 |
+
+Across the first two sets “ig” rose from 296 to 307 of 360 and “if” from 637 to 648 of 840. The balanced test lost two “if” first choices overall. Reversing the prompts puts genuine gestures in misleading contexts. For example, “send if” sometimes became “send it”. These comparisons informed tuning and repeat a small number of intended phrases. They include missed activations and use no personal history.
+
+The public FUTO replays only include two-letter targets with a preceding word. Development gained one first choice (6,698 → 6,699 of 7,028). Test stayed at 6,098 of 6,387. The first range sample lost one (“and on” became “and in”, 1,456 → 1,455 of 1,553). The second stayed at 1,441 of 1,575. All four top-three totals stayed the same. There is no evidence of an overall improvement on recorded prose.
+
+Swift regression checks, the Mac preview and the Revyl simulator build passed. The installed extension binary and model matched the downloaded build. Practice reopened with Ducking selected. Local release builds ran out of space, so simulator verification used the cloud Debug build. There is no new signed device build or physical iPhone latency measurement.
+
 ## Build 41 · Ambiguous swipe endings
 
 “I vibecoded” and “she vibecodes” can have almost the same final stroke. When two closely ranked words share a stem, a small on-device model now compares the path through the keys, the lift location, word frequency and the preceding word. It reuses the existing key sequence reading. A possible plural needs evidence of a final S. This prevents “some shared” from turning into “some shares” on six control swipes that failed during development.

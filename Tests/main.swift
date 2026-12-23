@@ -247,6 +247,39 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Use the same imprecise gesture in several sentences. The final key
+// lies between T, F and G (pair_context.py, default seed).
+do {
+    func readPair(_ path:[Point],_ prefix:String) -> String? {
+        let words = Typing.swipeContext(prefix)
+        return expanded.swipe(path,after:words.last ?? "",phrasePrefix:words).first
+    }
+    let middle = [
+        Point(7.93307,0.10136),Point(7.81584,0.19247),Point(7.45319,0.3946),Point(6.84675,0.57556),
+        Point(5.86247,0.67849),Point(5.17592,0.98764),Point(4.90032,1.16228)
+    ]
+    expect(readPair(middle,"What ") == "if","What if from context")
+    expect(readPair(middle,"I know what ") == "it","I know what it from context")
+    expect(readPair(middle,"Yeah ") == "ig","Yeah ig from context")
+    expect(readPair(middle,"I know. What ") == "if","I know. What if from context")
+    let reply = [
+        Point(7.15969,0.3761),Point(7.03566,0.39672),Point(6.97722,0.4464),Point(6.32317,0.66005),
+        Point(5.38689,1.00897),Point(4.83188,1.18396),Point(4.53925,1.24695),Point(4.49241,1.31261),
+        Point(4.46115,1.29572),Point(4.4442,1.39018)
+    ]
+    expect(readPair(reply,"Yeah ") == "ig","Yeah ig from context")
+    expect(readPair(reply,"Even ") == "if","Even if from context")
+    let toggle = [
+        Point(8.62341,0.42083),Point(8.43126,0.46501),Point(8.10961,0.77768),Point(7.75648,1.27252),
+        Point(7.43185,1.55647),Point(7.25616,1.63689)
+    ]
+    expect(readPair(toggle,"Turn ") == "on","Turn on from context")
+    expect(readPair(toggle,"") == "ok","ok from context")
+    expanded.setPersonal(["IG"])
+    expect(readPair(middle,"What ") == "IG","protect personal initials")
+    expect(readPair(Layout.path("if"),"What ") == "if","keep a direct swipe beside saved initials")
+    expanded.setPersonal([])
+}
 // Downsampled synthetic strokes from Human/modern.py. Repeat each
 // ambiguous gesture with the same lift and a different preceding word.
 do {
