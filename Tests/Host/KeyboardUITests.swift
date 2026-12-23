@@ -243,6 +243,7 @@ final class KeyboardUITests: XCTestCase {
 
     func testSwipeInsertion() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["--observe-insertion"]
         app.launch()
         guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
         XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
@@ -260,8 +261,11 @@ final class KeyboardUITests: XCTestCase {
             for (x,y) in letters { point(x,y).tap() }
             XCTAssertEqual((field.value as? String)?.lowercased(),"go "+word)
             // Move the caret back to the boundary after "Go" in the host.
-            field.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0.5))
-                .withOffset(CGVector(dx:31,dy:0)).tap()
+            let boundary = app.staticTexts["insertionBoundary"]
+            app.buttons["Move to first space"].tap()
+            guard boundary.waitForExistence(timeout:2) else {
+                return XCTFail("The host did not put the caret between the two words")
+            }
             point(198,684).press(forDuration:0.025,thenDragTo:point(373,684),
                 withVelocity:XCUIGestureVelocity(rawValue:780),thenHoldForDuration:0)
             let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
