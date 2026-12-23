@@ -854,6 +854,11 @@ settings.calibrate(nil)
 seeded.apply(settings)
 let neutral = try JSONDecoder().decode(TouchProfile.self,from:prefs.data(forKey:touchKey)!)
 expect(neutral.center("q",fast:true) == Layout.centers["q"],"clear profile")
+expect(SentenceReview.questionPunctuation("Hi how are you",dictionary:[]) == "Hi, how are you?","local question review")
+expect(SentenceReview.questionPunctuation("Can you call NASA",dictionary:[]) == "Can you call NASA?","question preserves acronym")
+for source in ["Hi, how are you?", "where we went", "Hi there", "We are going home", "Do it now"] {
+    expect(SentenceReview.questionPunctuation(source,dictionary:[]) == nil,"no speculative punctuation "+source)
+}
 expect(SentenceReview.snippet("Done. idk wrold!  ") == "idk wrold!","sentence boundary")
 expect(SentenceReview.snippet("mail@host.com") == nil,"exclude addresses")
 expect(SentenceReview.checked("idk world",source:"idk wrold",dictionary:[]) == "idk world","small review edit")

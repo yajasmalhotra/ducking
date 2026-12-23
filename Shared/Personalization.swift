@@ -23,6 +23,30 @@ struct Personalization: View {
         guard Preferences.clean(entry) != nil else { return }
         if update({ $0.add(entry) }) { entry = "" }
     }
+    private var delayControls: some View {
+        HStack(spacing:8) {
+            Text("\(settings.deleteDelay) ms").monospacedDigit().foregroundStyle(.secondary)
+                .fixedSize()
+            HStack(spacing:0) {
+                delayButton(-25)
+                Divider().frame(height:22)
+                delayButton(25)
+            }
+            .background(.quaternary,in:Capsule())
+        }
+        .fixedSize()
+    }
+    private func delayButton(_ change:Int) -> some View {
+        Button { update { $0.deleteDelay += change } } label: {
+            Image(systemName:change < 0 ? "minus" : "plus")
+                .font(.system(size:16,weight:.medium)).frame(width:48,height:44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!Preferences.delayRange.contains(settings.deleteDelay+change))
+        .accessibilityLabel(change < 0 ? "Decrease delete delay" : "Increase delete delay")
+        .accessibilityValue("\(settings.deleteDelay) milliseconds")
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -47,11 +71,17 @@ struct Personalization: View {
                             Text(mode.rawValue.capitalized).tag(mode)
                         }
                     }
-                    Stepper(value:binding(\.deleteDelay),in:Preferences.delayRange,step:25) {
+                    .frame(minHeight:44)
+                    .contentShape(Rectangle())
+                    ViewThatFits(in:.horizontal) {
                         HStack {
-                            Text("Delete delay")
+                            Text("Delete delay").fixedSize()
                             Spacer()
-                            Text("\(settings.deleteDelay) ms").monospacedDigit().foregroundStyle(.secondary)
+                            delayControls
+                        }
+                        VStack(alignment:.leading) {
+                            Text("Delete delay")
+                            delayControls
                         }
                     }
                 } header: {
@@ -114,7 +144,7 @@ struct Personalization: View {
                 }
             }
             .navigationTitle("Personalize")
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button { dismiss() } label: { Text("Done").frame(minWidth:44,minHeight:44) } } }
             .sheet(isPresented:$calibrating) {
                 CalibrationView(settings:settings) { profile in
                     calibrating = false

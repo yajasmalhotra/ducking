@@ -22,7 +22,7 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 - Open **Personalize keyboard** in Ducking, or **Options → Personalize keyboard** in the Mac preview. Toggle previews, double-space periods and iPhone haptics. Add a personal word to protect it from automatic changes. Tap a suggestion to use its saved casing. Swipe indexing supports words of two or more English letters.
 - Tap **Calibrate touch** and type the highlighted letters without spaces. Cancel to keep the old profile or apply to replace it. The keyboard reads the new profile on its next appearance, once per calibration, so subsequent learning survives reopening. Clearing calibration also resets the adaptive profile.
 - Saved words and the initial calibration are stored locally in the shared App Group. The extension reads those settings without Full Access. Full Access is optional and can be tried if the system suppresses haptic feedback. It also grants network and shared-container write capabilities, as described in [Apple’s keyboard documentation](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard). Ducking has no network client.
-- On supported devices with [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) available, tap the wand to review the last sentence, up to 90 characters. Scroll the proposed text and tap the checkmark to apply it or the X to dismiss. Typing or moving the cursor cancels review. Large changes and changes to protected words, acronyms or numbers are discarded. The model can make mistakes. Ordinary typing and swipe never wait for generation.
+- On supported devices with [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) available, tap the wand to review the last sentence, up to 90 characters. Scroll the proposed text and tap the checkmark to apply it or the X to dismiss. Typing or moving the cursor cancels review. Large changes and changes to protected words, acronyms or numbers are discarded. If generation fails, Ducking can still offer punctuation for simple direct questions without changing any words. The model can make mistakes. Ordinary typing and swipe never wait for generation.
 
 ## Touch learning and corrections
 
@@ -71,6 +71,12 @@ Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War 
 ## Reproducible checks
 
 Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand, sentence repair, undo and touch benchmarks. See [the benchmark report](Benchmarks/Results.md) for baseline reproduction, interpretation and limitations.
+
+## Revyl iPhone setup
+
+With the Revyl CLI signed in and an iOS simulator build configured, run `python3 scripts/revyl-ready.py` to start an English-language cloud simulator. Pass `--build-version-id` to pin a build or `--session-id` to prepare a fresh simulator you already started. The helper enables Ducking in Settings without granting Full Access, focuses Practice, selects Ducking by name and checks for the keyboard. It prints the viewer link and the command to release the simulator. Stop it when finished to conserve minutes.
+
+The helper runs after iOS boots. Starting a bare Revyl session directly skips it. Use real key taps and drags to test keyboard behavior. Direct text injection can bypass the extension’s text context.
 
 ## Product test
 

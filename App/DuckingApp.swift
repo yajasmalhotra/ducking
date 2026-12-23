@@ -6,14 +6,21 @@ import SwiftUI
     @State private var showingSettings = false
     @State private var shared = false
     @State private var draft = ""
+    @FocusState private var practicing: Bool
     var body: some Scene {
         WindowGroup {
             NavigationStack {
                 List {
-                    Section("Add the keyboard") {
-                        Text("1. Open Settings → General → Keyboard → Keyboards.")
-                        Text("2. Tap Add New Keyboard and choose Ducking.")
-                        Text("3. Tap the field below. Hold the globe key and select Ducking.")
+                    Section {
+                        TextField("Try swiping hello world",text:$draft,axis:.vertical)
+                            .lineLimit(3...6)
+                            .focused($practicing)
+                            .accessibilityIdentifier("ducking.practice")
+                        Button("Clear sample") { draft = "" }.disabled(draft.isEmpty)
+                    } header: {
+                        Text("Practice")
+                    } footer: {
+                        Text("Slide on Space to move the cursor. Hold Delete to erase faster, or drag it left for whole words. Tap Undo to restore a correction.")
                     }
                     Section {
                         Button { showingSettings = true } label: {
@@ -22,18 +29,14 @@ import SwiftUI
                     } footer: {
                         Text("Add your words, calibrate touch, and adjust haptics and previews.")
                     }
+                    Section("Add the keyboard") {
+                        Text("1. Open Settings → General → Keyboard → Keyboards.")
+                        Text("2. Tap Add New Keyboard and choose Ducking.")
+                        Text("3. Tap Practice above. Hold the globe key and select Ducking.")
+                    }
                     Section("Dictate in any supported field") {
                         Label("Tap the iPhone microphone below the keys to dictate where you’re typing.",systemImage:"mic.fill")
                         Text("If the microphone is missing, check Settings → General → Keyboard → Enable Dictation. iOS controls availability.")
-                    }
-                    Section {
-                        TextField("Try swiping hello world",text:$draft,axis:.vertical)
-                            .lineLimit(3...6)
-                        Button("Clear sample") { draft = "" }.disabled(draft.isEmpty)
-                    } header: {
-                        Text("Practice")
-                    } footer: {
-                        Text("Hold Space and slide to move the cursor. Drag Delete left to erase words. Hold a letter for accents and symbols. Tap Undo to restore a correction. Hold 123 to reset learning.")
                     }
                     Section {
                         TextField("Speak or type a message",text:$speech.text,axis:.vertical)
@@ -81,7 +84,18 @@ import SwiftUI
                         Link("FrequencyWords by Hermit Dave • English 2018",destination:URL(string:"https://github.com/hermitdave/FrequencyWords")!)
                         Link("Filtered and sorted list • CC BY-SA 4.0",destination:URL(string:"https://creativecommons.org/licenses/by-sa/4.0/")!)
                     }
-                }.navigationTitle("Ducking")
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .navigationTitle("Ducking")
+                .toolbar {
+                    if practicing {
+                        ToolbarItem(placement:.topBarTrailing) {
+                            Button { practicing = false } label: {
+                                Label("Dismiss keyboard",systemImage:"keyboard.chevron.compact.down")
+                            }
+                        }
+                    }
+                }
             }
             .sheet(isPresented:$showingSettings) { Personalization() }
             .onChange(of:scene,initial:true) { _, phase in

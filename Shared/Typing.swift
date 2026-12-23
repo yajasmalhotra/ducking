@@ -639,8 +639,14 @@ final class Typing: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.reviewing = false
             guard self.snapshot == before, self.context() == before, self.canReview else { return }
-            guard let answer else { self.reviewError = true; return }
-            self.review = SentenceReview.checked(answer,source:source,dictionary:Set(self.personal.keys)) ?? ""
+            let dictionary = Set(self.personal.keys)
+            if let answer {
+                self.review = SentenceReview.checked(answer,source:source,dictionary:dictionary) ?? ""
+            } else if let local = SentenceReview.questionPunctuation(source,dictionary:dictionary) {
+                self.review = local
+            } else {
+                self.reviewError = true
+            }
         }
     }
     func acceptReview() {
