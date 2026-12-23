@@ -3212,7 +3212,7 @@ final class Predictor {
     // Reuse the three-key index. Only the first three positions can
     // require a different bucket, even when a much later tap is wrong.
     private func nearbyCompletions(_ input:[UInt8], visit:(String,Double,Double)->Void) {
-        let a = Int(input[0]-97), b = Int(input[1]-97), c = Int(input[2]-97), d = Int(input[3]-97)
+        let a = Int(input[0]-97), b = Int(input[1]-97), c = Int(input[2]-97)
         var seen = Set<Int>()
         func scan(_ x:Int,_ y:Int,_ z:Int) {
             let key = 26+26*26+(x*26+y)*26+z
@@ -3225,13 +3225,113 @@ final class Predictor {
         scan(a,b,c)
         scan(b,a,c)
         scan(a,c,b)
-        scan(a,b,d)
-        if a == b { scan(a,c,d) }
+        if input.count >= 4 {
+            let d = Int(input[3]-97)
+            scan(a,b,d)
+            if a == b { scan(a,c,d) }
+        }
         for k in 0..<26 {
             scan(a,k,b)
             scan(a,b,k)
             if Self.keys[k].distance(Self.keys[b]) < 1.3 { scan(a,k,c) }
         }
+    }
+
+    // A partial match can have a missing letter even when the literal
+    // is a word ("good mon"). Keep both the literal and the first
+    // candidate. Compare longer continuations only for the last slot.
+    private func finish(_ s:String, previous:String, language:SwipeLanguage,
+                        state:[Float]?, cues:[String:Double], choices:[String]) -> [String] {
+        let n = s.utf8.count
+        guard (3...12).contains(n), !previous.isEmpty, !Self.shorthand.contains(s),
+              terms[s] == nil, personal[s] == nil, s.utf8.allSatisfy({ (97...122).contains($0) }),
+              let first = choices.first else { return choices }
+        let second = choices.count > 1 ? choices[1] : ""
+        let pair = pairs[previous]
+        #if !DUCKING_TRAIN_COMPLETION
+        guard let decision = language.finish else { return choices }
+        let direct = second.hasPrefix(s)
+        let supported = (cues[second] ?? 0) >= 0.6 || (pair?[second] ?? 0) > 2
+        guard !supported, !Self.shorthand.contains(second), personal[second] == nil else { return choices }
+        #endif
+        let input = Array(s.utf8)
+        func evidence(_ word:String) -> [Double] {
+            let slip = Self.prefixSlip(input,word)
+            let rank = recognized[word].map { log(50000/Double(Int($0)+1)) } ?? 0
+            let context = state.map { language.lift(word,after:$0) } ?? 0
+            let cue = cues[word] ?? 0
+            let length = Double(word.utf8.count-n)
+            let shape:[Double] = [length, word.hasPrefix(s) ? 1:0, slip == 1.45 ? 1:0,
+                                  slip == 0.65 ? 1:0, slip == 0.45 ? 1:0, slip == 1.1 ? 1:0]
+            return shape + [rank, context, language.classLift(word,after:previous),
+                            pair?[word] ?? 0, cue, known.contains(word) ? 1:0,
+                            common.contains(word) ? 1:0, language.candidates[word] != nil ? 1:0]
+        }
+        var pool = [(word:String,score:Double)]()
+        func consider(_ word:String,_ prior:Double,_ slip:Double) {
+            guard word != first, word != second, word.utf8.count > n,
+                  !Self.fragments.contains(word), !Self.deliberateOnly.contains(word),
+                  word.utf8.allSatisfy({ (97...122).contains($0) }) else { return }
+            let cue = cues[word] ?? 0
+            guard cue > 0 || recognized[word] != nil || known.contains(word) || terms[word] != nil else { return }
+            let score = prior + 8*cue - 0.3*Double(word.utf8.count-n) - slip
+            pool.append((word,score))
+        }
+        for (word,cue) in cues where cue >= 0.5 {
+            if let slip = Self.prefixSlip(input,word) { consider(word,6,slip) }
+        }
+        // Include literal continuations in training and at inference.
+        // A spelling that matches every key may still be a better fit
+        // for the sentence than either of the two most frequent words.
+        if let bucket = Self.prefixBucket(s,3) {
+            for item in completionsByStart[bucket] where item.frequency >= 2 {
+                let word = strokes[Int(item.bucket)][Int(item.index)].text
+                if n == 3 || word.hasPrefix(s) { consider(word,Double(item.frequency),0) }
+            }
+        }
+        nearbyCompletions(input) { word,prior,slip in
+            if (cues[word] ?? 0) < 0.5 { consider(word,prior,slip) }
+        }
+        guard !pool.isEmpty else { return choices }
+        if pool.count > 8 {
+            pool.sort { $0.score == $1.score ? $0.word < $1.word : $0.score > $1.score }
+        }
+        let base = evidence(second)
+        let hints:[Double] = [Double(n), recognizes(s) ? 1:0, spoken[s] ?? 0,
+                              first.hasPrefix(s) ? 1:0, second.isEmpty ? 1:0]
+        var winner = second, margin = 0.0
+        for item in pool.prefix(8) {
+            let candidate = evidence(item.word)
+            let features = hints + base + candidate + zip(candidate,base).map(-)
+            #if DUCKING_TRAIN_COMPLETION
+            print(first,second,item.word,features.map { String(Int(($0*1000).rounded())) }.joined(separator:","),separator:"\t")
+            #else
+            // A phrase cue can rescue a dropped letter even in an
+            // otherwise valid prefix. Require more evidence when the
+            // alternative would displace an exact continuation.
+            let cue = cues[item.word] ?? 0
+            let literal = item.word.hasPrefix(s)
+            if direct && n >= 4 && !literal { continue }
+            let classLift = candidate[8]
+            let paired = (pair?[item.word] ?? 0) >= 3.5 && classLift > 1.2
+            let phrase = cue >= 0.85 || paired
+            // Don't spend both slots on the same word and its plural
+            // without support for that number in the surrounding text.
+            if item.word == first+"s" || item.word == second+"s" {
+                if !phrase && classLift < 1 && (pair?[item.word] ?? 0) < 1 { continue }
+            }
+            let cutoff:Double
+            if phrase { cutoff = -1.25 }
+            else if direct { cutoff = literal ? 0.95 : 2.1 }
+            else { cutoff = 0.35 }
+            let score = decision.score(features) - cutoff
+            if score > margin || (score == margin && winner != second && item.word < winner) {
+                winner = item.word
+                margin = score
+            }
+            #endif
+        }
+        return winner == second ? choices : [first,winner]
     }
 
     // A word predicted before the first key should stay available as
@@ -3315,7 +3415,17 @@ final class Predictor {
                 best = kept+best.prefix(2-kept.count)
             }
         }
-        return best.map { $0.text }
+        let original = best.map { $0.text }
+        guard count >= 3 && !prev.isEmpty else { return original }
+        var choices = original
+        if choices.count < 2 {
+            for w in repairs where w.text != s && !choices.contains(w.text) {
+                choices.append(w.text)
+                if choices.count == 2 { break }
+            }
+        }
+        let revised = finish(s,previous:prev,language:language,state:state,cues:chat,choices:choices)
+        return revised == choices ? original : revised
     }
 
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = []) -> [String] {
@@ -4615,7 +4725,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -4631,7 +4741,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -4676,6 +4786,7 @@ private final class SwipeLanguage {
         search = p.search
         anchors = p.anchors
         reread = p.reread
+        finish = p.finish
         fluency = p.fluency
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)

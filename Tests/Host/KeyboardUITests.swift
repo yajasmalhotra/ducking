@@ -87,6 +87,19 @@ final class KeyboardUITests: XCTestCase {
         add(partial)
         point(220,634).tap()
         check("vibe coding")
+        // Omit the R of morning. Accept the contextual continuation
+        // from the right slot while the quoted input remains intact.
+        for (x,y) in [(220.0,740.0),(373,684),(373,684),(133,740),(222,852),
+                      (350,797),(373,684),(308,797)] {
+            point(x,y).tap()
+        }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"good mon")
+        let omission = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        omission.name = "Morning after a missing R"
+        omission.lifetime = .keepAlways
+        add(omission)
+        point(340,634).tap()
+        check("good morning")
         // An uninterrupted T to O stroke should stay "to" even though
         // it passes Y and the dictionary also admits "typo".
         drag(198,684,373,684,840)

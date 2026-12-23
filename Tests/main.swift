@@ -571,6 +571,27 @@ do {
         typing.choose(word)
         expect(text == prefix+word+" ","accept "+word+" after "+partial)
     }
+    // The same three taps admit different longer words. Keep the
+    // first suggestion and make the contextual choice tap-to-accept.
+    for (prefix,fragment,leading,word) in [
+        ("good ","mon","money","morning"),("semantic ","ser","service","search"),
+        ("context ","wid","wide","window"),("catch a ","tri","tried","train"),
+        ("has been ","knw","knew","known"),("he ","knw","knew","knows")
+    ] {
+        _ = typeLine(fragment,prefix:prefix)
+        expect(typing.displayedOptions == [fragment,leading,word],"finish "+text+" "+String(describing:typing.displayedOptions))
+        expect(text == prefix+fragment,"leave a possible missing letter uncommitted")
+        typing.choose(word)
+        expect(text == prefix+word+" ","accept contextual completion "+word)
+    }
+    _ = typeLine("subu",prefix:"in the ")
+    expect(typing.displayedOptions.contains("suburb"),"keep four matching taps ahead of subject")
+    _ = typeLine("mon",prefix:"save ")
+    expect(!typing.displayedOptions.contains("morning"),"avoid unrelated morning suggestion")
+    _ = typeLine("mon",prefix:"good. ")
+    expect(!typing.displayedOptions.contains("morning"),"do not cross a sentence boundary to finish mon")
+    _ = typeLine("MON",prefix:"good ")
+    expect(typing.displayedOptions == ["MON"],"keep uppercase input protected from completion")
     _ = typeLine("cdoi",prefix:"vibe ")
     expect(typing.highlightedOption == "coding","highlight a contextual repair")
     typing.tap(" ")

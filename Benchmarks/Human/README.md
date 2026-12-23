@@ -1295,3 +1295,40 @@ paste "$d/idioms.tsv" "$d/swipe-rows" | awk -F '\t' 'NF>12 {n[$7]++; hits[$7]+=(
 ```
 
 To reproduce the baseline, use the same runners with the Engine and Shared sources from d349d28. Run the binaries from that checkout so they read its vocabulary and models.
+
+## Ranking continuations after a missed key
+
+Use Python 3.10+, NumPy, Xcode, `english.txt` from [word context](#regenerate-the-word-context-network-and-swipe-vocabulary) and the [public replay](#public-qwerty-replay) TSVs. Train only on public CC0 sentences. The generator varies prefix lengths and positions and includes clean input, a dropped key, a duplicate, a neighboring tap or a swap. The extractor prints the intended word for the offline trainer. It gives the predictor only the two previous words and typed fragment.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+repo="$PWD"
+mkdir -p "$d/old" "$d/new"
+git archive e645de6 Engine Shared | tar -x -C "$d/old"
+cp -R Engine Shared "$d/new/"
+swiftc -O -D DUCKING_TRAIN_COMPLETION Engine/*.swift Training/CompletionFeatures.swift -o "$d/collect"
+python3 Training/finish.py --simulate "$d/english.txt" > "$d/finish.tsv"
+(cd "$d/old" && "$d/collect" < "$d/finish.tsv" > "$d/finish.features")
+python3 Training/finish.py --features "$d/finish.features" --output "$d/new/Engine/context.txt"
+```
+
+The 47 features consist of five input and ranking signals, 14 measurements per candidate and 14 differences. They include the kind of slip, frequency, pair evidence, class association and neural language score. The small decision network compares up to eight longer completions with the second suggestion. A higher threshold protects matching prefixes. The leading choice and the literal stay in place.
+
+```sh
+for v in old new; do
+    (cd "$d/$v" && swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift \
+      "$repo/Benchmarks/Human/Completions.swift" -o "$d/$v/strip")
+done
+for split in dev test; do
+    for flag in '' '--varied'; do
+        python3 Benchmarks/Human/completions.py --prompts "$d/$split.tsv" $flag > "$d/fragments"
+        for v in old new; do
+            (cd "$d/$v" && ./strip < "$d/fragments" > "$d/$v/results")
+        done
+        python3 Benchmarks/Human/completions.py --prompts "$d/$split.tsv" $flag \
+            --baseline "$d/old/results" --score "$d/new/results"
+    done
+done
+```
+
+The default test is unchanged from [Build 50](#finishing-a-word-after-a-typing-mistake). The varied test gives each word a random prefix length and drops a random interior key, with an equal number of correct taps in the control. Training and testing use different sources.

@@ -1,6 +1,8 @@
 """Generate simulated typing mistakes or score the visible prediction strip."""
 import argparse
 from collections import Counter
+from contextlib import ExitStack
+from random import Random
 
 examples = {
     "conversation": (
@@ -27,9 +29,18 @@ neighbor = {c: row[(i + 1) if i + 1 < len(row) else i - 1]
             for row in ("qwertyuiop", "asdfghjkl", "zxcvbnm") for i, c in enumerate(row)}
 
 
-def cases(phrases):
+def cases(phrases, varied=False):
+    rng = Random(357719)
     for group, prefix, word in phrases:
         if not prefix or not word.isascii() or not word.isalpha() or len(word) < 5:
+            continue
+        if varied:
+            # Pair a dropped key with the *same number of clean taps*.
+            # Exercise the first interior tap through the penultimate one.
+            length = rng.randint(3, min(8, len(word) - 2))
+            pos = rng.randrange(1, length)
+            yield group, prefix, word, "clean", word[:length]
+            yield group, prefix, word, "skip", word[:pos] + word[pos+1:length+1]
             continue
         n = min(len(word) - 1, max(4, len(word) * 2 // 3))
         stem = word[:n]
@@ -59,19 +70,33 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prompts", help="TSV from the public swipe replay, words only")
     parser.add_argument("--score", help="output from Completions.swift")
+    parser.add_argument("--baseline", help="compare --score against an earlier run")
+    parser.add_argument("--varied", action="store_true", help="vary prefix length and missing key")
     args = parser.parse_args()
-    samples = cases(prompts(args.prompts))
+    if args.baseline and not args.score:
+        parser.error("--baseline requires --score")
+    samples = cases(prompts(args.prompts), varied=args.varied)
     if not args.score:
         for _, prefix, _, _, fragment in samples:
             print(prefix, fragment, sep="\t")
     else:
         counts = Counter()
-        with open(args.score) as rows:
-            for (group, _, word, kind, fragment), row in zip(samples, rows, strict=True):
-                offered = row.lower().rstrip("\n").split("\t")
-                assert offered[0] in ("", fragment)
+        with ExitStack() as files:
+            inputs = [files.enter_context(open(path)) for path in (args.score, args.baseline) if path]
+            for (group, _, word, kind, fragment), *rows in zip(samples, *inputs, strict=True):
+                options = [row.lower().rstrip("\n").split("\t") for row in rows]
+                assert all(row[0] in ("", fragment) for row in options)
+                hit = word in options[0][1:]
                 key = group, kind
                 counts[key, "n"] += 1
-                counts[key, "hit"] += word in offered[1:]
+                counts[key, "hit"] += hit
+                if args.baseline:
+                    old = word in options[1][1:]
+                    counts[key, "before"] += old
+                    counts[key, "gain"] += hit and not old
+                    counts[key, "loss"] += old and not hit
+                    counts[key, "firstChanged"] += options[0][1:2] != options[1][1:2]
         for key in sorted({k for k, _ in counts}):
-            print(*key, counts[key, "hit"], "/", counts[key, "n"])
+            metrics = ("before", "gain", "loss", "firstChanged") if args.baseline else ()
+            print(*key, counts[key, "hit"], "/", counts[key, "n"],
+                  *(f"{m}={counts[key, m]}" for m in metrics))

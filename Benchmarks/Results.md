@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 51 · Context after a missed letter
+
+Typing “good mon” keeps “mon” and “money” visible, and now offers **morning** in the last slot. Try the same three taps after “save”. The new model can also offer **knows** after “he knw” and **known** after “has been knw”. It runs on the device and does not change what Space accepts.
+
+[Replay and training steps](Human/README.md#ranking-continuations-after-a-missed-key) compare Build 50 (e645de6) and 51. We simulated typing errors in the public [FUTO swipe-1 prompts](https://huggingface.co/datasets/futo-org/swipe.futo.org). A success means the target was available next to the literal, with up to two correct preceding words. The first suggestion stayed unchanged across both tests. We have used these sentences repeatedly for development. These results do not measure physical typing or suggestion acceptance.
+
+| Test split | Examples | Visible in 50 | Visible in 51 | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Missed key | 21,290 | 2,322 | 4,714 | 2,451 | 59 |
+| Neighboring key | 21,290 | 7,545 | 9,421 | 2,112 | 236 |
+| Swapped letters | 20,280 | 8,926 | 10,916 | 2,243 | 253 |
+| Repeated key | 21,290 | 11,984 | 12,404 | 619 | 199 |
+| All simulated slips | 84,150 | 30,777 (36.57%) | 37,455 (44.51%) | 7,425 | 747 |
+| Clean prefixes | 21,290 | 15,077 | 15,429 | 438 | 86 |
+
+On a second replay of the same prompts, we varied the number of taps and the position of the omitted key. With equal numbers of taps for each matched pair, missed-key recovery rose from 4,383 to 7,253 of 21,290. Clean prefixes improved from 11,034 to 11,473. Some plausible endings still compete. “Is the curren” lost “currently” to “currency”. On development prompts, the original slip test improved from 33,077 to 40,560 of 90,104.
+
+The 12-unit decision network used 63,975 comparisons from 85,000 simulated public English examples. It adds 12,579 bytes to the existing model. In three runs per build on this Mac using the same 9,586 refreshes as in Build 50, median prediction refresh rose from 0.075 to 0.104 ms. The median 95th percentile rose from 0.149 to 0.199 ms. These timings exclude drawing, host callbacks and haptics.
+
+The recorded swipe test returned the same choices for all 48,401 gestures, including 43,026 correct first choices and 44,709 correct top-three results. All outputs on the 2,048 recent vocabulary and control swipes and 4,096 quick swipes also matched Build 50. The Swift regressions passed, including 255 texting terms.
+
+The independent simulator host passed all 27 checks. The keyboard left “Good mon” untouched until the right suggestion was tapped, then produced “Good morning”. The middle slot still highlights “money” in this example. The release simulator, signed iPhone app and Mac preview built successfully. Physical iPhone behavior remains unverified.
+
 ## Build 50 · Completing unfinished words after a slip
 
 Type “vibe cdoi” to see **coding** or “parallel suabge” to see **subagents**. The keyboard keeps the literal and uses the existing local language model to rank continuations. You choose whether to finish the word. No new model weights or typing history are required.
