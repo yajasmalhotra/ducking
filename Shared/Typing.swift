@@ -69,9 +69,12 @@ final class Typing: ObservableObject {
     private var phrase: (label:String, original:String, separator:String)?
     private var strokeWinner: String?
     private var swipeMemoryKey: String?
+    private var swipePrefix: [String]?
     private struct SwipeRetry {
         let path:[Point]
         let rejected:String
+        let key:String
+        let words:[String]?
         let prefix:String
         var remaining:String
     }
@@ -182,6 +185,7 @@ final class Typing: ObservableObject {
         recent = []
         strokeWinner = nil
         swipeMemoryKey = nil
+        swipePrefix = nil
         swipeRetry = nil
     }
     private func tokens(_ text: String) -> (String,String) {
@@ -463,7 +467,7 @@ final class Typing: ObservableObject {
         var retry = before == snapshot ? swipeRetry : nil
         if committed, before == snapshot, before.hasSuffix(replacing),
            let rejected = strokeWinner, lastPath.count == 24, learnsSwipes, canReplace() {
-            retry = SwipeRetry(path:lastPath,rejected:rejected,
+            retry = SwipeRetry(path:lastPath,rejected:rejected,key:swipeMemoryKey ?? rejected,words:swipePrefix,
                                prefix:String(before.dropLast(replacing.count).suffix(32)),remaining:replacing)
         }
         resetWord()
@@ -501,7 +505,11 @@ final class Typing: ObservableObject {
         // Deleting a word to start an unrelated thought is not a correction.
         let error = zip(retry.path,target).reduce(0.0) { $0+$1.0.distance($1.1) }
         guard error/24 < 1.25 else { return }
-        memory.teachSwipe(retry.path,from:retry.rejected,to:word)
+        if Self.sameGesture(retry.rejected,word) {
+            memory.rememberSwipe(retry.key,as:word,prefix:retry.words)
+        } else {
+            memory.teachSwipe(retry.path,from:retry.rejected,to:word,prefix:retry.words)
+        }
     }
     // Use the same boundary for the one- and two-word language models.
     // A previous sentence must not bias the first stroke of the next one.
@@ -514,14 +522,26 @@ final class Typing: ObservableObject {
         }
     }
 
+    // Associate feedback only with words Ducking entered in this session.
+    // Host text can inform a prediction without becoming a training example.
+    private func authoredPrefix(_ text:String,context:[String]) -> [String]? {
+        guard learnsSwipes, text == snapshot else { return nil }
+        guard !context.isEmpty else { return [] }
+        let recent = committed ? recentSwipes.suffix(2).compactMap { $0.first } : tappedPrefix
+        guard !recent.isEmpty, text.hasSuffix(recent.joined(separator:" ")+" ") else { return nil }
+        let normalized = recent.map(Self.normalized)
+        guard context.suffix(normalized.count).elementsEqual(normalized) else { return nil }
+        return normalized
+    }
     func swipe(_ points: [Point], fallback: String) {
         lastSpace = -.infinity
-        resetWord()
         let text = context() ?? ""
         cancelReview()
         if text != snapshot || !predictions || !committed { recentSwipes.removeAll() }
         var close = 1
         let prefix = predictions && !field.literal ? Self.swipeContext(text) : []
+        let authored = authoredPrefix(text,context:prefix)
+        resetWord()
         let prev = prefix.last ?? ""
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
         guard let matches = model?.swipe(adjusted,after:prev,memory:learnsSwipes ? memory : nil,
@@ -534,10 +554,11 @@ final class Typing: ObservableObject {
         var candidates = matches.map { format($0,upper:shift) }
         if learnsSwipes {
             let key = matches[0]
-            if let preferred = memory.preferredSwipe(key,among:matches) {
+            if let preferred = memory.preferredSwipe(key,among:matches,prefix:prefix) {
                 candidates.swapAt(0,preferred)
             }
             swipeMemoryKey = key
+            swipePrefix = authored
             strokeWinner = candidates[0]
         }
         repair = nil
@@ -640,9 +661,9 @@ final class Typing: ObservableObject {
         if committed, learnsSwipes, let key = swipeMemoryKey,
            let winner = strokeWinner, winner != word, options.contains(word), !word.contains(" ") {
             if Self.sameGesture(key,word) {
-                memory.remember("swipe:"+key,word)
+                memory.rememberSwipe(key,as:word,prefix:swipePrefix)
             } else {
-                memory.teachSwipe(lastPath,from:winner,to:word)
+                memory.teachSwipe(lastPath,from:winner,to:word,prefix:swipePrefix)
             }
         }
         if suffix == typed && !committed {

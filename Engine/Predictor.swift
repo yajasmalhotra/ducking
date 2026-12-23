@@ -497,7 +497,12 @@ final class Predictor {
         let length = zip(trail,trail.dropFirst()).reduce(0.0) { $0 + $1.0.distance($1.1) }
         let detail = min(1,max(0,(length-9)/9))
         let shortlist = 18
-        let hasHistory = habits?.hasHistory == true || memory?.hasSwipeExamples == true
+        let learned = memory?.matchingSwipes(trail,prefix:phrasePrefix) ?? [:]
+        let hasHistory = habits?.hasHistory == true || !learned.isEmpty
+        func match(_ word:String) -> EditMemory.SwipeMatch? {
+            guard !learned.isEmpty, let memory else { return nil }
+            return learned[memory.swipeID(word)]
+        }
         typealias Match = (text:String,score:Double,prior:Double)
         var best = [Match](), restrictedMatches = [Match]()
         func ordered(_ lhs:Match,_ rhs:Match) -> Bool {
@@ -580,7 +585,7 @@ final class Predictor {
         for (bucket,endpoints) in nearby {
             // Supplementary words cannot have normal tap history unless
             // the user adds them. Skip the entire tail for short paths.
-            let baseOnly = preferCommon && personal.isEmpty && memory?.hasSwipeExamples != true &&
+            let baseOnly = preferCommon && personal.isEmpty && learned.isEmpty &&
                 (length <= 5 || endpoints >= 1.68)
             let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
             let count = baseOnly ? baseCounts[bucket] : candidates.count
@@ -633,7 +638,7 @@ final class Predictor {
         if !restrictedMatches.isEmpty {
             for hit in restrictedMatches {
                 if best.count == shortlist && hit.score > best[shortlist-1].score { break }
-                if (habits?.bonus(hit.text,after:[]) ?? 0) > 0 || (memory?.swipeBoost(hit.text,trail:trail) ?? 0) > 0 {
+                if (habits?.bonus(hit.text,after:[]) ?? 0) > 0 || match(hit.text) != nil {
                     offer(hit,to:&best)
                 }
             }
@@ -671,8 +676,7 @@ final class Predictor {
             if fit < 0.12 { exact = true }
             let informal = Self.shorthand.contains(best[i].text) ? 0.07 : 0
             let word = best[i].text
-            let learned = memory?.swipeBoost(word,trail:trail) ?? 0
-            if learned > 0 || personal[word] != nil { personalMatches.insert(i) }
+            if personal[word] != nil { personalMatches.insert(i) }
             let everyday = preferCommon ? everydayBonus(word) * min(1,fit*2) * (1-0.75*short) : 0
             var cost = (0.22+short*0.15)*best[i].score + fit
             // Repeated letters share the same path ("bf" and "bff").
@@ -709,7 +713,7 @@ final class Predictor {
             let prior = chat[word,default:0] * (1.03-0.68*detail)
             let repeatBias = preferredDoubles.contains(word)
                 ? 0.22 * min(1,fit*2) * max(0,min(1,(0.86-a.distance(keys[0]))/0.5)) : 0
-            best[i].score = cost - frequency - evidence - informal - everyday - learned
+            best[i].score = cost - frequency - evidence - informal - everyday
             let commonBoost = keys.count <= 2 ? best[i].prior*0.037*uncertainty : max(0,best[i].prior-7)*0.08*uncertainty
             boosts.append(prior + (previous.isEmpty && keys.count > 2 ? 0 : commonBoost) + repeatBias)
         }
@@ -833,6 +837,28 @@ final class Predictor {
             }
             best.sort(by:ordered)
         }
+        // Apply feedback after ordinary ranking. A near replay of a
+        // corrected choice can reverse that exact decision. Keep a clean
+        // swipe for the original word, and never promote distant paths.
+        if !learned.isEmpty, !exact, let lead = best.first, let memory {
+            let winner = memory.swipeID(lead.text)
+            // Prefer the new gesture when it follows the winning word's
+            // keys more closely than a coarse match to an old example.
+            let template = Self.sample(Layout.path(lead.text))
+            let error = zip(template,trail).reduce(0.0) { $0 + $1.0.distance($1.1) }/24
+            let uncertainty = min(1,max(0,(error-0.24)/0.26))
+            for i in best.indices {
+                guard let signal = match(best[i].text) else { continue }
+                let gap = best[i].score-lead.score
+                if signal.precise, signal.rejected == winner, i < 3 {
+                    best[i].score -= max(signal.boost,gap+0.35)
+                } else if gap < 2.4 {
+                    let weight = signal.precise ? 1.0 : uncertainty
+                    best[i].score -= weight*signal.boost
+                }
+            }
+            best.sort(by:ordered)
+        }
         // Technical initialisms can be valid targets but poor filler.
         // Keep a winner or a close reading, and always respect a saved
         // spelling. Avoid showing e.g. GPU for a diagonal swipe toward I.
@@ -843,7 +869,7 @@ final class Predictor {
                       !known.contains(hit.text), let term = terms[hit.text],
                       term.allSatisfy({ $0.isUppercase }) else { return false }
                 return (habits?.bonus(hit.text,after:phrasePrefix) ?? 0) == 0 &&
-                       (memory?.swipeBoost(hit.text,trail:trail) ?? 0) == 0
+                       match(hit.text) == nil
             }
         }
         if let lead = best.first {

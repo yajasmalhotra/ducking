@@ -11,9 +11,17 @@ struct EditMemory {
         let word: Data
         let cells: [Data]
         let count: Int
+        // Older examples contain only a target and coarse cells.
+        let detail: [Data]?
+        let rejected: Data?
+        let scope: Data?
+    }
+    struct SwipeMatch {
+        let boost: Double
+        let rejected: Data?
+        let precise: Bool
     }
     private var swipes: [SwipeExample] = []
-    var hasSwipeExamples:Bool { !swipes.isEmpty }
     private static let examples = "ducking.swipeExamples.v1"
     private static let list = "ducking.preferences.v1"
     private static let seed = "ducking.preferences.seed"
@@ -36,11 +44,21 @@ struct EditMemory {
     func contains(_ from:String,_ to:String) -> Bool {
         !edits.isEmpty && edits.contains(tag(from,to))
     }
-    func preferredSwipe(_ winner:String, among choices:[String]) -> Int? {
+    private func spellingKey(_ winner:String, prefix:[String]) -> String {
+        if prefix.isEmpty { return "swipe:"+winner }
+        return "spelling:"+prefix.suffix(2).joined(separator:" ")+":"+winner
+    }
+    mutating func rememberSwipe(_ winner:String, as word:String, prefix:[String]?) {
+        remember(spellingKey(winner,prefix:prefix ?? []),word)
+    }
+    func preferredSwipe(_ winner:String, among choices:[String], prefix:[String]) -> Int? {
         guard !edits.isEmpty else { return nil }
-        let tags = choices.map { tag("swipe:"+winner,$0) }
-        for id in edits.reversed() {
-            if let index = tags.firstIndex(of:id) { return index }
+        for length in stride(from:min(2,prefix.count),through:0,by:-1) {
+            let key = spellingKey(winner,prefix:Array(prefix.suffix(length)))
+            let tags = choices.map { tag(key,$0) }
+            for id in edits.reversed() {
+                if let index = tags.firstIndex(of:id) { return index }
+            }
         }
         return nil
     }
@@ -72,30 +90,64 @@ struct EditMemory {
         }
         return hits == 7 ? 1 : hits == 6 ? 0.65 : 0
     }
-    func swipeBoost(_ word:String, trail:[Point]) -> Double {
-        guard !swipes.isEmpty, trail.count == 24 else { return 0 }
-        let key = tag("swipe-word",word)
-        guard swipes.contains(where:{ $0.word == key }) else { return 0 }
-        let shape = cells(trail)
-        var boost = 0.0
-        for sample in swipes where sample.word == key {
-            boost = max(boost,similarity(sample.cells,shape)*(0.58+Double(sample.count)*0.27))
+    // Compare five landmarks on a finer grid, including both endpoints. Neighboring
+    // bins tolerate jitter without storing coordinates or an ordered path.
+    private func detail(_ trail:[Point], offset:Int = 0) -> [Data] {
+        var result = [Data]()
+        for i in [0,6,12,17,23] {
+            result.append(tag("swipe-x-\(i)",String(Int(floor(trail[i].x*7))+offset)))
+            result.append(tag("swipe-y-\(i)",String(Int(floor(trail[i].y*7))+offset)))
         }
-        return boost
+        return result
     }
-    mutating func teachSwipe(_ trail:[Point], from:String, to:String) {
-        guard trail.count == 24, from.lowercased() != to.lowercased() else { return }
-        let word = tag("swipe-word",to), rejected = tag("swipe-word",from)
+    func swipeID(_ word:String) -> Data { tag("swipe-word",word) }
+    private func scope(_ prefix:[String]) -> Data {
+        tag("swipe-prefix",prefix.suffix(2).joined(separator:" "))
+    }
+
+    // Evaluate the saved examples once per gesture. Most shapes have no
+    // matching examples and never need the finer grid or per-word lookup.
+    func matchingSwipes(_ trail:[Point], prefix:[String]) -> [Data:SwipeMatch] {
+        guard !swipes.isEmpty, trail.count == 24 else { return [:] }
         let shape = cells(trail)
+        var matches = [Data:SwipeMatch]()
+        var probes = [[Data]]()
+        let context = scope(prefix)
+        let previous = prefix.count > 1 ? scope(Array(prefix.suffix(1))) : nil
+        for sample in swipes {
+            guard sample.scope == nil || sample.scope == context || sample.scope == previous else { continue }
+            let fraction = similarity(sample.cells,shape)
+            guard fraction > 0 else { continue }
+            var precise = false
+            if let detail = sample.detail, detail.count == 10 {
+                if probes.isEmpty { probes = (-1...1).map { self.detail(trail,offset:$0) } }
+                precise = detail.indices.allSatisfy { i in probes.contains { $0[i] == detail[i] } }
+            }
+            let count = Double(min(3,max(1,sample.count)))
+            let boost = precise ? 1.1+0.32*count : fraction*(0.58+0.27*count)
+            if let existing = matches[sample.word], existing.boost > boost { continue }
+            matches[sample.word] = SwipeMatch(boost:boost,rejected:sample.rejected,precise:precise)
+        }
+        return matches
+    }
+    func swipeBoost(_ word:String, trail:[Point]) -> Double {
+        matchingSwipes(trail,prefix:[])[swipeID(word)]?.boost ?? 0
+    }
+    mutating func teachSwipe(_ trail:[Point], from:String, to:String, prefix:[String]? = []) {
+        guard trail.count == 24, from.lowercased() != to.lowercased() else { return }
+        let word = swipeID(to), rejected = swipeID(from)
+        let shape = cells(trail), context = prefix.map(scope)
         var count = 1
         let previous = swipes
         swipes = previous.filter { sample in
             guard sample.word == word || sample.word == rejected,
+                  sample.scope == nil || sample.scope == context,
                   similarity(sample.cells,shape) > 0 else { return true }
             if sample.word == word { count = min(3,sample.count+1) }
             return false
         }
-        swipes = Array(swipes.suffix(63)) + [SwipeExample(word:word,cells:shape,count:count)]
+        swipes = Array(swipes.suffix(63)) + [SwipeExample(word:word,cells:shape,count:count,
+            detail:detail(trail),rejected:rejected,scope:context)]
         store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
         if let data = try? JSONEncoder().encode(swipes) { store?.set(data,forKey:Self.examples) }
     }

@@ -56,6 +56,25 @@ for group in close messages specific; do
 done
 ```
 
+## Replay a single correction
+
+Run after preparing the TSVs above. The two binaries use their own dictionaries. Use the same line order for both because the perturbation depends on row number.
+
+```sh
+mkdir -p "$d/build16"
+git archive 04e6c91 Engine | tar -x -C "$d/build16"
+swiftc -O -D DUCKING_BASELINE "$d"/build16/Engine/*.swift Benchmarks/Human/Learn.swift -o "$d/before"
+swiftc -O Engine/*.swift Benchmarks/Human/Learn.swift -o "$d/after"
+for group in close messages specific; do
+    python3 Benchmarks/Human/contrast.py "$group"
+done > "$d/contrast.tsv"
+(cd "$d/build16" && "$d/before" --consecutive < "$d/contrast.tsv" && "$d/before" < "$d/test.tsv")
+"$d/after" --consecutive < "$d/contrast.tsv"
+"$d/after" < "$d/test.tsv"
+```
+
+Learn.swift simulates choosing a different suggestion once, starting with empty memory for each case. It includes only accepted swipes where the target appears below the top choice and uses a different key sequence. The prompt prefix stands in for verified context. The near replay shifts points smoothly by up to 0.095 key widths and 0.085 rows. Controls check the original winner on a clean path, on a path with up to 0.21 key widths and 0.15 rows of drift, and on the original path with a different prefix. Only controls initially returning that winner count. For the synthetic sets, `--consecutive` also evaluates the next independently generated accepted swipe with the same target and prefix. These tests do not measure natural correction behavior or adaptation over weeks.
+
 ## Next-word replay
 
 Use the TSVs prepared above. The first two fields are the target and its preceding prompt words. The model sees only the latter. The benchmark skips empty prefixes, times one prediction per distinct prefix, and scores the first three raw choices on every row, including repeated prefixes. It excludes capitalization, personal completions, emoji and multiword overrides. The small conversation and current vocabulary files are development checks that overlap handwritten phrases.

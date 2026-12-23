@@ -549,6 +549,77 @@ func tapMessage(_ editor:Typing,_ message:String) {
     editor.refresh()
     for key in message { editor.tap(String(key)) }
 }
+// Same imperfect lift can mean different words in different phrases.
+do {
+    func diagonal(_ end:Double) -> [Point] {
+        (0...20).map { i in
+            let t = Double(i)/20
+            return Point(7.5+(end-7.5)*t,0.5+t)
+        }
+    }
+    let path = diagonal(4.38)
+    let similar = diagonal(4.44)
+    let learner = fresh()
+    learner.resetPreferences()
+    learner.resetTypingHabits()
+    tapMessage(learner,"yeah ")
+    learner.swipe(path,fallback:"i")
+    expect(text == "yeah if " && learner.options.contains("ig"),"close alternatives for ig: \(text) \(learner.options)")
+    if learner.options.contains("ig") { learner.choose("ig") }
+    expect(text == "yeah ig ","select ig")
+    let reloaded = fresh()
+    tapMessage(reloaded,"yeah ")
+    reloaded.swipe(similar,fallback:"i")
+    expect(text == "yeah ig ","learn similar lift in the same phrase: \(text)")
+    tapMessage(reloaded,"yeah ")
+    reloaded.swipe(diagonal(4),fallback:"i")
+    expect(text == "yeah if ","keep clean if after learning ig")
+    tapMessage(reloaded,"what ")
+    reloaded.swipe(path,fallback:"i")
+    expect(text == "what if ","leave an unrelated phrase alone")
+    tapMessage(reloaded,"")
+    reloaded.swipe(Layout.path("yeah"),fallback:"y")
+    reloaded.swipe(similar,fallback:"i")
+    expect(text == "yeah ig ","match a swiped cue after a tapped cue")
+    let memory = EditMemory(prefs)
+    let trail = Predictor.sample(path)
+    let hit = memory.matchingSwipes(trail,prefix:["yeah"])[memory.swipeID("ig")]
+    expect(hit?.precise == true && hit?.rejected == memory.swipeID("if"),"remember the rejected candidate")
+    expect(memory.matchingSwipes(trail,prefix:["what"]).isEmpty,"limit correction to the typed cue")
+    expect(memory.matchingSwipes(trail,prefix:["oh","yeah"]).count == 1,"match a one-word cue after another word")
+    reloaded.resetPreferences()
+    tapMessage(reloaded,"yeah ")
+    reloaded.swipe(path,fallback:"i")
+    for _ in "if " { reloaded.backspace() }
+    for c in "ig " { reloaded.tap(String(c)) }
+    let afterRetype = EditMemory(prefs)
+    expect(afterRetype.matchingSwipes(trail,prefix:["yeah"])[afterRetype.swipeID("ig")] != nil,"retype keeps the original cue")
+    expect(afterRetype.matchingSwipes(trail,prefix:["what"]).isEmpty,"retype stays in context")
+    reloaded.resetPreferences()
+    reloaded.resetTypingHabits()
+    tapMessage(reloaded,"")
+    text = "yeah "
+    reloaded.refresh(external:true)
+    reloaded.swipe(path,fallback:"i")
+    if reloaded.options.contains("ig") { reloaded.choose("ig") }
+    let stored = prefs.data(forKey:"ducking.swipeExamples.v1") ?? Data()
+    let json = (try? JSONSerialization.jsonObject(with:stored)) as? [[String:Any]]
+    expect(json?.count == 1 && json?.first?["scope"] == nil,"external text cannot seed a context preference")
+    if let old = json?.first?.filter({ ["word","cells","count"].contains($0.key) }),
+       let legacy = try? JSONSerialization.data(withJSONObject:[old]) {
+        prefs.set(legacy,forKey:"ducking.swipeExamples.v1")
+        let upgraded = EditMemory(prefs)
+        expect(upgraded.swipeBoost("ig",trail:trail) > 0,"legacy swipe samples remain readable")
+        expect(upgraded.matchingSwipes(trail,prefix:[])[upgraded.swipeID("ig")]?.precise == false,"legacy shapes have no precise match")
+    }
+    reloaded.resetPreferences()
+    expect(EditMemory(prefs).matchingSwipes(trail,prefix:[]).isEmpty,"clear legacy swipe samples")
+    reloaded.resetTypingHabits()
+    var spellings = EditMemory(nil)
+    spellings.rememberSwipe("meet",as:"met",prefix:["when","we"])
+    expect(spellings.preferredSwipe("meet",among:["meet","met"],prefix:["when","we"]) == 1,"scoped shared-path preference")
+    expect(spellings.preferredSwipe("meet",among:["meet","met"],prefix:["can","we"]) == nil,"no cross-phrase spelling leak")
+}
 tapMessage(habitual,"really good ")
 expect(TypingHabits(prefs).bonus("good",after:["really"]) == 0,"one occurrence has no influence")
 for _ in 0..<5 { tapMessage(habitual,"sounds really good ") }

@@ -1,5 +1,30 @@
 # Ducking keyboard benchmarks
 
+## Build 17 · Learning from swipe corrections
+
+Ducking now considers which word you rejected, the shape you traced and up to two preceding words you entered. It checks a correction after ordinary ranking. It can promote a similar stroke in “yeah ig” while keeping “what if” intact.
+
+We [simulated one selection](Human/README.md#replay-a-single-correction) on each of 2,078 eligible gestures from the 48,401 public FUTO test rows. Each target appeared in the alternatives, lost to a word with a different sequence of keys and had an accepted stroke. Each case started with empty memory. The prompt supplied the context. The results measure how well one correction sticks to a similar gesture. They do not measure overall accuracy or the behavior of a returning person.
+
+| After one correction | Build 16 | Build 17 |
+| --- | ---: | ---: |
+| Correct on the same stroke | 1,744 / 2,078 | 2,075 / 2,078 |
+| Correct on a slightly shifted stroke | 1,676 / 2,078 | 2,005 / 2,078 |
+| Shifted strokes for 2–3 letters | 352 / 518 | 493 / 518 |
+| Changed a clean swipe for the original word | 233 / 1,998 | 0 / 1,998 |
+| Changed a less precise swipe for the original word | 241 / 1,849 | 23 / 1,849 |
+| Changed the original guess after an unrelated prefix | 1,190 / 1,547 | 0 / 1,547 |
+
+Before teaching, 248 of the shifted strokes already produced the target. Controls count changes only where the initial choice matched the original word.
+
+In the separate synthetic conversation and contrast sets, 206 swipes qualified. On slightly shifted strokes the corrected choice won 200 times, up from 110. For “ig” it won 12 of 14, up from 3. On the next independently generated stroke for the same phrase, both builds gained 14 correct choices and lost none across 199 cases. This trial showed no additional benefit over Build 16 on independent attempts.
+
+Without a correction history, first-choice recognition stayed at 41,056 of 48,401 (84.82%) and the top three included the target 43,286 times. The existing simulated replay held at 6,840 of 7,072 first choices and 2,080 of 2,304 whole phrases. These development sets include vocabulary used during tuning.
+
+### iOS simulator check
+
+On an isolated 440 × 956 point simulator with the extension already selected, XCUITest tapped “yeah ” and dragged from (328, 684) to (193, 740) at 540 points per second. The first result was “Yeah if”. After tapping “ig” in the suggestion strip and relaunching, lifting at x = 195 produced “Yeah ig”. Lifting at x = 176 kept “Yeah if”, and the original drag after “what ” produced “What if”. Separately, deleting “if ” after “Well ” and typing “ig ” taught the x = 195 attempt after another relaunch. This checks real keyboard events on one simulated screen size. Physical thumb timing remains untested for this build.
+
 ## Build 16 · Ranking gestures in context
 
 The new scorer compares competing paths using motion, usage frequency, the preceding two words and timing near individual keys. Its 800 learned coefficients run on the device. Training used 38,151 public training swipes and 28,036 generated examples. Short, informal vocabulary is represented in training. The 52,565 development gestures gave 44,788 correct first choices (85.20%). We froze the scorer before the following evaluation.
