@@ -654,7 +654,7 @@ final class Predictor {
         let detail = min(1,max(0,(length-9)/9))
         let shortlist = 18
         let learned = memory?.matchingSwipes(trail,prefix:phrasePrefix) ?? [:]
-        let hasHistory = habits?.hasHistory == true || !learned.isEmpty
+        let pending = habits?.needsCandidates == true || !learned.isEmpty
         func match(_ word:String) -> EditMemory.SwipeMatch? {
             guard !learned.isEmpty, let memory else { return nil }
             return learned[memory.swipeID(word)]
@@ -720,6 +720,7 @@ final class Predictor {
                 (length <= 5 || endpoints >= 1.68)
             let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
             let count = baseOnly ? baseCounts[bucket] : candidates.count
+            let familiar = habits?.mayContain(bucket:bucket) == true
             for stroke in candidates.prefix(count) {
                 let restricted = preferCommon && stroke.bonus == 0 && (personal.isEmpty || personal[stroke.text] == nil)
                 // Long paths with multiple turns can identify specialist
@@ -734,6 +735,7 @@ final class Predictor {
                 // Longer spellings already qualify under the shape test.
                 let recovery = allowRecovery && restricted && (4...6).contains(letters) &&
                     length > 2.35 && endpoints < 1.50
+                let hasHistory = pending || (restricted && familiar && habits?.frequent(stroke.text) == true)
                 if restricted {
                     if !hasHistory && !specific && !recovery { continue }
                     // A rounded path can be much shorter than its template.
@@ -786,7 +788,7 @@ final class Predictor {
         if !restrictedMatches.isEmpty {
             for hit in restrictedMatches {
                 if best.count == shortlist && hit.score > best[shortlist-1].score { break }
-                if (habits?.bonus(hit.text,after:[]) ?? 0) > 0 || match(hit.text) != nil {
+                if habits?.frequent(hit.text) == true || match(hit.text) != nil {
                     offer(hit,to:&best)
                 }
             }
@@ -1530,11 +1532,74 @@ final class Predictor {
                 }
             }
         }
+        // Estimate how well the motion distinguishes two short readings
+        // before applying the local evidence for a repeated phrase.
+        func comparison(_ lead:Match, _ other:Match, rank:Int) -> (features:[Double], supported:Bool) {
+            let hidden = language?.encode(previous:prev,prefix:phrasePrefix)
+            func evidence(_ hit:Match) -> [Double] {
+                let w = hit.text, keys = Layout.path(w)
+                let fit = Self.flexibleFit(trail,keys:keys)
+                let shape = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
+                let joint = jointFeatures(w,trail:trail,points:points,length:length,fit:fit,prior:hit.prior,
+                    pair:context?[w] ?? 0,hint:chat[w] ?? 0,hidden:hidden,shape:shape)
+                return [fit,GestureRanker.score(shape),JointRanker.score(joint),Double(keys.count),
+                        a.distance(keys[0]),b.distance(keys.last!),joint[41],joint[42],joint[43],
+                        hit.prior,spoken[w] ?? 0,joint[36],joint[37],joint[38],
+                        Self.shorthand.contains(w) ? 1:0, common.contains(w) ? 1:0]
+            }
+            let first = evidence(lead), second = evidence(other)
+            var x = [length,deviation,straight,Double(points.count),lead.score,other.score-lead.score,
+                     Double(rank),lead.text.first == other.text.first ? 1:0,
+                     lead.text.last == other.text.last ? 1:0]
+            x += first + second
+            for j in 0..<9 { x.append(first[j]-second[j]) }
+            // Require a better path fit, or a vote from at least one
+            // ranker without giving up 0.4 key widths at either end.
+            let endpoints = second[4]-first[4] < 0.4 && second[5]-first[5] < 0.4
+            let vote = second[1] > first[1] || second[2] > first[2]
+            return (x, second[0] < first[0] || (endpoints && vote))
+        }
+        #if DUCKING_TRAIN_PREFERENCE
+        if !exact, let lead = best.first, lead.text.utf8.count <= 7 {
+            for i in best.indices.dropFirst().prefix(7) {
+                let alt = best[i]
+                guard alt.score-lead.score < 3.0, alt.text.utf8.count <= 6,
+                      VisitRanker.path(alt.text) != VisitRanker.path(lead.text) else { continue }
+                let x = comparison(lead,alt,rank:i).features
+                print("prior",lead.text,alt.text,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+            }
+        }
+        #endif
         // Personal usage only settles close calls. Keep explicit corrections
         // stronger and never promote a word with a distant gesture.
-        if let habits, let lead = best.first?.score {
-            for i in best.indices where best[i].score-lead < 0.62 {
+        if let habits, habits.hasHistory, let lead = best.first {
+            var choice = 0, margin = 0.0
+            if !exact, let model = language?.preference, !phrasePrefix.isEmpty,
+               lead.text.utf8.count <= 7, personal[lead.text] == nil,
+               !Self.shorthand.contains(lead.text), !habits.frequent(lead.text) {
+                for i in best.indices.dropFirst().prefix(7) {
+                    let alt = best[i]
+                    guard alt.score-lead.score < 3, alt.text.utf8.count <= 6,
+                          habits.frequent(alt.text), personal[alt.text] == nil else { continue }
+                    let prior = habits.preference(alt.text,over:lead.text,after:phrasePrefix)
+                    guard prior > 0, VisitRanker.path(lead.text) != VisitRanker.path(alt.text) else { continue }
+                    let evidence = comparison(lead,alt,rank:i)
+                    guard evidence.supported else { continue }
+                    let confidence = model.score(evidence.features)
+                    // Outside the ordinary bonus range, require another
+                    // two logit units of evidence to displace the winner.
+                    let score = confidence+prior-0.75
+                    guard alt.score-lead.score < 0.62 || score > 2 else { continue }
+                    if score > margin { choice = i; margin = score }
+                }
+            }
+            for i in best.indices where best[i].score-lead.score < 0.62 {
+                guard habits.frequent(best[i].text) else { continue }
                 best[i].score -= habits.bonus(best[i].text,after:phrasePrefix)
+            }
+            // Keep any alternative that already won on ordinary usage.
+            if choice > 0, best.min(by:ordered)?.text == lead.text {
+                best[choice].score = best[0].score-0.14
             }
             best.sort(by:ordered)
         }
@@ -2644,7 +2709,7 @@ private final class SwipeLanguage {
     private final class Parameters: Decodable {
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
-        let recovery, phrasing, detail: SwipeDecision?
+        let recovery, phrasing, detail, preference: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2656,7 +2721,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
-    let recovery, phrasing, detail: SwipeDecision?
+    let recovery, phrasing, detail, preference: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2687,6 +2752,7 @@ private final class SwipeLanguage {
         recovery = p.recovery
         phrasing = p.phrasing
         detail = p.detail
+        preference = p.preference
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

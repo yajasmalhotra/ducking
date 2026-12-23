@@ -308,7 +308,29 @@ struct TypingHabits {
     // In-memory word candidates only. The persisted model remains the same
     // bounded set of keyed frequency counts used for swipe ranking.
     private var candidates = Set<String>()
-    var needsCandidates:Bool { counts.values.lazy.filter { $0 >= 2 }.prefix(2).count == 2 }
+    // A completed index lets swipe search skip entire groups of unrelated
+    // rare words. During startup keep using the persisted counts directly.
+    private var buckets = Set<Int>()
+    private(set) var needsCandidates = false
+    private static func bucket(_ word:String) -> Int? {
+        guard let a = word.utf8.first, let b = word.utf8.last,
+              (97...122).contains(a), (97...122).contains(b) else { return nil }
+        return Int(a-97)*26+Int(b-97)
+    }
+    private mutating func index(_ text:String) {
+        let word = text.lowercased()
+        if candidates.insert(word).inserted, let bucket = Self.bucket(word) {
+            buckets.insert(bucket)
+        }
+    }
+    func mayContain(bucket:Int) -> Bool { needsCandidates || buckets.contains(bucket) }
+    func frequent(_ word:String) -> Bool {
+        needsCandidates ? count([word]) >= 2 : candidates.contains(word)
+    }
+    mutating func finishIndex(_ words:Set<String>) {
+        include(words)
+        needsCandidates = false
+    }
     private func count(_ words:[String]) -> Int { counts[fingerprint(words)] ?? 0 }
 
     // Score vocabulary once off the typing path after a restart. Only
@@ -317,7 +339,7 @@ struct TypingHabits {
         words.filter { count([$0]) >= 2 }
     }
     mutating func include(_ words:Set<String>) {
-        for word in words where count([word]) >= 2 { candidates.insert(word) }
+        for word in words where count([word]) >= 2 { index(word) }
     }
 
     struct Ending {
@@ -360,6 +382,7 @@ struct TypingHabits {
             key = SymmetricKey(data:data)
             counts = store?.dictionary(forKey:Self.list) as? [String:Int] ?? [:]
             completed = counts.removeValue(forKey:"completed") ?? 0
+            needsCandidates = counts.values.contains { $0 >= 2 }
         } else {
             key = SymmetricKey(size:.bits256)
             counts = [:]
@@ -383,12 +406,13 @@ struct TypingHabits {
             }
             completed = 0
             candidates = candidates.filter { count([$0]) >= 2 }
+            buckets = Set(candidates.compactMap(Self.bucket))
         }
         for length in 1...min(3,window.count) {
             let id = fingerprint(Array(window.suffix(length)))
             counts[id] = min(16,(counts[id] ?? 0)+1)
             if length == 1, (counts[id] ?? 0) >= 2, let word = window.last {
-                candidates.insert(word.lowercased())
+                index(word)
             }
         }
         completed += 1
@@ -399,6 +423,25 @@ struct TypingHabits {
         var saved = counts
         saved["completed"] = completed
         store.set(saved,forKey:Self.list)
+    }
+
+    // Use the most specific repeated cue. If both readings are familiar
+    // after that cue, a broader phrase must not overrule the tie.
+    func preference(_ word:String, over other:String, after context:[String]) -> Double {
+        guard !context.isEmpty else { return 0 }
+        for n in stride(from:min(2,context.count),through:1,by:-1) {
+            let cue = Array(context.suffix(n))
+            let hits = count(cue+[word]), rival = count(cue+[other])
+            guard hits+rival >= 3 else { continue }
+            guard hits >= 3, hits >= rival+2 else { return 0 }
+            let total = max(hits+rival,count(cue))
+            let share = Double(hits)/Double(total)
+            guard share >= (n == 2 ? 0.45 : 0.60) else { return 0 }
+            // Bounded log odds, with one pseudo-observation on each side.
+            let odds = log(Double(hits+1)/Double(rival+1))
+            return min(2.1,odds)*share+(n == 2 ? 0.20 : 0)
+        }
+        return 0
     }
 
     func bonus(_ word:String, after context:[String]) -> Double {

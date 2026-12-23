@@ -1,5 +1,24 @@
 # Ducking keyboard benchmarks
 
+## Build 31 · Learning a phrase without making it compulsory
+
+Build 31 got 8,812 of 10,240 first choices correct on a fresh set of simulated motions, up from 8,788. It recovered 27 intended words and lost three. Two swipes for “the site” became “the side” and one “yeah if” became “yeah ig”. The top three included the target 9,852 times, up from 9,849.
+
+| Correct first choices | Build 30 | Build 31 |
+| --- | ---: | ---: |
+| Both words familiar, usual ending (3,072) | 2,857 | 2,868 |
+| Both words familiar, changed ending (3,072) | 2,346 | 2,346 |
+| One ending familiar, usual ending (2,048) | 1,867 | 1,883 |
+| One ending familiar, changed ending (2,048) | 1,718 | 1,715 |
+
+The [replay](Human/README.md#personalized-swipe-replay) teaches each phrase five times through local frequency counts. In the first two groups, each path runs under two different cues. Some deliberately mismatched endings sound unnatural. In the last two groups, the cue stays the same and only one ending has a history. The final seed offset was 5,142,000. These are fresh motions for the same phrases used during development. They measure sensitivity to habits, not real-world typing accuracy.
+
+An earlier version gained 101 familiar endings but lost 179 correct changes of intent on the first 6,144 development cases. The final version gained nine and lost none on those cases. It requires support from the motion, protects familiar first choices and limits how much repetition can influence the result.
+
+The new selector adds about 13 KB to the existing model. The in-memory index skips groups of words with unrelated start and end keys after loading the local profile. Across three interleaved optimized Mac runs on the 6,144 fresh paired cases, median p95 decoding time fell from 1.406 ms to 1.071 ms. These times exclude startup, touch handling and rendering.
+
+The signed iOS release, simulator and Mac preview built successfully. Practice reopened on a configured local iPhone through shutdown and an in-place update. A separate fresh Revyl simulator also passed automatic keyboard setup with the configured cloud build. Physical typing and haptics were not tested in this run.
+
 ## Build 30 · More specific words on longer swipes
 
 On the reused [FUTO public test split](https://huggingface.co/datasets/futo-org/swipe.futo.org), first-choice accuracy rose from 87.06% to 87.49%. Of 311 changed answers, 212 became correct, two became wrong and 97 remained wrong. Words of seven or more characters accounted for 196 of the 210 net gains. Across all four public samples below, every first choice for a two- or three-letter prompt stayed the same.

@@ -934,6 +934,39 @@ tapMessage(habitual,"really good ")
 expect(TypingHabits(prefs).bonus("good",after:["really"]) == 0,"one occurrence has no influence")
 for _ in 0..<5 { tapMessage(habitual,"sounds really good ") }
 let learned = TypingHabits(prefs)
+do {
+    var restored = learned
+    let group = 6*26+3 // g … d
+    expect(restored.needsCandidates && restored.frequent("good"),"use stored counts while the index loads")
+    restored.finishIndex(restored.frequentWords(in:["good","bad"]))
+    expect(!restored.needsCandidates && restored.frequent("good") && !restored.frequent("bad"),"index repeated words only")
+    expect(restored.mayContain(bucket:group) && !restored.mayContain(bucket:0),"skip unrelated endpoint groups")
+    expect(restored.preference("GOOD",over:"food",after:["sounds","really"]) > 0,"match a repeated cue ignoring case")
+
+    var profile = TypingHabits(nil)
+    for _ in 0..<2 { profile.record(["hope","he"]) }
+    expect(profile.preference("he",over:"be",after:["hope"]) == 0,"two uses cannot trigger the extra phrase boost")
+    for _ in 0..<3 { profile.record(["hope","he"]) }
+    // A slightly low start between H and B on a short swipe.
+    let stroke = [Point(6.18725,2.09046),Point(6.12410,2.05948),Point(6.10093,2.05226),
+                  Point(5.79012,1.95055),Point(4.98355,1.44025),Point(3.67173,0.82015),
+                  Point(2.87461,0.41262),Point(2.47928,0.21246),Point(2.42417,0.18659),
+                  Point(2.34955,0.14896),Point(2.36363,0.06422)]
+    expect(expanded.swipe(stroke,after:"hope",phrasePrefix:["hope"]).first == "be","unpersonalized reading")
+    expect(expanded.swipe(stroke,after:"hope",habits:profile,phrasePrefix:["hope"]).first == "he","motion supports the habitual ending")
+    expect(expanded.swipe(Layout.path("be"),after:"hope",habits:profile,phrasePrefix:["hope"]).first == "be","respect an exact change of intent")
+    for _ in 0..<3 {
+        profile.record(["i","hope","he"])
+        profile.record(["i","hope","be"])
+    }
+    expect(profile.preference("he",over:"be",after:["i","hope"]) == 0,"tied specific cue overrides broader habit")
+    profile.clear()
+    profile.finishIndex(["he"])
+    expect(!profile.frequent("he") && !profile.hasHistory,"late index cannot restore cleared habits")
+    for _ in 0..<2 { profile.record(["good"]) }
+    for _ in 0..<511 { profile.record(["more"]) }
+    expect(!profile.frequent("good") && !profile.mayContain(bucket:group),"decay evicts obsolete endpoint groups")
+}
 let single = learned.bonus("good",after:[])
 let pair = learned.bonus("good",after:["really"])
 let triple = learned.bonus("good",after:["sounds","really"])

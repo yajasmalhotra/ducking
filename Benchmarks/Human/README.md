@@ -550,3 +550,34 @@ for set in detail additional; do
     (cd "$subset" && "$d/updated" --rows --top-three < "$d/$set.tsv") > "$d/terms-$set"
 done
 ```
+
+## Personalized swipe replay
+
+Use the shell variables from the first section. The generator declares its intended phrases before adding drift and corner cutting. Each profile gets five examples per phrase. Each measured swipe starts with the same counts. The paired run puts the same gestures after familiar and conflicting cues. The single run teaches one ending and checks both alternatives under the same cue, then reverses the training direction.
+
+```sh
+mkdir -p "$d/build30"
+git archive a54711b Engine | tar -x -C "$d/build30"
+swiftc -O "$d"/build30/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/old"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/current"
+python3 Benchmarks/Human/preference.py --seed-offset 5142000 > "$d/paired.tsv"
+python3 Benchmarks/Human/preference.py --seed-offset 5142000 --single > "$d/single.tsv"
+for set in paired single; do
+    (cd "$d/build30" && "$d/old" < "$d/$set.tsv")
+    "$d/current" < "$d/$set.tsv"
+done
+```
+
+Omit the seed offset for development motions. Use `--check` on the generator for a second development set. The Swift programs accept `--rows` for per-swipe results and `--cold` for a control with no history. The replay directly calls the same counter used by the keyboard. It excludes the UI, persistence and startup.
+
+### Training the phrase comparison model
+
+Reuse the public training blocks in `calibration.tsv` and simulated gestures in `sim.tsv` from short swipe recognition. No personal history is required to train the network. The trainer samples at most one comparison per gesture and uses 50 motion, frequency, context and ranking features. The shipped fit used 67,531 comparisons with 5,242 correct alternatives. At runtime the model combines its output with a bounded preference from local counts.
+
+```sh
+swiftc -O -D DUCKING_TRAIN_PREFERENCE Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/compare-habits"
+for set in calibration sim; do
+    (cd "$d/build30" && "$d/compare-habits" --rows < "$d/$set.tsv") > "$d/habits-$set.log"
+done
+python3 Training/preference.py "$d/habits-calibration.log" "$d/habits-sim.log" --install Engine/context.txt
+```

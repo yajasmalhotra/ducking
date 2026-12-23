@@ -154,7 +154,7 @@ final class Typing: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 // Recheck counts in case learning was reset during the scan.
-                self.habits.include(words)
+                self.habits.finishIndex(words)
                 self.vocabulary = .ready
             }
         }
