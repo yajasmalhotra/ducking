@@ -200,7 +200,7 @@ for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait"
     expect(expanded.recognizes(term),"recognized modern term "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"modern swipe "+term)
 }
-for word in ["observatory","astrophysics","cardiovascular","intercontinental","sustainability"] {
+for word in ["syntax","reboot","faucet","zoning","pixel","observatory","astrophysics","cardiovascular","intercontinental","sustainability"] {
     expect(expanded.swipe(Layout.path(word)).first == word,"distinctive long path "+word)
 }
 for term in ["clanker","glazing","larping","mewing","ragebaiting","doomscrolled","openclaw","reranker","workspaces","sidequest"] {
@@ -211,6 +211,7 @@ for term in ["clanker","glazing","larping","mewing","ragebaiting","doomscrolled"
 expect(Typing.swipeContext("he said I’m on ") == ["i'm","on"],"normalize contractions")
 expect(Typing.swipeContext("please turn. ") == [],"swipe context stops at a sentence boundary")
 expect(Typing.swipeContext("take off\nTurn ") == ["turn"],"new line resets swipe context")
+expect(expanded.swipe(Layout.path("met"),after:"we",phrasePrefix:["we"]).first == "met","sentence opening we met")
 expect(expanded.swipe(Layout.path("met"),after:"we",phrasePrefix:["can","we"]).first == "meet","can we meet")
 expect(expanded.swipe(Layout.path("meet"),after:"we",phrasePrefix:["when","we"]).first == "met","when we met")
 expect(expanded.swipe(Layout.path("of"),after:"turn").first == "off","turn off with no double trace")

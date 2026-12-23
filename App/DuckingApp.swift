@@ -157,6 +157,7 @@ import SwiftUI
                 Text("Includes English, texting slang and technical terms. Uppercase acronyms and mixed-case words keep their spelling.")
                 Link("FrequencyWords by Hermit Dave • English 2018",destination:URL(string:"https://github.com/hermitdave/FrequencyWords")!)
                 Link("Filtered and sorted list • CC BY-SA 4.0",destination:URL(string:"https://creativecommons.org/licenses/by-sa/4.0/")!)
+                Link("FUTO swipe training data • MIT",destination:URL(string:"https://huggingface.co/datasets/futo-org/swipe.futo.org")!)
             }
         }
         .navigationTitle("Help & privacy")

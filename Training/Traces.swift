@@ -1,6 +1,6 @@
 import Foundation
 
-// Offline only. Train on generated motor noise, never keyboard telemetry.
+// Offline only. Use generated motor noise or prepared public QWERTY traces.
 @main struct Traces {
     private var state:UInt64 = 947
     mutating func draw() -> Double {
@@ -53,11 +53,20 @@ import Foundation
             else { rows.append(input) }
         }
         var output = [Float]()
-        while let word = readLine() {
+        while let line = readLine() {
             found = false
-            target = word
+            let fields = line.split(separator:"\t",omittingEmptySubsequences:false)
+            target = String(fields[0])
             rows.removeAll(keepingCapacity:true)
-            let trace = generator.trace(word)
+            let trace:[Point]
+            if fields.count == 4 {
+                let xy = fields[3].split(separator:" ").map { Double($0)! }
+                trace = stride(from:0,to:xy.count,by:2).map { Point(xy[$0],xy[$0+1]) }
+                guard SwipeSensitivity.balanced.accepts(trace,duration:Double(fields[2])!,midWord:false) else { continue }
+            } else {
+                precondition(fields.count == 1)
+                trace = generator.trace(target)
+            }
             _ = model.swipe(trace)
             // Only use examples with known targets and at least three rivals.
             guard rows.count >= 4, found else { continue }

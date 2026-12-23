@@ -1,4 +1,5 @@
 """Reproduce the embedded swipe geometry model on macOS. Requires NumPy and Xcode."""
+import argparse
 import os
 import pathlib
 import random
@@ -10,10 +11,12 @@ import tempfile
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+FEATURES = 34
+ROW_BYTES = 4 * FEATURES * np.dtype(np.float32).itemsize
 
 
-def simulate():
-    # Withhold the benchmark vocabulary, even when it occurs in ordinary text.
+def simulate(public=None):
+    # Withhold benchmark vocabulary from the generated examples.
     exclude = set(re.findall(r"[a-z']+", " ".join(
         path.read_text() for path in (ROOT / "Benchmarks").glob("*.swift")).lower()))
     words = [w for w in (ROOT / "Engine/recognized.txt").read_text().splitlines()
@@ -26,17 +29,24 @@ def simulate():
                         *sorted((ROOT / "Engine").glob("*.swift")), "Training/Traces.swift",
                         "-o", binary], check=True, cwd=ROOT,
                        env={**os.environ, "MACOSX_DEPLOYMENT_TARGET": "26.0"})
-        return subprocess.check_output([binary], cwd=ROOT, input=("\n".join(words) + "\n").encode())
+        data = subprocess.check_output([binary], cwd=ROOT, input=("\n".join(words) + "\n").encode())
+        print(f"Generated examples {len(data)//ROW_BYTES}", file=sys.stderr)
+        if public:
+            with public.open("rb") as traces:
+                real = subprocess.check_output([binary], cwd=ROOT, stdin=traces)
+            print(f"Public examples {len(real)//ROW_BYTES}", file=sys.stderr)
+            data += real
+        return data
 
 
 def train(data):
     # One positive and three hard negatives from the real candidate search.
-    raw = np.frombuffer(data, dtype=np.float32).reshape(-1, 4, 20).astype(np.float64)
+    raw = np.frombuffer(data, dtype=np.float32).reshape(-1, 4, FEATURES).astype(np.float64)
     rng = np.random.default_rng(97)
     mean = raw.mean(axis=(0, 1))
     scale = raw.std(axis=(0, 1))
     inputs = (raw - mean) / scale
-    weights = rng.normal(0, 0.23, size=(20, 12))
+    weights = rng.normal(0, 0.23, size=(FEATURES, 12))
     bias = np.zeros(12)
     output = rng.normal(0, 0.23, size=12)
     params = [weights, bias, output]
@@ -47,7 +57,7 @@ def train(data):
         order = rng.permutation(len(inputs))
         for start in range(0, len(order), 256):
             step += 1
-            batch = inputs[order[start:start+256]].reshape(-1, 20)
+            batch = inputs[order[start:start+256]].reshape(-1, FEATURES)
             hidden = np.maximum(0, batch @ weights + bias)
             logits = (hidden @ output).reshape(-1, 4)
             prob = np.exp(logits - logits.max(axis=1, keepdims=True))
@@ -70,6 +80,14 @@ def train(data):
 
 
 if __name__ == "__main__":
-    data = pathlib.Path(sys.argv[1]).read_bytes() if len(sys.argv) > 1 else simulate()
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("cache", nargs="?", type=pathlib.Path, help="reuse a saved feature matrix")
+    source.add_argument("--public", type=pathlib.Path, help="prepared training split TSV")
+    parser.add_argument("--save", type=pathlib.Path, help="save a feature matrix outside the repo")
+    args = parser.parse_args()
+    data = args.cache.read_bytes() if args.cache else simulate(args.public)
+    if args.save:
+        args.save.write_bytes(data)
     for row in train(data):
         print("        [" + ",".join(f"{n:.7g}" for n in row) + "],")

@@ -1,8 +1,52 @@
 # Ducking keyboard benchmarks
 
-## Neural swipe ranking
+## Build 14 · Volunteer swipes
 
-Three builds use identical Swift benchmark code and inputs. The middle column has the new vocabulary, candidate filters and phrase context, with only the neural adjustment disabled. The last column adds the trained model. All figures count first choices unless stated otherwise.
+We evaluated a frozen model on the held-out [FUTO swipe-1](https://huggingface.co/datasets/futo-org/swipe.futo.org) test split. Of 49,970 rows, 48,401 met the English gesture criteria. Each swipe starts with up to two preceding words from the prompt. The score ignores case and counts rejected gestures and unknown words as misses. These are prompted Wikipedia sentences. They give a different distribution from chats, and the prompt prefix avoids carrying mistakes forward. [Replay instructions and limitations](Human/README.md)
+
+| Test split | Build 13 (9e14821) | Build 14 without neural scoring | Build 14 |
+| --- | ---: | ---: | ---: |
+| First choice | 36,823 (76.08%) | 37,235 (76.93%) | 39,630 (81.88%) |
+| Top three | 40,434 (83.54%) | 41,427 (85.59%) | 42,440 (87.68%) |
+| 2–3 letters, 17,401 swipes | 85.94% | 84.79% | 90.20% |
+| 4–6 letters, 17,326 swipes | 70.02% | 72.37% | 78.22% |
+| 7+ letters, 13,674 swipes | 71.20% | 72.70% | 75.93% |
+| Recognized vocabulary only, 45,987 swipes | 80.07% | 80.97% | 86.18% |
+
+The 2,807 additional correct words represent a 24.2% reduction in first-choice errors. Withholding the prefix reduced first choices to 39,273 (81.14%), including 15,407 short words versus 15,696 with context. Context cost one correct long word. All three builds rejected 125 swipes, 124 of them short. The dictionary missed 2,414 targets, including 1,776 long words.
+
+The ranker trained on 37,782 public training gestures and 22,105 generated paths after filtering for a target and at least three rivals. Its 34 inputs include direction of endpoint error, closest approach to each key and progress through the original touch samples. Only the 432 model coefficients ship. They run locally. We used a separate 52,565-gesture development set for tuning, moving from 76.49% to 82.20%. Remaining errors include “as” becoming “add” and “has” becoming “had”.
+
+For a CPU comparison we ran each optimized binary three times on the first 12,000 development gestures, one at a time in varied order. Median p95 decoder time went from 1.15 to 1.40 ms. Median peak process footprint went from 16.97 to 17.24 MB. These are Mac measurements and exclude UI work, haptic latency and device energy.
+
+### Simulated conversation and stress tests
+
+| First choices | Build 13 | Build 14 |
+| --- | ---: | ---: |
+| Phrase swipes out of 7,072 | 6,837 | 6,846 |
+| Whole phrases out of 2,304 | 2,080 | 2,091 |
+| Short words in context out of 720 | 689 | 706 |
+| Conversation out of 600 | 585 | 587 |
+| Specific words out of 600 | 558 | 591 |
+| Current vocabulary out of 480 | 469 | 473 |
+| Two-letter swipes out of 1,500 | 1,458 | 1,471 |
+| Noisy three-letter swipes out of 101 | 94 | 94 |
+| Cut corners out of 200 | 190 | 193 |
+| Endpoint drift out of 200 | 181 | 184 |
+| Mixed errors out of 200 | 166 | 166 |
+| Continuous curves out of 200 | 187 | 191 |
+| Hi out of 50 | 50 | 50 |
+| Subagent out of 64 | 64 | 64 |
+
+These are development cases. Some phrase patterns appear in the conversational rules. The final 2,304-swipe group slipped from 2,181 to 2,171. “Here” sometimes became “he”. The mixed-error top-three score slipped from 190 to 188. Short gestures still need work.
+
+### iOS checks
+
+The iOS release and simulator builds passed. Two desktop automation drags in Device Hub registered only “H”. The same local iOS 27.3 simulator returned “Hi” on three XCTest drags with requested velocities of 440, 540 and 840 points per second. The Revyl iPhone 18 Pro Max returned “Hi hi” on off-center and centered drags through the extension. Balanced sensitivity was unchanged. Physical thumb feel remains unverified.
+
+## Build 13 · Synthetic training
+
+These three earlier builds used identical Swift benchmark code and inputs. The middle column has the new vocabulary, candidate filters and phrase context, with only the neural adjustment disabled. The last column adds the trained model. All figures count first choices unless stated otherwise.
 
 | Measure | a844cc8 | Updated rules alone | With neural ranking |
 | --- | ---: | ---: | ---: |
@@ -40,7 +84,7 @@ On an iPhone 18 Pro Max simulator at 440 × 956 points, we used the same drag fr
 
 ### Rebuilding the model
 
-Run `VECLIB_MAXIMUM_THREADS=1 python3 Training/train.py` with NumPy and Xcode installed. Copy the 12 resulting rows into `GestureRanker.weights` in Engine/Predictor.swift. The rows include folded input normalization, a bias and an output weight. No training code or NumPy runs in the app.
+To reproduce the older model, check out 9e14821 and run `VECLIB_MAXIMUM_THREADS=1 python3 Training/train.py` with NumPy and Xcode installed. Copy the 12 resulting rows into `GestureRanker.weights` in Engine/Predictor.swift. The rows include folded input normalization, a bias and an output weight. No training code or NumPy runs in the app.
 
 The generator chooses target words from the [ranked English vocabulary](../Engine/recognized.txt), filters out benchmark tokens and simulates dense and sparse strokes. Out of 24,800 generated gestures, 21,501 had the target and at least three rival candidates. Each contributes a four-way softmax loss. The 12-hidden-unit network receives only geometry and alignment measurements. The vocabulary and the candidate search affect which examples survive. Regenerate after changing either and compare the disabled and enabled results before updating weights.
 

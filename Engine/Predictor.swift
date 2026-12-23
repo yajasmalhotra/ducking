@@ -324,7 +324,33 @@ final class Predictor {
         remember when we met. last time we met. did we meet. we met last year
         are you sure. see you later. check the comments. take your time
         rage bait. aura farming. brain rot. doom scrolling. group chat. low key
+        assign a task. finish the task. delegate a task. split the work. take a break
+        pick a date. set a deadline. book a meeting. plan a trip. fix the issue
+        send the invite. share a link. send an email. attach a file. deploy an app
+        pick a time. give it a try. have a look. how about lunch. what about you
+        are you here. come over here. still here. just got here. it's here
+        what happened to you. it happened here. this happened before. almost there
+        have you eaten yet. have you seen it. have you tried. what did you eat
+        have you heard. what have you done. how have you been. has been a while
+        he has a point. she has been. it has to be. had a good time. as far as
+        as long as. as well as. same as before. as much as. as a result
+        on its way. in its own. at its best. it's been a while. it's time to go
+        one of them. some of the. end of the day. top of the list. in front of
+        instead of. because of. kind of. sort of. side of. couple of days
+        we were just talking. they were here. you were right. there were a few
+        here we go. is it working. what is it. all of us. both of us
+        with the team. with me. with you. with a friend. with my family
         """
+    // Count actual openings separately. A continuation seen after a
+    // modal ("can we meet") needn't be the default after a bare "we".
+    private static let openings: [String:[String:Int]] = {
+        var starts = [String:[String:Int]]()
+        for sentence in corpus.split(whereSeparator:{ $0 == "." || $0.isNewline }) {
+            let words = sentence.split(separator:" ").prefix(2).map(String.init)
+            if words.count == 2 { starts[words[0],default:[:]][words[1],default:0] += 1 }
+        }
+        return starts
+    }()
     private static let chat: [String:[String:Double]] = {
         var counts = [String:[String:Double]]()
         for sentence in corpus.split(whereSeparator:{ $0 == "." || $0.isNewline }) {
@@ -375,6 +401,11 @@ final class Predictor {
         // suggest some of the same nouns as "book the".
         var result = Self.chat[previous] ?? [:]
         if article { result = result.mapValues { $0*0.25 } }
+        if prefix.count == 1, !article, let row = Self.openings[previous] {
+            for (word,count) in row where count >= 2 {
+                result[word,default:0] += 0.78
+            }
+        }
         if prefix.count >= 2 {
             let pair = prefix.suffix(2).map { $0.lowercased() }
             if let row = Self.chat[pair.joined(separator:" ")] {
@@ -399,8 +430,12 @@ final class Predictor {
                closeMatches: ((Int)->Void)? = nil) -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
-        let context = pairs[previous.lowercased()]
-        let chat = conversation(previous.lowercased(),prefix:phrasePrefix)
+        let prev = previous.lowercased()
+        let context = pairs[prev]
+        // Articles precede so many words that a single frequent bigram
+        // would drown out distinctive turns in the next word.
+        let pairWeight = prev == "the" || prev == "an" || prev == "a" ? 0.6 : 1.0
+        let chat = conversation(prev,prefix:phrasePrefix)
         let length = zip(trail,trail.dropFirst()).reduce(0.0) { $0 + $1.0.distance($1.1) }
         let detail = min(1,max(0,(length-9)/9))
         let shortlist = 18
@@ -422,28 +457,33 @@ final class Predictor {
             if queue.count == shortlist { queue.removeLast() }
             queue.insert(hit,at:lo)
         }
-        var path = [Point](), lengths = [Double](), template = [Point]()
+        var path = [Point]()
+        // Reuse the same storage for all three rounding passes and all
+        // candidates. Grow only for unusually long dictionary entries.
+        var lengths = Array(repeating:0.0,count:24)
+        var template = Array(repeating:a,count:24)
         // Compare both the straight polyline and a path with rounded turns.
         // Short paths and repeated letters retain their actual endpoints.
         func error(_ rounding: Double, cutoff: Double) -> Double {
-            lengths.removeAll(keepingCapacity:true)
-            lengths.append(0)
-            template.removeAll(keepingCapacity:true)
-            template.append(path[0])
+            if path.count > lengths.count {
+                lengths = Array(repeating:0,count:path.count)
+                template = Array(repeating:a,count:path.count)
+            }
+            template[0] = path[0]
             for i in 1..<path.count {
                 var q = path[i]
                 if rounding > 0 && i+1 < path.count {
                     let before = path[i-1], after = path[i+1]
                     q = Point(q.x+(before.x+after.x-2*q.x)*rounding,q.y+(before.y+after.y-2*q.y)*rounding)
                 }
-                lengths.append(lengths[i-1]+template[i-1].distance(q))
-                template.append(q)
+                lengths[i] = lengths[i-1]+template[i-1].distance(q)
+                template[i] = q
             }
             var j = 1, total = 0.0
-            let step = lengths.last!/Double(trail.count-1)
+            let step = lengths[path.count-1]/Double(trail.count-1)
             for i in 1..<(trail.count-1) {
                 let target = step*Double(i)
-                while j < lengths.count-1 && lengths[j] <= target { j += 1 }
+                while j < path.count-1 && lengths[j] <= target { j += 1 }
                 let t = (target-lengths[j-1])/max(0.000001,lengths[j]-lengths[j-1])
                 let u = template[j-1], v = template[j]
                 let dx = u.x+(v.x-u.x)*t-trail[i].x, dy = u.y+(v.y-u.y)*t-trail[i].y
@@ -458,20 +498,22 @@ final class Predictor {
                 let bucket = i*26+j
                 let candidates = extra[bucket].map { strokes[bucket] + $0 } ?? strokes[bucket]
                 for stroke in candidates {
-                    let restricted = preferCommon && stroke.bonus == 0 && personal[stroke.text] == nil
+                    let restricted = preferCommon && stroke.bonus == 0 && (personal.isEmpty || personal[stroke.text] == nil)
                     // Long paths with multiple turns can identify specialist
                     // words. Short gestures keep the conversational filter.
-                    let specific = restricted && length > 7 && endpoints < 1.42 && stroke.text.utf8.count >= 7
+                    let letters = stroke.text.utf8.count
+                    let specific = restricted && letters >= 5 && length > 5 &&
+                        endpoints < (letters >= 7 ? 1.68 : 1.20)
                     if restricted {
                         if !hasHistory && !specific { continue }
                         // A rounded path can be much shorter than its template.
                         // Discard only implausible spans before the full fit.
                         if Double(stroke.span)+3 < length || Double(stroke.span) > length*2.6+4 { continue }
                     }
-                    let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
-                    let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language - (preferCommon ? stroke.bonus : 0)
+                    let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14*pairWeight
+                    let bias = endpoints + 0.035*Double(letters) - language - (preferCommon ? stroke.bonus : 0)
                     var limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
-                    let shapeLimit = 1.45+1.75*detail
+                    let shapeLimit = (letters >= 7 ? 2.2 : 1.65)+2.6*detail
                     if specific && !hasHistory { limit = min(limit,shapeLimit) }
                     if restricted && !specific && restrictedMatches.count == shortlist {
                         limit = min(limit,restrictedMatches[shortlist-1].score-bias)
@@ -487,7 +529,7 @@ final class Predictor {
                     let score = bias + min(direct,softened,curved)
                     if best.count == shortlist && score >= best[shortlist-1].score { continue }
                     if specific && min(direct,softened,curved) < shapeLimit {
-                        offer((stroke.text,score+0.5,stroke.prior),to:&best)
+                        offer((stroke.text,score+0.36,stroke.prior),to:&best)
                         continue
                     }
                     if restricted && hasHistory {
@@ -530,9 +572,9 @@ final class Predictor {
             let fit = Self.flexibleFit(trail,keys:keys)
             fits.append(fit)
             #if DUCKING_TRAINING
-            trainingRow?(best[i].text,GestureRanker.features(trail,keys:keys,length:length,fit:fit))
+            trainingRow?(best[i].text,GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit))
             #endif
-            let evidence = min(0.65,(context?[best[i].text] ?? 0)*0.1)
+            let evidence = min(0.65,(context?[best[i].text] ?? 0)*0.1)*pairWeight
             // Conversational priors help on short, uncertain strokes. Ease off
             // when landmarks agree or the path supplies its own evidence.
             let uncertainty = keys.count <= 4 ? min(1,fit/1.4)*(1-detail) : 0
@@ -547,7 +589,8 @@ final class Predictor {
             if preferCommon, let start = keys.first, let end = keys.last,
                start != end, keys.drop(while:{ $0 == start }).allSatisfy({ $0 == end }) {
                 let miss = max(a.distance(start),b.distance(end))
-                cost -= straight * max(0,min(1,(0.68-miss)/0.25)) * 1.15
+                let tolerance = keys.count == 2 && a.distance(b) < 1.65 ? 0.76 : 0.68
+                cost -= straight * max(0,min(1,(tolerance-miss)/0.25)) * 1.15
                 // A finger can pass through the second key, overshoot by
                 // one key and come back. Price that as a lift error only if
                 // the approach was direct. A well-traced turn still wins.
@@ -566,7 +609,7 @@ final class Predictor {
                     }
                 }
             }
-            let prior = chat[word,default:0] * (0.9-0.55*detail)
+            let prior = chat[word,default:0] * (1.03-0.68*detail)
             let repeatBias = preferredDoubles.contains(word) && a.distance(keys[0]) < 0.55
                 ? 0.115 * min(1,fit*2) : 0
             best[i].score = cost - frequency - evidence - informal - everyday - learned
@@ -578,17 +621,25 @@ final class Predictor {
             #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL
             // Re-evaluate only plausible readings. Replace part of the
             // geometric cost, keeping context and local corrections intact.
-            if points.count > 4, length > 2,
+            if points.count > 4, length > 0.7,
                let leader = best.indices.min(by:{ ordered(best[$0],best[$1]) }),
                !directLifts.contains(leader) {
                 let floor = best[leader].score
                 // Tangent estimates need more than isolated key landmarks.
                 let support = min(1,(Double(points.count)-4)/max(8,length*0.75))
-                let weight = 0.65 * support * min(1,(length-2)/4)
-                for i in best.indices where best[i].score-floor < 1.6 {
+                let weight = 0.74 * support
+                let uncertainty = min(1,max(0,(fits[leader]-0.4)/1.3))
+                // Avoid undoing explicit phrase evidence on ambiguous
+                // paths ("off" vs "of"). Use frequency as a fallback.
+                let contextual = best.contains { $0.score-floor < 1 && chat[$0.text] != nil }
+                let priorWeight = preferCommon && !contextual ? 0.09 * uncertainty * (1-detail) : 0
+                for i in best.indices where best[i].score-floor < 2.4 {
                     let keys = Layout.path(best[i].text)
-                    let logit = GestureRanker.score(trail,keys:keys,length:length,fit:fits[i])
-                    let correction = fits[i] + (logit-14)*0.14
+                    let logit = GestureRanker.score(trail,points:points,keys:keys,length:length,fit:fits[i])
+                    // Calibrate this model's output to the scale of the
+                    // alignment cost. Bound its influence on any one word.
+                    let correction = fits[i] + (logit-18)*0.22
+                    best[i].score -= support * priorWeight * max(0,min(5,best[i].prior-3))
                     best[i].score -= weight * max(-1.4,min(1.4,correction))
                 }
             }
@@ -873,36 +924,36 @@ extension Predictor {
 // Candidate geometry only. No character identities, word frequencies,
 // document text or user history are inputs to this network.
 private enum GestureRanker {
-    // 20 features → 12 ReLU neurons → one logit. The final two numbers
+    // 34 features → 12 ReLU neurons → one logit. The final two numbers
     // in each row are the neuron bias and its output weight.
-    // Regenerate with python3 Training/train.py.
+    // Training data and regeneration instructions in Benchmarks/Human/README.md.
     private static let weights:[[Double]] = [
-        [2.043571,1.142857,-1.419142,-0.05838799,-0.01806808,2.285615,0.1505918,0.4684292,-0.8089656,-0.7366514,-2.1392,0.6930542,3.306529,0.6329728,1.065447,-0.03260541,0.1155081,0.3115302,0.2830624,-3.374694,0.1601239,1.050326],
-        [-1.506532,-4.405847,0.4263894,-0.3114161,-0.04217906,2.397996,1.82991,-0.2638622,-0.09667374,-0.2354417,0.4786556,0.2488115,-0.3576503,0.150313,1.869194,-0.6091823,0.1411815,-0.8431235,-0.04840517,-0.3801344,3.930766,-1.010952],
-        [1.62617,1.089668,-0.2281591,-0.08489775,0.03102194,-3.880637,-2.299295,-0.0005568295,0.3716442,2.633905,5.545475,0.3670337,-0.1339451,-0.4733356,-1.76115,1.987378,1.08135,-0.0569713,-0.1420972,-0.1287561,-1.301359,-1.235666],
-        [-0.8454232,-0.1230102,0.5475506,-0.07909506,0.112626,3.028582,-0.2184375,-1.057785,-0.359478,-2.694875,0.3542563,-0.02028981,-0.01090568,0.14459,-5.240378,0.0169384,0.3720946,-0.1899894,0.1158903,-0.3610381,2.356148,1.162624],
-        [0.07819587,0.162608,-1.895251,0.3196013,-0.004184379,-1.838164,0.6132095,0.552255,-0.3937074,-0.1190923,-3.597248,1.441174,0.7794936,-0.596136,3.698007,0.5428631,-0.8088823,-0.4877952,-0.1137326,3.526225,-0.3794995,1.393371],
-        [-2.475029,-1.78739,0.5439716,-0.1860367,0.1500148,-0.3351691,2.777498,-2.563253,-0.1550594,-4.241337,2.679069,0.5147003,-3.706682,0.6616888,-0.8051113,-0.7618831,-0.8786589,0.7501669,-0.1002656,3.844138,1.266194,1.594819],
-        [0.6743852,0.1071353,0.2716128,-0.3833522,0.1362981,-3.266579,-1.999515,0.09679599,0.7718405,1.386325,-4.289692,-3.086652,-0.746138,0.7111807,4.763931,-0.4372223,0.1093524,0.06904474,0.1276238,-0.4737087,0.6942395,-2.015973],
-        [1.211007,0.714485,-0.7000706,-0.2259868,0.03380907,2.385402,-2.175321,1.610058,0.6487041,0.8229521,3.997627,-1.166685,1.181505,0.02885074,-5.864657,-2.048815,0.5083386,0.9941093,-0.1251335,-1.874956,2.314143,0.9978533],
-        [-0.9899138,-0.9256143,0.3831218,0.2030401,-0.03158686,-1.374095,-0.8662067,-1.038571,0.8556699,1.235121,8.598646,3.168207,0.1226672,0.2369379,-2.744194,-0.521829,-0.1119044,0.3876327,-0.4446621,-0.3172298,-2.814893,-1.19795],
-        [0.002534663,0.5532866,0.6959097,-0.08183184,0.1168369,0.638459,1.832389,0.1976464,-0.3561253,-1.04385,-3.561223,-3.264616,0.5836943,0.8898647,2.089063,-0.2588754,-1.406554,-0.4374125,0.2068274,2.817771,-2.067888,-1.703511],
-        [-0.1642643,-0.1579732,-1.340794,0.1194105,0.1199053,2.099683,-0.6389511,-0.09863601,-0.1272927,-0.5357946,-0.3192045,-1.290175,-0.3820813,-0.2135293,-2.134909,0.3294204,0.3835407,0.6177461,-0.02159142,0.7903728,2.303849,1.01343],
-        [-1.657885,-0.4319235,0.917696,0.5076207,-0.1063533,-0.3290414,-1.540564,0.3637837,-0.1632616,0.537921,-2.929644,0.8243534,0.8949593,-0.2784782,0.5324194,-1.503965,1.155365,0.6122356,-0.2039331,0.07841714,-1.690308,-1.653591],
+        [0.2923858,1.349446,-0.2807992,0.1132091,-0.1060779,0.9855459,0.1856035,1.476649,0.1714486,1.952814,0.6985571,-0.0518225,0.9965904,-0.05669212,0.7163737,0.7021594,-0.2144768,0.4506893,-0.002964644,-2.901259,0.5884674,0.1430623,0.2100454,-0.2272852,-0.1206501,-0.07659623,0.1980987,-0.5619326,0.8593123,-0.844032,-1.128966,1.059528,-2.344199,0.2278548,0.8009033,1.313103],
+        [-0.1979292,-0.2398949,-1.223613,-0.07140978,0.2408539,-0.03844125,0.1960496,-0.1401362,-0.06373747,1.00252,-2.184406,-1.059004,-0.1298204,-0.1730409,1.604272,-0.06410191,0.07596913,-0.032886,0.2675799,1.829528,0.01054508,-0.2865609,-0.1970406,0.01164188,0.9341951,0.143364,0.2852629,0.8695262,-0.93963,0.5262302,-0.5446522,-0.1879712,-1.188834,-0.6820477,0.9107065,1.542261],
+        [-0.5619364,0.1634498,-0.1494923,-0.1281815,-0.05679189,0.01341441,0.7135975,0.5924518,-0.1519679,-2.712169,0.6115391,1.419866,0.9007503,-0.009815829,0.3116872,-1.337599,-0.6098639,-0.5383469,-0.03928763,2.213618,-0.1215549,0.8423407,0.175367,-0.003678173,-0.1453116,0.3383645,0.7800213,0.3604916,-3.00565,-0.4195067,2.413571,-1.935985,3.392372,-0.4284911,-1.09229,1.797666],
+        [0.05437079,0.07565267,0.2488933,0.05516933,0.1491569,-0.1875701,-1.799502,0.2611021,0.07753135,1.294427,1.112052,-0.4480761,-0.5213112,0.0485457,1.769051,0.01097089,0.2208513,-0.05701189,-0.5999435,2.303793,0.04848981,-0.4944312,0.3371729,0.5759764,0.07950167,0.1724061,1.113185,0.9871589,-2.026627,0.06112455,0.5790011,0.2261563,2.278418,0.9832185,-5.339899,-1.813443],
+        [-0.8827923,0.3108941,-0.05713092,0.2318674,-0.1016518,1.258866,1.373425,1.086458,-0.5503792,-0.166744,-3.896327,-1.254161,-0.4802716,0.505656,0.3457524,0.5345764,-0.9270297,0.1413468,0.1022001,-0.3427608,0.2730281,0.3805765,0.3414964,-0.09550332,0.710268,0.3229229,-0.2052567,-1.06347,2.360857,0.6039261,1.072338,0.9546075,-1.599632,0.4652684,-0.7244006,-1.289076],
+        [-0.6981671,0.1078968,-0.02916582,-0.4259502,0.06617438,3.70168,0.8604474,-0.3657419,0.05829629,-1.58872,-1.826931,1.414543,-0.1382662,-0.1268028,-3.443545,-0.3860042,0.1393752,0.2120683,-0.2189949,2.657459,-0.06959324,0.1120806,0.2899153,0.02225733,-0.4871273,-0.03141358,0.1954504,-0.128783,3.313542,0.2903625,-2.009008,0.09948511,-1.755902,-0.5882456,4.491206,1.431502],
+        [0.04382964,-0.1206028,-0.4514404,0.1874469,0.2026051,0.4916285,1.663968,-0.7570698,-0.1620899,-0.09883508,-1.19459,-0.1522946,-0.5175702,-0.009197717,1.290818,-0.6421334,-0.04144441,0.1037259,0.1695,-0.933493,-0.2779907,0.04512737,-0.2285578,0.3238284,-0.1639511,0.4032224,0.5530842,0.6674346,2.118259,-0.1651661,-2.174567,0.5763844,-1.455236,0.8845413,-0.8478795,1.34713],
+        [0.1253603,-0.7742135,0.3829339,-0.1711487,0.001918196,-0.9125325,-1.064135,0.1693958,0.1678342,0.585869,0.03673003,-0.2770216,-0.237466,-0.1465577,1.931769,1.457894,0.2252621,0.04218074,-0.1317896,-0.5521607,0.03621055,2.489173,-0.2046722,-3.245436,-0.1005808,0.4036918,-0.1027017,0.9594783,-0.1653453,-0.1961677,0.6784279,-0.5575448,0.9063938,-0.1843039,-1.420953,-1.246639],
+        [-0.4155006,0.2042339,0.224608,-0.684949,-0.03025454,-0.1211327,-0.1992949,0.3224398,-0.1815218,-1.70778,0.3251074,0.7863538,0.9256036,-0.1839318,-1.698596,-0.7983923,-0.01894059,0.3770701,-0.2997443,1.510091,-0.2461765,0.2549543,-0.1756887,-0.4607487,0.7346431,-0.03512391,0.06333027,0.1043908,3.303606,-0.08171703,0.3505948,0.06839669,-0.557918,-0.1128755,2.507628,1.305851],
+        [-1.391303,0.2735124,-0.272955,-0.1914925,9.540873e-05,-1.402055,1.170435,-0.303987,-0.5670344,-2.021739,0.4586664,0.8721014,-1.012469,-0.09031997,-0.7919616,0.04409603,0.09085996,-0.3940126,-0.06626463,3.396966,-0.174737,0.09507287,-0.1284482,-0.2806539,0.4051561,0.3936992,0.09875829,-1.404053,-2.557637,0.03310323,0.5275839,-1.094156,-1.197198,-0.09335323,5.747428,1.09599],
+        [-0.07676203,-0.6130456,-0.6322972,-0.2128196,0.2179674,3.203702,-0.01480322,0.4492718,-0.7254686,-1.469132,1.052852,-0.7667046,-0.6074921,0.1616591,-2.441323,0.1099318,-0.3211499,0.3747872,-0.2691772,-1.147496,0.00536178,0.02857887,0.3148806,0.1810695,-0.7909539,0.08541882,-0.004661893,0.5186055,0.8553968,-0.1671824,-0.07780377,0.9218006,-0.2932351,0.7508597,2.59307,1.462804],
+        [-0.3255748,-1.474466,0.009628393,0.1773844,-0.01609716,-2.162084,1.169969,-0.6853757,-0.4380444,-0.6492399,1.121199,1.093105,0.5808532,-0.2327497,3.345103,-2.162709,-0.3300582,-0.6420502,-0.3203282,1.17932,0.4784193,0.04341363,0.4579026,0.2039771,0.3740546,1.397021,0.2385592,1.763426,-4.154167,0.3363823,0.5367685,-0.1241491,-0.8058168,-0.1668434,0.7702089,1.155128],
     ]
 
-    static func score(_ trail:[Point],keys:[Point],length:Double,fit:Double) -> Double {
-        let values = features(trail,keys:keys,length:length,fit:fit)
+    static func score(_ trail:[Point],points:[Point],keys:[Point],length:Double,fit:Double) -> Double {
+        let values = features(trail,points:points,keys:keys,length:length,fit:fit)
         var logit = 0.0
         for row in weights {
-            var sum = row[20]
+            var sum = row[34]
             for i in values.indices { sum += row[i]*values[i] }
-            logit += max(0,sum)*row[21]
+            logit += max(0,sum)*row[35]
         }
         return logit
     }
 
-    static func features(_ trail:[Point],keys:[Point],length:Double,fit:Double) -> [Double] {
+    static func features(_ trail:[Point],points:[Point],keys:[Point],length:Double,fit:Double) -> [Double] {
         var path = [Point]()
         for k in keys where k != path.last { path.append(k) }
         let start = trail[0].distance(path[0])
@@ -940,6 +991,51 @@ private enum GestureRanker {
             values.append(peak.squareRoot())
             values.append(tangent/max(1,length))
         }
+        // A thumb can pass through the intended final key before lifting.
+        // Distinguish an overshoot from an equally distant sideways miss.
+        func along(_ point:Point,_ key:Point,_ neighbor:Point) -> Double {
+            let dx = key.x-neighbor.x, dy = key.y-neighbor.y
+            return ((point.x-key.x)*dx+(point.y-key.y)*dy)/max(1,key.distance(neighbor))
+        }
+        let first = path[0], last = path[path.count-1]
+        values += [trail[0].x-first.x, trail[0].y-first.y, trail[23].x-last.x, trail[23].y-last.y]
+        values.append(along(trail[0],first,path[min(1,path.count-1)]))
+        values.append(along(trail[23],last,path[max(0,path.count-2)]))
+        values.append(trail.prefix(6).map { first.distance($0) }.min()!)
+        values.append(trail.suffix(6).map { last.distance($0) }.min()!)
+        // A shape can have plausible endpoints yet skip a defining turn.
+        var total = 0.0, worst = 0.0
+        for key in path {
+            var nearest = Double.infinity
+            for point in trail {
+                let dx = point.x-key.x, dy = point.y-key.y
+                nearest = min(nearest,dx*dx+dy*dy)
+            }
+            total += nearest.squareRoot()
+            worst = max(worst,nearest)
+        }
+        values += [total/Double(path.count),worst.squareRoot()]
+        // Equal-distance samples discard the pauses around turns. Sample
+        // the original touch stream at fixed fractions too. Compare it to
+        // motion between successive keys, with some tolerance for tempo.
+        var fixed = 0.0, flexible = 0.0, nearestKey = 0.0, rhythm = 0.0
+        for i in 1..<12 {
+            let index = (i*(points.count-1)+6)/12
+            let point = points[index]
+            let phase = Double(i*(path.count-1))/12
+            let j = Int(phase)
+            let a = path[j], b = path[min(j+1,path.count-1)]
+            let t = phase-Double(j)
+            let desired = Point(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+            let miss = point.distance(desired)
+            fixed += miss
+            let earlier = points[max(0,index-points.count/10)]
+            let later = points[min(points.count-1,index+points.count/10)]
+            flexible += min(miss,earlier.distance(desired),later.distance(desired))
+            nearestKey += min(point.distance(a),point.distance(b))
+            rhythm += point.distance(trail[i*2])
+        }
+        values += [fixed/11,flexible/11,nearestKey/11,rhythm/11]
         return values
     }
 }
