@@ -1282,6 +1282,17 @@ _ = typeLine("i lobe you ")
 text = "another document"
 typing.choose("i love you")
 expect(text == "another document","refuse stale phrase edit")
+for (literal,offer) in [("were ready","we're ready"),("well meet","we'll meet"),("its time","it's time"),("lets talk","let's talk")] {
+    expect(typeLine(literal+" ") == literal+" ","keep ambiguous spelling "+literal)
+    expect(typing.displayedOptions.contains(offer),"offer contraction "+offer)
+    typing.choose(offer)
+    expect(text == offer+" ","accept contraction "+offer)
+    expect(typing.undoLast() && text == literal+" ","undo contraction "+offer)
+}
+_ = typeLine("were ready ",prefix:"they ")
+expect(!typing.displayedOptions.contains("we're ready"),"respect host context outside the current typing window")
+_ = typeLine("well played ")
+expect(!typing.displayedOptions.contains("we'll played"),"respect completed adjective")
 _ = typeLine("they were going ")
 expect(!typing.displayedOptions.contains("we're going"),"do not offer an incorrect contraction")
 _ = typeLine("they ")
@@ -1742,6 +1753,16 @@ do {
         expanded.reconsider(Layout.path(word.lowercased()),alternatives:[word,"other"],
                             next:following,previous:cue)
     }
+    expect(double("Were","ready") == "We're","keep sentence case on contractions")
+    expect(double("Well","meet") == "We'll","distinguish identical well and we'll paths")
+    expect(double("Its","time") == "It's","offer contracted pronoun at sentence start")
+    expect(double("ill","bring") == "I'll","capitalize the first person")
+    expect(double("were","working",after:"they") == nil,"keep explicit subject")
+    expect(double("were","working",after:"drivers") == nil,"respect an unfamiliar plural subject")
+    expect(double("its","way",after:"on") == nil,"keep possessive determiner")
+    expect(double("WERE","ready") == nil,"preserve uppercase acronyms")
+    expect(expanded.reconsider(Layout.path("well"),alternatives:["well","other"],next:"play",input:.typing) == nil,
+           "wait for play or played")
     expect(double("To","much") == "Too","keep sentence capitalization")
     expect(double("TO","much") == nil && double("to","FAR") == nil,"protect capitalized acronyms")
     expect(double("feel","asleep",after:"i") == "fell","resolve past tense")

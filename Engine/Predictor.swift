@@ -2916,6 +2916,16 @@ final class Predictor {
             }
             #endif
         }
+        // An apostrophe requires no extra turn. If the preceding word
+        // selects one spelling, retain the other as the first alternative.
+        // Only these two spellings compete here, never a shorter path.
+        if preferCommon, !prev.isEmpty, let lead = best.first,
+           let form = language?.apostrophe(after:prev,for:lead.text), form != lead.text,
+           known.contains(form), personal[lead.text] == nil, personal[form] == nil,
+           habits?.frequent(lead.text) != true, match(lead.text) == nil {
+            best.removeAll { $0.text == form }
+            best.insert((form,lead.score-0.12,lead.prior),at:0)
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -3319,6 +3329,27 @@ final class Predictor {
         return original > 1.5 && original-alternative > 4 && original-alternative-(a-b) > 3.5
     }
 
+    // Uppercase only the first letter. Capitalizing each component
+    // of a contraction would produce “We’Re” in some locales.
+    private static func restoreCase(_ word:String,like original:String) -> String {
+        if original.first?.isUppercase == true || word.hasPrefix("i'") {
+            return word.prefix(1).uppercased()+word.dropFirst()
+        }
+        return word
+    }
+
+    // Tapped words have no swipe evidence. Offer a contraction only when
+    // the completed word on the right supports it and the left permits it.
+    func typedContraction(_ raw:String, previous:String, next:String) -> String? {
+        let word = raw.lowercased()
+        guard !Self.protectedCase(raw), !Self.protectedCase(next),
+              personal[word] == nil, let language,
+              let value = language.spellingChoice(word,previous:previous,right:next.lowercased()),
+              value.contains("'"), value != word, personal[value] == nil,
+              previous.isEmpty || language.apostrophe(after:previous,for:word) == value else { return nil }
+        return Self.restoreCase(value,like:raw)
+    }
+
     enum Continuation { case swipe, typing, completed }
 
     // Keep the stroke in the decision. A frequent phrase alone cannot
@@ -3336,7 +3367,8 @@ final class Predictor {
         // Repeated letters can have the same path even on a perfect
         // stroke. A new continuation may distinguish them. Never promote
         // a spelling over an explicit tense or particle cue.
-        let spelling = language?.spellingChoice(word,previous:previous,right:right)
+        let spelling = language?.spellingChoice(word,previous:previous,right:right,partial:input == .typing)
+        if spelling == word, language?.hasApostrophePair(word) == true { return nil }
         var useOriginalComparison = spelling == nil
         if let spelling, spelling != word, eligible(spelling),
            next == right, !Self.protectedCase(next), !Self.shorthand.contains(right), personal[right] == nil {
@@ -3349,7 +3381,7 @@ final class Predictor {
             // the two-sided comparison when only that one cue is visible.
             if before.isEmpty && fixed == "off" { useOriginalComparison = true }
             if !range && fixed != word {
-                return original.first?.isUppercase == true ? spelling.capitalized : spelling
+                return Self.restoreCase(spelling,like:original)
             }
         }
         // Before four letters only offer an alternate spelling of the
@@ -5154,6 +5186,7 @@ private final class SwipeLanguage {
         let other: String
         let scores: [String:Int]
         let left: [String:Int]
+        let opening: [String:Int]?
     }
     private let doubles: [String:DoubleLetter]
     private let single: [String:String]
@@ -5162,12 +5195,31 @@ private final class SwipeLanguage {
         doubles[word]?.other == other || single[word] == other
     }
 
-    func spellingChoice(_ word:String, previous:String, right:String) -> String? {
+    func hasApostrophePair(_ word:String) -> Bool {
+        doubles[single[word] ?? word]?.other.contains("'") == true
+    }
+
+    func apostrophe(after previous:String, for word:String) -> String? {
+        let key = single[word] ?? word
+        guard let pair = doubles[key], pair.other.contains("'"),
+              let vote = pair.left[previous] else { return nil }
+        return vote > 0 ? pair.other : key
+    }
+
+    func spellingChoice(_ word:String, previous:String, right:String, partial:Bool = false) -> String? {
         let key = single[word] ?? word
         guard let pair = doubles[key] else { return nil }
         let direction = key == word ? 1 : -1
         if pair.left[previous] == -direction { return word }
-        guard let value = pair.scores[right] else { return nil }
+        guard let value = pair.scores[right] ?? (previous.isEmpty ? pair.opening?[right] : nil) else { return nil }
+        // Both "they were working" and "we're working" fit this
+        // predicate. Don't infer a missing subject in mid-sentence.
+        if key == "were", !previous.isEmpty, pair.left[previous] == nil, value > 0 { return word }
+        // "We'll play" and "well played" disagree until the word ends.
+        // Defer the preview while an opposing continuation is possible.
+        if partial && pair.opening != nil && pair.scores.contains(where:{
+            $0.value != value && $0.key.hasPrefix(right)
+        }) { return word }
         return value > 0 ? pair.other : key
     }
 

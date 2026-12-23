@@ -14,6 +14,8 @@ Swipe from the gap between I and O down to N after “log” and again after “
 
 Try a loose A-to-S swipe that ends closer to D. The same motion can give “just as” or “please add”. A wide turn from A through N can give “salt and” or “ask anna”. Ducking learns which words tend to follow similar phrases. That lets it use a wider vocabulary when two suggestions are close. A clear gesture or a saved spelling takes priority. [See the comparison tests](Benchmarks/Results.md#build-48--choosing-between-familiar-words).
 
+Type **were ready** and press Space. Tap **we’re ready** in the suggestion bar to accept the apostrophe. Try **they were ready** next. Ducking uses the subject to keep “were”. When swiping, try the same W–E–L motion after “as” and “I think” for “as well” and “I think we’ll”. These decisions run on the device.
+
 Try swiping “our son” and “sometime soon”. The letters trace the same path, so Ducking can use the previous word to choose the spelling. For different paths like “at” and “art”, it also checks how close your thumb came to the middle key and how long it stayed there.
 
 If a word is missing from all three suggestions, Ducking can now use the order of keys along your swipe to find it. A strong match can take first place. A weaker one can appear on the right without changing your text. [See how this works on recorded swipes](Benchmarks/Results.md).

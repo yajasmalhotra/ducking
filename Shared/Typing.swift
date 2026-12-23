@@ -357,9 +357,11 @@ final class Typing: ObservableObject {
     private func suggestPhrase(_ history:[String], separator:String, split:String? = nil) {
         guard let snapshot, let model, !history.isEmpty, predictions, canReplace() else { return }
         let window = Array(history.suffix(6))
-        guard snapshot.hasSuffix(window.joined(separator:" ")+separator) else { recent=[]; return }
+        let suffix = window.joined(separator:" ")+separator
+        guard snapshot.hasSuffix(suffix) else { recent=[]; return }
         recent = separator == " " ? window : []
-        var candidate = model.phraseSuggestion(window)
+        let preceding = window.count > 1 ? Self.swipeContext(String(snapshot.dropLast(suffix.count).suffix(96))).last : nil
+        var candidate = model.phraseSuggestion(window,preceding:preceding ?? "")
         if let split, let raw = window.last { candidate = (raw,split) }
         guard let candidate,
               !candidate.original.split(separator:" ").contains(where:{ personal[Self.normalized(String($0))] != nil }),

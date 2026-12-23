@@ -514,16 +514,20 @@ extension Predictor {
         "youll":"you'll","theyre":"they're","were":"we're","thats":"that's","whats":"what's"
     ]
     // Only offer ambiguous real words for review. Never silently change earlier text.
-    func phraseSuggestion(_ input:[String]) -> (original:String, replacement:String)? {
+    func phraseSuggestion(_ input:[String], preceding:String = "") -> (original:String, replacement:String)? {
         guard input.count >= 2 else { return nil }
         // Keep a repair visible as the user finishes the rest of the phrase.
         for i in (0..<(input.count-1)).reversed() {
             let raw = input[i], lower = raw.lowercased()
             let next = input[i+1].lowercased()
+            let left = i == 0 ? preceding : input[i-1].lowercased()
+            if let form = typedContraction(raw,previous:left,next:input[i+1]) {
+                return (input[i...].joined(separator:" "),([form]+input[(i+1)...]).joined(separator:" "))
+            }
             guard let expanded = Self.contractions[lower],
                   let support = pairs[expanded.lowercased()]?[next],
                   support >= log(20.0), support > (pairs[lower]?[next] ?? 0)+1.1,
-                  !(i > 0 && ["were","ill","its","well","id"].contains(lower)) else { continue }
+                  left.isEmpty || !["were","ill","its","well","id","lets"].contains(lower) else { continue }
             let fixed = raw.first?.isUppercase == true ? expanded.prefix(1).uppercased()+expanded.dropFirst() : expanded
             return (input[i...].joined(separator:" "),([fixed]+input[(i+1)...]).joined(separator:" "))
         }

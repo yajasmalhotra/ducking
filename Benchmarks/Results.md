@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 62 · When the same motion needs an apostrophe
+
+“Were” and “we’re” trace the same keys. So do “its” and “it’s”, “well” and “we’ll”, “ill” and “I’ll”, and “lets” and “let’s”. Ducking uses the preceding word to choose between those spellings on a swipe. It can offer a correction once the next word supplies more evidence. This second step always needs a tap. A typed phrase can also get a suggestion. The learned spelling tables add 7,198 bytes to the context file.
+
+Each row below covers 1,344 attempts. The two spellings in a pair get identical initial motions. The first two columns of results count complete phrases entered correctly without intervention. The last two count additional correct phrases after choosing an offered repair. Rejected motions count as misses. The baseline is Build 61.
+
+| Synthetic input | Immediate before | Immediate after | Extra with one tap before | Extra with one tap after |
+| --- | ---: | ---: | ---: | ---: |
+| Swipe then type, development | 631 | 807 | 21 | 240 |
+| Swipe then type, second set | 618 | 758 | 6 | 262 |
+| Swipe twice, development | 566 | 725 | 73 | 226 |
+| Swipe twice, second set | 579 | 715 | 7 | 228 |
+| Swipe then type, new challenge | 564 | 581 | 0 | 76 |
+| Swipe twice, new challenge | 503 | 520 | 0 | 54 |
+
+On the second set, typing the next word gave the intended phrase within one tap in 1,020 of 1,344 cases, up from 624. Swiping both words gave 943, up from 586. No correct phrase received a conflicting two-word suggestion at the end of the first four runs. The check counts offers that keep the intended final word. Incorrect first words can still receive unrelated suggestions. A missed turn can yield “is” instead of “its”, which an apostrophe alone cannot repair.
+
+I wrote the challenge set after freezing Build 62. It uses the same gesture generator with new seeds and phrases, including “the tickets were sold” and “we’re sold”. Gains were smaller. On this set 18 unwanted suggestions remained in each mode, all for “its only”. The model still missed phrases such as “we’ll decide” and “the site lets visitors”.
+
+These are targeted synthetic checks with overlapping training vocabulary. [Replay instructions](Human/README.md#identical-swipes-with-and-without-an-apostrophe) describe the prompts, selection criteria and baseline.
+
+The 663 qualifying recorded FUTO controls all target plain spellings. With the next word entered as taps, immediate successes rose from 612 to 613. One-tap recoveries rose from one to two. Six conflicting suggestions remained on already correct phrases across the two splits. The full cold replay of 100,966 recorded gestures changed one result from “Henry fell I’ll” to “Henry fell ill” compared with the stored Build 55 replay. Development scored 46,853 first and 48,621 top three out of 52,565. Test remained 43,041 first and 44,756 top three out of 48,401. The recorded results provide little evidence about how often people intend contractions.
+
 ## Build 61 · Swipe a new name after typing it once
 
 After you tap the quoted spelling of a new name, Ducking can recognize its first swipe. It compares the name with the ordinary first choice using the existing shape and timing networks. A small logistic model weighs those readings alongside the path fit and spelling differences. The model was fitted on 15,310 comparisons from generated swipes and the public training split. The ten coefficients are compiled into the keyboard. [Training and replay instructions](Human/README.md#first-swipe-after-a-typed-name) cover both the positive and misleading examples.

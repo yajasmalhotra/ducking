@@ -70,10 +70,106 @@ def fit(counts, tables):
     return {w: int(np.sign(v)) for w, v in zip(words, odds) if abs(v) >= 2.9}
 
 
+# The contraction and ordinary spelling have exactly the same path.
+# Each tuple supplies preceding and following words for low-coverage
+# conversational constructions. Public sentences supply both sides.
+reporting = "think thought knew know guess suppose believe hope sure said say maybe apparently glad afraid wonder realize remember"
+subjects = "he she it who that this app update keyboard button feature option tool"
+actions = "send leave call make bring play stay try meet talk catch have get see find ask come go give start check use take look tell run grab plan move keep help work eat finish watch"
+forms = {
+    ("were", "we're"): (
+        ("i you they we there these those people friends things kids both others all","they you we there those these"),
+        (reporting,"ready alone happy fine sorry late here home leaving coming getting back together open busy closed")),
+    ("its", "it's"): (
+        ("under over lost keeps kept changed uses makes takes at with on of for in by from has during holds",
+         "size owner end side color centre center value position shape life purpose place head name way own cost tail power number price"),
+        (reporting+" if because unless but now","hot cold easy hard late great bad good fine raining working true false possible clear already been getting really time")),
+    ("well", "we'll"): (
+        ("doing went worked very too pretty really as so quite extremely surprisingly fairly amazingly unusually done feeling",
+         "done made worth known earned said played deserved written received enough below above"),
+        (reporting+" then tomorrow hopefully", actions+" need be")),
+    ("ill", "i'll"): (
+        ("fell feel felt feeling become became seriously very terminally mentally terribly extremely quite critically suddenly gravely still sick",
+         "health effects effect person patient people patients child advised fitting"),
+        (reporting, actions+" need be")),
+    ("lets", "let's"): (
+        (subjects, "him her you them us me people everyone users players"),
+        ("okay ok hey alright so please anyway now", actions+" not do build")),
+}
+
+
+def apostrophes(before, following, opening, tables):
+    # Learn from both embedding tables, as for repeated keys. The words
+    # after pronoun + auxiliary constructions provide additional examples
+    # of verbs, predicates and possessive noun phrases.
+    parallels = {
+        "its": ["our", "their", "his", "my"],
+        "it's": ["that's", "he's", "she's"],
+        "we're": ["they're", "you're", "i'm"],
+        "i'll": ["we'll", "will"],
+        "we'll": ["i'll", "will"],
+    }
+    result = {}
+    for pair, examples in forms.items():
+        def votes(side):
+            counts = before if side == 0 else following
+            groups = []
+            for word, extra in zip(pair, examples):
+                group = counts.get(word, Counter()).copy()
+                if side == 1:
+                    for related in parallels.get(word, []):
+                        for term, count in following.get(related, {}).items():
+                            if count >= 3:
+                                group[term] += min(9, count//2)
+                group.update({w: 18 for w in extra[side].split()})
+                groups.append(group)
+            votes = fit(groups, tables)
+            return {w: y for w,y in votes.items()
+                    if w.isalpha() and min(g[w] for g in groups) < 4}
+        # An initial "were" is often a question. An internal "were" is
+        # commonly followed by the same predicates as "we're". Learn
+        # additional opening-only cues from declarative constructions.
+        plain, contracted = pair
+        start = {}
+        for term, count in opening[contracted].items():
+            if count >= 3 and not opening[plain][term]:
+                start[term] = 1
+        if plain == "were":
+            for role in ("i'm", "they're", "you're", "he's", "she's", "we're"):
+                for term in opening[role]:
+                    if len(term) > 4 and term.endswith("ing") and not term.endswith("thing"):
+                        start[term] = 1
+        left, right = votes(0), votes(1)
+        # A verb like "remember" can take both a clause and a noun
+        # phrase. Require independent evidence for an automatic swap.
+        if plain == "its":
+            for w, vote in list(left.items()):
+                counts = following.get(w, Counter())
+                objects = sum(counts[t] for t in ("my","your","our","his","their"))
+                clauses = sum(counts[t] for t in ("it's","he's","she's","we're","they're","i'm"))
+                if vote > 0 and (counts["its"] or clauses < 2 or clauses < objects):
+                    del left[w]
+        # "Its only ..." may introduce a noun. "Were a ..." may start
+        # a question. Don't decide from these words alone.
+        ambiguous = {"its":"only still very quite too most more",
+                     "were":"a an the both"}.get(plain,"")
+        for w in ambiguous.split():
+            right.pop(w, None)
+            start.pop(w, None)
+        result[plain] = {"other":contracted, "left":left, "scores":right,
+                         "opening":{w:v for w,v in start.items() if w not in right}}
+    return result
+
+
+
 def train(rows, model):
     tables = features(model)
     next_words, before = {}, {}
+    opening = {word: Counter() for word in [w for pair in forms for w in pair] +
+               ["i'm", "they're", "you're", "he's", "she's"]}
     for row in rows:
+        if row[0] in opening:
+            opening[row[0]][row[1]] += 1
         for word, right in zip(row, row[1:]):
             next_words.setdefault(word, Counter())[right] += 1
             before.setdefault(right, Counter())[word] += 1
@@ -102,6 +198,7 @@ def train(rows, model):
                 if max(a[w], b[w]) >= 5 and max(a[w], b[w]) >= share*sum(next_words[w].values())
                 and max(a[w], b[w]) >= 6*(1+min(a[w], b[w]))}
         result[pair[0]] = {"other": pair[1], "scores": votes, "left": left}
+    result.update(apostrophes(before,next_words,opening,tables))
     return result
 
 

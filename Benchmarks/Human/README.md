@@ -1508,3 +1508,23 @@ done
 ```
 
 In `--typed` mode the first row supplies only a hypothetical confirmed spelling. Its path never enters recognition or learning. The recorded positive replay substitutes this action for the first occurrence of a repeated target outside the tap dictionary. The distractor replay instead pairs a real swipe with a fabricated spelling that shares its endpoints. It measures accidental promotions. The hard synthetic pairs include identical key sequences such as “mesage” and “message”. The runner skips groups whose initial spelling is already recognized. An ineligible spelling such as a name with too few distinct letters still counts in the results. Neither acceptance of a spelling nor subsequent corrections are inferred from a real user's edits.
+
+## Identical swipes with and without an apostrophe
+
+Use the CC0 sentences, model regeneration command and verification in [Repeated letters and the next word](#repeated-letters-and-the-next-word). The additional classifier votes use both embedding tables, nearby words and conversational examples. Related pronouns supply extra examples for scarce predicates. Counts at the start of a clause are kept separately. The automatic choice for “its” requires evidence from other pronoun constructions before it can become “it’s”.
+
+The generator fixes 21 pairs of phrases per set. For each pair it makes 32 motions, each repeated exactly for the two different contexts. The editor receives the prefix and the first motion. It receives the continuation as literal keystrokes or a second gesture. Rejections count as misses. A recovery counts only if selecting the displayed suggestion produces the intended text and leaves Undo available.
+
+```sh
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Mixed.swift -o "$d/mixed"
+for mode in "" "--check" "--both" "--both --check" "--challenge" "--both --challenge"; do
+    python3 Benchmarks/Human/apostrophes.py $mode | "$d/mixed"
+done
+for split in dev test; do
+    python3 Benchmarks/Human/apostrophes.py --recorded < "$d/$split-motion.tsv" | "$d/mixed"
+done
+```
+
+Run the loop in Bash. For the baseline, use the same runner with Engine and Shared from `532d3df` and run from that checkout so it reads the corresponding resources. Use `--rows` on the executable for individual results. The synthetic prompts overlap the training examples. The second set varies the phrases and seeds and was used during development. The challenge set was added after freezing Build 62 and uses additional phrases and seeds.
+
+The recorded control requires the original prompt order from `prepare.py --intent`. It preserves the physical stroke and checks that the next row has the expected history before tapping its target word. All qualifying first words in these files use plain spellings. This measures unwanted changes to ordinary words. It cannot establish recall for human attempts at contractions.

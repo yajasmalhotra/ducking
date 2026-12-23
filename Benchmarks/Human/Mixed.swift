@@ -26,22 +26,26 @@ import Foundation
         while let line = readLine() {
             let f = line.split(separator:"\t",omittingEmptySubsequences:false)
             let target = String(f[0]), prefix = String(f[1]), right = String(f[5])
-            let duration = Double(f[2])!
-            let xy = f[3].split(separator:" ").map { Double($0)! }
-            let t = f[4].split(separator:" ").map { Double($0)! }
-            var path = [Point](), motion = SwipeMotion()
-            for i in t.indices {
-                let p = Point(xy[2*i],xy[2*i+1])
-                if i > 0 && i+1 < t.count {
-                    let last = path.last!
-                    if hypot((p.x-last.x)*44,(p.y-last.y)*56) < 1 { continue }
-                    motion.observe(start:path[0],point:p,at:t[i])
+            func gesture(_ offset:Int) -> [Point]? {
+                let duration = Double(f[offset])!
+                let xy = f[offset+1].split(separator:" ").map { Double($0)! }
+                let t = f[offset+2].split(separator:" ").map { Double($0)! }
+                var path = [Point](), motion = SwipeMotion()
+                for i in t.indices {
+                    let p = Point(xy[2*i],xy[2*i+1])
+                    if i > 0 && i+1 < t.count {
+                        let last = path.last!
+                        if hypot((p.x-last.x)*44,(p.y-last.y)*56) < 1 { continue }
+                        motion.observe(start:path[0],point:p,at:t[i])
+                    }
+                    path.append(p)
                 }
-                path.append(p)
+                guard SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:false,
+                      movingFor:motion.movingTime(until:duration),times:motion.times) else { return nil }
+                return path
             }
             total += 1
-            guard SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:false,
-                  movingFor:motion.movingTime(until:duration),times:motion.times) else { rejected += 1; continue }
+            guard let path = gesture(2) else { rejected += 1; continue }
             editor.endSession()
             text = prefix.isEmpty ? "" : prefix+" "
             editor.refresh(external:true)
@@ -55,20 +59,25 @@ import Foundation
                       label.split(separator:" ").first?.lowercased() != first else { return nil }
                 return label.lowercased()
             }
-            var tail = ""
-            for c in right {
-                tail.append(c)
-                let start = DispatchTime.now().uptimeNanoseconds
-                editor.tap(String(c))
-                times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
-                preview = offer(tail)
-                if tail != right && preview != nil { partial = true }
+            if f.count == 9 {
+                guard let end = gesture(6) else { rejected += 1; continue }
+                editor.swipe(end,fallback:"_")
+            } else {
+                var tail = ""
+                for c in right {
+                    tail.append(c)
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    editor.tap(String(c))
+                    times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
+                    preview = offer(tail)
+                    if tail != right && preview != nil { partial = true }
+                }
+                if partial { premature += 1 }
+                if let preview {
+                    if preview == intended { early += 1 } else { misleading += 1 }
+                }
+                editor.tap(" ")
             }
-            if partial { premature += 1 }
-            if let preview {
-                if preview == intended { early += 1 } else { misleading += 1 }
-            }
-            editor.tap(" ")
             let after = offer(right)
             let good = text.lowercased() == (prefix.isEmpty ? "" : prefix+" ")+intended+" "
             if good { correct += 1 }
