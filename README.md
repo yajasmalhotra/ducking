@@ -6,6 +6,8 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 
 For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).
 
+When a swipe could mean “developer” or “developed”, Ducking checks the preceding word and the last part of the stroke together. Try the same loose swipe after “a” and “we”. An ambiguous ending can change with the sentence. A precise swipe still wins.
+
 For a two-letter swipe, Ducking checks how far your thumb drifted along the stroke and across it. If there’s no preceding word, landing clearly on both keys can settle a close call. In a phrase, a small on-device model weighs those offsets against the preceding words. You can still pick the other reading from the suggestions when it’s available.
 
 ## First launch

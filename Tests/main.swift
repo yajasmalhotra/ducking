@@ -247,6 +247,44 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Downsampled synthetic strokes from Human/modern.py. Repeat each
+// ambiguous gesture with the same lift and a different preceding word.
+do {
+    func predict(_ path:[Point],_ previous:String) -> String? {
+        expanded.swipe(path,after:previous,phrasePrefix:[previous]).first
+    }
+    let screenshots = [
+        Point(1.621,1.444),Point(2.318,1.965),Point(3.471,2.208),Point(3.409,1.241),
+        Point(2.929,0.677),Point(3.423,1.437),Point(6.006,2.382),Point(3.007,1.504),
+        Point(3.577,1.353),Point(6.814,1.139),Point(7.624,0.715),Point(6.605,0.537),
+        Point(4.252,0.533),Point(3.358,0.898),Point(2.302,1.331),Point(2.303,1.522)
+    ]
+    expect(predict(screenshots,"some") == "screenshots","some screenshots")
+    expect(predict(screenshots,"i") == "screenshotted","i screenshotted")
+    let developer = [
+        Point(2.810,1.487),Point(2.478,0.913),Point(3.375,1.494),Point(4.184,2.261),
+        Point(2.940,1.368),Point(6.237,1.288),Point(8.328,0.890),Point(8.654,0.606),
+        Point(7.960,0.587),Point(4.809,0.435),Point(2.712,0.416),Point(2.818,0.550)
+    ]
+    expect(predict(developer,"a") == "developer","a developer")
+    expect(predict(developer,"we") == "developed","we developed")
+    let vibecoded = [
+        Point(5.010,2.478),Point(6.661,1.068),Point(6.461,1.994),Point(4.109,1.375),
+        Point(2.962,0.965),Point(4.558,1.862),Point(4.549,1.864),Point(5.884,1.363),
+        Point(7.290,0.627),Point(3.401,0.952),Point(2.460,0.308),Point(2.532,0.794)
+    ]
+    expect(predict(vibecoded,"i") == "vibecoded","i vibecoded")
+    expect(predict(vibecoded,"she") == "vibecodes","she vibecodes")
+    let shared = [
+        Point(1.673,1.173),Point(1.984,1.258),Point(3.384,1.331),Point(4.702,1.367),
+        Point(4.622,1.513),Point(2.637,1.364),Point(2.012,1.228),Point(3.209,0.676),
+        Point(2.643,0.324),Point(2.375,0.505),Point(2.544,0.790),Point(2.710,0.990)
+    ]
+    expect(predict(shared,"some") == "shared","some shared")
+    expanded.setPersonal(["Vibecodes"])
+    expect(predict(vibecoded,"i")?.lowercased() == "vibecodes","keep a saved spelling ahead of the ending model")
+    expanded.setPersonal([])
+}
 // Simulated fast stroke 1204 from Benchmarks/Human/sequence.py. P and O
 // are barely separated and the last two turns of "posted" are clipped.
 do {

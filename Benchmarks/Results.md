@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 41 · Ambiguous swipe endings
+
+“I vibecoded” and “she vibecodes” can have almost the same final stroke. When two closely ranked words share a stem, a small on-device model now compares the path through the keys, the lift location, word frequency and the preceding word. It reuses the existing key sequence reading. A possible plural needs evidence of a final S. This prevents “some shared” from turning into “some shares” on six control swipes that failed during development.
+
+[Replay instructions](Human/README.md#ambiguous-swipe-endings) compare b825c9f with Build 41. These are first choices without personalization. Rejected gestures count as misses. Gains and losses count changes in first-choice correctness.
+
+| Set | Attempts | First, 40 → 41 | Top three, 40 → 41 | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Modern vocabulary and controls | 5,376 | 4,578 → 4,649 | 5,041 → 5,045 | 71 | 0 |
+| Fresh paired gestures and controls | 2,304 | 2,013 → 2,084 | 2,241 → 2,241 | 71 | 0 |
+| FUTO development | 52,565 | 46,296 → 46,309 | 48,079 → 48,079 | 13 | 0 |
+| FUTO test | 48,401 | 42,489 → 42,500 | 44,251 → 44,251 | 11 | 0 |
+| First public sample | 11,222 | 9,911 → 9,914 | 10,263 → 10,263 | 3 | 0 |
+| Second public sample | 11,604 | 10,097 → 10,097 | 10,489 → 10,489 | 0 | 0 |
+
+The modern set informed tuning. It recovered 14 of the 17 first choices lost in Build 40. “A developer” rose from 18 to 41 of 48, “I vibecoded” from 38 to 48 and “some screenshots” from 45 to 48. “A subagent” stayed at 47 of 48. The fresh set uses new strokes and emphasizes similar endings. Its biggest gains came from “a listener” and “a developer”. Many words and contexts recur. The public results show a much smaller overall benefit of about 0.02 percentage points on the test split. These recordings use public prompts and are reused across builds.
+
+The ten-unit selector trained on 9,432 close comparisons, including 315 correct alternatives, from 19,000 simulated strokes and 15,636 public training strokes. A table of 199 preceding words estimates how likely each ending is in context. Together they add 10,396 bytes to the bundled model. No cloud model or new permissions are involved.
+
+Across three interleaved optimized Mac runs per build on the modern set, median decoder latency rose from 0.869 to 0.879 ms. Median p95 rose from 1.924 to 1.935 ms. The replay process peaked at about 29.1 MiB for both builds. These numbers exclude activation, rendering and haptics.
+
+The regression suite, benchmarks, signed device build, simulator build and Mac preview passed. The saved simulator reopened Practice with Ducking selected after installation. Low disk space prevented a separate simulator run of the host UI suite. This build has no physical iPhone measurements.
+
 ## Build 40 · Suggestions while typing
 
 After “let me k” the suggestion strip now offers “know” alongside the literal “k”. After “vibe c” it offers “coding”. Previously a short spelling or a generic completion could hide the word predicted before tapping. The same on-device language model now scores the preceding two words as the prefix grows. It has less influence from three letters onward. A compact prefix index references the swipe vocabulary without adding those words to automatic spelling correction. The two open slots also consider neighboring-key typos and transpositions. Accepting an alternative requires a tap.

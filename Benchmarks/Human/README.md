@@ -914,3 +914,34 @@ done
 The target is available to the evaluator only. For each nonempty proper prefix up to five letters, compare the first two alternatives after reserving space for the typed text. Keep acronyms case-sensitive when filtering the literal, then compare the alternatives in lowercase. `--typos` uses a single adjacent-key miss or transposition on words of four or more letters. This measures the strip before personal history, app-specific settings, and phrase edits. Repeated words, contexts and multiple prefixes of a word are correlated.
 
 For the separate swipe test, run `python3 Benchmarks/Human/modern.py > "$d/modern.tsv"`. Compile the same two versions with `Intent.swift` instead of `Partial.swift`. Replay the file with `--rows --top-three` in each version's directory. Compare fields two and four on the gesture rows. Field seven of each input gives its group. Every group has 16 predetermined phrases and 48 attempts each, alternating fast and hesitant motion. Compare identical generated paths across builds.
+
+## Ambiguous swipe endings
+
+Use the FUTO training file and the pinned CC0 English sentences from the earlier sections. Set `d` to the absolute directory containing those files. Run from the repository root with Python 3 and NumPy. The training build collects candidate scores with the ending selector disabled. It emits no user data from the app. Targets enter only in the off-device label matching step.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+swiftc -O -D DUCKING_TRAIN_ENDINGS Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/collect"
+python3 Training/endings.py "$d/english.txt" --simulate | "$d/collect" --cold --rows > "$d/sim-endings"
+python3 Training/endings.py "$d/train.tsv" --recorded | "$d/collect" --cold --rows > "$d/recorded-endings"
+python3 Training/endings.py "$d/english.txt" --fit "$d/sim-endings" "$d/recorded-endings" --out "$d/ending-model.txt"
+cmp Engine/context.txt "$d/ending-model.txt"
+```
+
+Replay using the same public motion files and range samples as in [Reading key sequences](#reading-key-sequences). The paired simulator test fixes 32 phrases and 16 controls. Each has 24 attempts from `contrast.py` with early or late lift and 24 from `sequence.py` with alternating hesitation. The suffix examples overlap with earlier prompts and use new random seeds.
+
+```sh
+mkdir -p "$d/build40"
+git archive b825c9f Engine | tar -x -C "$d/build40"
+swiftc -O "$d"/build40/Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/prior"
+swiftc -O Engine/*.swift Benchmarks/Human/Preference.swift -o "$d/current"
+python3 Benchmarks/Human/modern.py > "$d/modern.tsv"
+python3 Benchmarks/Human/endings.py > "$d/pairs.tsv"
+for set in modern pairs dev-motion test-motion sample unseen; do
+    (cd "$d/build40" && "$d/prior" --cold --rows < "$d/$set.tsv" > "$d/before-$set.log")
+    "$d/current" --cold --rows < "$d/$set.tsv" > "$d/after-$set.log"
+    grep '^gesture correct' "$d/before-$set.log" "$d/after-$set.log"
+done
+```
+
+Compare fields two and four of matching gesture rows. Keep rejected swipes in the denominator. For speed, repeat the modern set three times per build under `/usr/bin/time -l` without `--rows`. Alternate the order. The elapsed times printed by the Swift harness cover decoding after gesture acceptance.

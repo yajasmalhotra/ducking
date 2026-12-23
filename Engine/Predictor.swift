@@ -1748,11 +1748,12 @@ final class Predictor {
             habits?.frequent(hit.text) != true && language?.sequenceChoice != nil
         } ?? false
         #endif
+        lazy var sequenceReading = language?.sequence?.read(points)
         if checkSequence, preferCommon, !exact, let lead = best.first, best.count > 1,
            personal[lead.text] == nil, learned.isEmpty,
            !Self.shorthand.contains(lead.text), terms[lead.text] == nil,
            best[1].score-lead.score < 3.5, let language,
-           let reading = language.sequence?.read(points),
+           let reading = sequenceReading,
            let original = reading.likelihood(lead.text) {
             let hidden = swipeContext
             func cues(_ hit:Match) -> [Double] {
@@ -1954,6 +1955,60 @@ final class Predictor {
             best[index].score = lead.score-0.1
             best.sort(by:ordered)
         }
+        #if DUCKING_TRAIN_ENDINGS
+        if !exact, let lead = best.first, lead.text.utf8.count >= 4, let language {
+            let key = lead.text.utf8.prefix(3)
+            let same = best.prefix(6).filter { $0.text.utf8.count >= 4 && $0.text.utf8.starts(with:key) }
+            if same.count > 1, let reading = language.sequence?.read(points) {
+                var info = [String]()
+                for hit in same {
+                    guard let end = Layout.path(hit.text).last else { continue }
+                    let d = b.distance(end)
+                    let value = reading.likelihood(hit.text) ?? -100
+                    let v = value.isFinite ? value : -100
+                    let row = [hit.score,hit.prior,d,v,spoken[hit.text] ?? 0,chat[hit.text] ?? 0]
+                    info.append(hit.text+":"+row.map{ String(Int(($0*1000).rounded())) }.joined(separator:","))
+                }
+                print("detail",info.joined(separator:" "),separator:"\t")
+            }
+        }
+        #else
+        // Compare endings only on a close call. Share the sequence
+        // reading with the broader spelling check and run before memory.
+        if !exact, preferCommon, learned.isEmpty, let lead = best.first,
+           lead.text.utf8.count >= 4, best.count > 1, best[1].score-lead.score < 2.5,
+           let endings = language?.endings, personal[lead.text] == nil,
+           !Self.shorthand.contains(lead.text), habits?.frequent(lead.text) != true,
+           (chat[lead.text] ?? 0) < 0.6 {
+            let key = lead.text.utf8.prefix(3)
+            func details(_ hit:Match,_ form:Int) -> SwipeEnding.Reading? {
+                guard let score = sequenceReading?.likelihood(hit.text), score.isFinite,
+                      let end = hit.text.last.flatMap({ Layout.centers[$0] }) else { return nil }
+                return .init(word:hit.text,score:hit.score,prior:hit.prior,distance:b.distance(end),
+                             likelihood:score,frequency:spoken[hit.text] ?? 0,phrase:chat[hit.text] ?? 0,form:form)
+            }
+            lazy var root = SwipeEnding.split(lead.text)
+            lazy var first = root.flatMap { details(lead,$0.form) }
+            var index = 0, margin = 0.85
+            for i in best.indices.dropFirst().prefix(5) {
+                let alt = best[i], word = alt.text
+                guard alt.score-lead.score < 2.5, word.utf8.count >= 4, word.utf8.starts(with:key),
+                      let base = root, let other = SwipeEnding.split(word),
+                      base.stem == other.stem, base.form != other.form,
+                      personal[word] == nil, !Self.shorthand.contains(word),
+                      !Self.deliberateOnly.contains(word), recognizes(word), spelling(word) == word,
+                      spelling(lead.text) == lead.text, let a = first,
+                      let b = details(alt,other.form) else { continue }
+                let score = endings.score(a,b,after:prev)
+                if score > margin { margin = score; index = i }
+            }
+            if index > 0 {
+                var hit = best.remove(at:index)
+                hit.score = lead.score-0.1
+                best.insert(hit,at:0)
+            }
+        }
+        #endif
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
@@ -3209,6 +3264,66 @@ private enum JointRanker {
     }
 }
 
+// The suffix classes and their order are shared with Training/endings.py.
+// These are spelling patterns, not a grammatical tagger. Compare a pair
+// only when both spellings are already plausible readings of this stroke.
+private struct SwipeEnding: Decodable {
+    let cues: [String:[Int8]]
+    let choice: SwipeDecision
+
+    static func split(_ word:String) -> (stem:Substring,form:Int)? {
+        guard word.utf8.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        var stem = word[...], form = 0
+        if word.hasSuffix("ers") { form = 1; stem = word.dropLast(3) }
+        else if word.hasSuffix("ing") { form = 2; stem = word.dropLast(3) }
+        else if word.hasSuffix("ed") { form = 3; stem = word.dropLast(2) }
+        else if word.hasSuffix("er") { form = 4; stem = word.dropLast(2) }
+        else if word.hasSuffix("s") && !word.hasSuffix("ss") { form = 5; stem = word.dropLast() }
+        if (1...4).contains(form), stem.utf8.count >= 3, stem.last == stem.dropLast().last {
+            stem = stem.dropLast()
+        }
+        if stem.last == "e" { stem = stem.dropLast() }
+        return stem.utf8.count < 3 ? nil : (stem,form)
+    }
+
+    struct Reading {
+        let word:String
+        let score, prior, distance, likelihood, frequency, phrase:Double
+        let form:Int
+    }
+
+    func score(_ a:Reading,_ b:Reading,after prev:String) -> Double {
+        let context = cues[prev]
+        func cue(_ form:Int) -> Double {
+            guard let context, context.indices.contains(form) else { return 0 }
+            return Double(context[form])*0.1
+        }
+        let left = cue(a.form), right = cue(b.form)
+        let lift = right-left
+        let signal = b.likelihood-a.likelihood
+        // Require either a clear difference in the key sequence or
+        // contextual support. Avoid displacing a familiar ending for
+        // a rare spelling when only the sequence model favors it.
+        guard b.distance < 1.2, signal > -2.5, lift > -0.75,
+              lift >= 0.75 || signal > 2.5,
+              b.prior >= 0 || lift >= 0.75 || (b.distance < 0.5 && signal > 2.5)
+        else { return -.infinity }
+        // A plural is often optional. Require evidence of its final S,
+        // and preserve familiar words when the number is unclear.
+        if b.form == 5 && signal < 1 { return -.infinity }
+        if (a.form == 5 && b.form == 0) || (a.form == 0 && b.form == 5) {
+            guard lift >= 0.75 || (b.distance+0.35 < a.distance && b.prior >= a.prior-3)
+            else { return -.infinity }
+        }
+        let x = [b.score-a.score,min(5,a.score),min(5,b.score),a.prior,b.prior,b.prior-a.prior,
+                 a.distance,b.distance,b.distance-a.distance,min(a.likelihood+40,40),min(b.likelihood+40,40),
+                 min(15,max(-15,signal)),left,right,lift,Double(a.word.utf8.count),
+                 Double(b.word.utf8.count-a.word.utf8.count),a.word.last == b.word.last ? 1.0 : 0.0,
+                 a.frequency,b.frequency,a.phrase,b.phrase]
+        return choice.score(x)
+    }
+}
+
 // A small binary network shared by the candidate selection stages.
 // Each stage has its own input features and trained parameters.
 private struct SwipeDecision: Decodable {
@@ -3497,6 +3612,7 @@ private final class SwipeLanguage {
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
+        let endings:SwipeEnding?
         let sequence:[StrokeRecognizer.Parameters.Layer]?
         let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice: SwipeDecision?
         let inputs, outputs: [String]
@@ -3510,6 +3626,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
+    let endings:SwipeEnding?
     let sequence:KeySequence?
     let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice: SwipeDecision?
 
@@ -3547,6 +3664,7 @@ private final class SwipeLanguage {
         initials = p.initials
         tapContext = p.tapContext
         sequence = p.sequence.flatMap(KeySequence.init)
+        endings = p.endings
         sequenceChoice = p.sequenceChoice
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
