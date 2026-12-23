@@ -31,6 +31,7 @@ final class Typing: ObservableObject {
     var predictions = true
     private var model: Predictor?
     private var snapshot: String?
+    var hasInput: Bool { snapshot?.isEmpty == false }
     private var lastPredictions = true
     var midWord: Bool { !committed && !typed.isEmpty }
     var literal: String? {

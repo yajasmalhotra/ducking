@@ -171,7 +171,27 @@ enum Field: Equatable {
 }
 
 enum SuggestionBar {
+    enum Shortcut: String, CaseIterable {
+        case automatic, paste, snippets, review, hidden
+
+        func visible(pasteEnabled:Bool, hasSnippets:Bool, canReview:Bool, canUndo:Bool, emoji:Bool) -> Action? {
+            if self == .hidden { return nil }
+            if self == .automatic && canUndo { return .undo }
+            if (self == .automatic || self == .paste) && pasteEnabled { return .paste }
+            if self == .snippets && hasSnippets { return .snippets }
+            if canReview && (self == .review || (self == .automatic && !emoji)) { return .review }
+            return nil
+        }
+    }
+    enum Action { case paste, snippets, review, undo }
+
+    // iOS 27.3 portrait: the native 44 pt strip ends 8 pt before Q.
+    // UIKit already draws 17 pt above the extension. Q has 4 pt of top padding.
     static let height = 44.0
+    static let portraitReserve = height + 8 - 17 - 4
+    static func keyboardHeight(compact:Bool) -> Double {
+        compact ? height + 4*41.5 : portraitReserve + 4*56
+    }
     static let minimumWidth = 56.0
 
     // Keep equal targets for short predictions. Transfer just enough space

@@ -104,9 +104,7 @@ final class KeyboardController: UIInputViewController {
         [.left,.right]
     }
     private var keyboardHeight: CGFloat {
-        // Give each row more vertical reach without reducing the suggestion bar.
-        let pitch = traitCollection.verticalSizeClass == .compact ? 41.5 : 55.0
-        return SuggestionBar.height + 4*pitch
+        SuggestionBar.keyboardHeight(compact:traitCollection.verticalSizeClass == .compact)
     }
     override func viewDidLoad() {
         super.viewDidLoad()

@@ -283,6 +283,7 @@ final class Predictor {
         as soon as possible. looking forward to it. have a great day. keep me posted
         please let me know. give me a call. how's it going. take care of yourself
         are you free today. how are you doing. how do you know. how was your day
+        hi how are you. hey how are you. hello how are you. hi what's up. hey what's up
         can we talk. can we go. if we can. do we have time. are we there yet
         i think we should go. when can we meet. let's meet for lunch. nice to meet you
         can you help me. could you send it. would you like to. i can do it

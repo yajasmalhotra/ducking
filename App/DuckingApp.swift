@@ -32,79 +32,37 @@ import SwiftUI
                         .lineLimit(3...6)
                         .focused($practicing)
                         .accessibilityIdentifier("ducking.practice")
-                    Button("Clear sample") { draft = "" }.disabled(draft.isEmpty)
                 } header: {
-                    Text("Practice").foregroundStyle(Color.duckingDetail)
-                } footer: {
-                    Text("Slide on Space to move the cursor. Hold Delete to erase faster, or drag it left for whole words. Tap Undo to restore a correction.").foregroundStyle(Color.duckingDetail)
+                    Text("Practice")
                 }
                 Section {
                     Button { showingSettings = true } label: {
                         Label("Personalize keyboard",systemImage:"slider.horizontal.3")
                     }
-                } footer: {
-                    Text("Add your words, calibrate touch, and adjust haptics and previews.").foregroundStyle(Color.duckingDetail)
+                    NavigationLink { voiceDraft } label: {
+                        Label("Voice draft",systemImage:"waveform")
+                    }
                 }
                 Section {
                     Button { setup = .instructions } label: {
-                        Label("How to enable Ducking",systemImage:"keyboard")
+                        Label("Keyboard setup",systemImage:"keyboard")
                     }
-                }
-                Section("Dictate in any supported field") {
-                    Label("Tap the iPhone microphone below the keys to dictate where you’re typing.",systemImage:"mic.fill")
-                    Text("If the microphone is missing, check Settings → General → Keyboard → Enable Dictation. iOS controls availability.")
-                }
-                Section {
-                    TextField("Speak or type a message",text:$speech.text,axis:.vertical)
-                        .lineLimit(3...8).disabled(speech.phase != .idle)
-                    HStack {
-                        SpeechButton(speech:speech)
-                        Spacer()
-                        Button("Clear") {
-                            speech.text = ""
-                            speech.message = ""
-                            shared = false
-                            Transfer.clear()
-                        }.buttonStyle(.glass).disabled(speech.phase != .idle)
+                    NavigationLink { help } label: {
+                        Label("Help & privacy",systemImage:"questionmark.circle")
                     }
-                    if !speech.message.isEmpty { Text(speech.message).font(.callout) }
-                    Button {
-                        do {
-                            try Transfer(id:UUID(),text:speech.text,created:Date()).save()
-                            shared = true
-                            speech.message = "Switch to Ducking in your destination app and tap Insert dictation."
-                        } catch {
-                            speech.message = "Sharing is unavailable. Check the App Group or copy your text manually."
-                        }
-                    } label: {
-                        Label("Send to keyboard",systemImage:"keyboard")
-                    }.disabled(speech.phase != .idle || speech.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    if shared {
-                        Button("Withdraw dictation") {
-                            Transfer.clear()
-                            shared = false
-                            speech.message = ""
-                        }
-                    }
-                } header: {
-                    Text("Optional voice draft").foregroundStyle(Color.duckingDetail)
-                } footer: {
-                    Text("Use this editor if you want to review a draft before sending it. Speech in this editor stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.").foregroundStyle(Color.duckingDetail)
-                }
-                Section("Privacy") {
-                    Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected words and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Ducking has no network service and never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
-                    Text("With Full Access, tap Paste on the keyboard to insert text. Otherwise, use the app’s Paste menu. Ducking keeps only snippets you save in Personalize keyboard.")
-                    Text("Choose Apple Passwords or another provider in Settings → General → AutoFill & Passwords. iOS uses its own keyboard in secure fields. Switch keyboards with the globe if AutoFill isn’t visible.")
-                }
-                Section("Vocabulary") {
-                    Text("Includes English, texting slang and technical terms. Uppercase acronyms and mixed-case words keep their spelling.")
-                    Link("FrequencyWords by Hermit Dave • English 2018",destination:URL(string:"https://github.com/hermitdave/FrequencyWords")!)
-                    Link("Filtered and sorted list • CC BY-SA 4.0",destination:URL(string:"https://creativecommons.org/licenses/by-sa/4.0/")!)
                 }
             }
+            .labelStyle(.titleAndIcon)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Ducking")
             .toolbar {
+                if !draft.isEmpty {
+                    ToolbarItem(placement:.topBarTrailing) {
+                        Button { draft = "" } label: {
+                            Label("Clear sample",systemImage:"eraser")
+                        }
+                    }
+                }
                 if practicing {
                     ToolbarItem(placement:.topBarTrailing) {
                         Button { practicing = false } label: {
@@ -133,6 +91,78 @@ import SwiftUI
             }
         }
     }
+    private var voiceDraft: some View {
+        List {
+            Section {
+                TextField("Speak or type a message",text:$speech.text,axis:.vertical)
+                    .lineLimit(3...8).disabled(speech.phase != .idle)
+                HStack {
+                    SpeechButton(speech:speech)
+                    Spacer()
+                    Button("Clear") {
+                        speech.text = ""
+                        speech.message = ""
+                        shared = false
+                        Transfer.clear()
+                    }.buttonStyle(.glass).disabled(speech.phase != .idle)
+                }
+                if !speech.message.isEmpty { Text(speech.message).font(.callout) }
+                Button {
+                    do {
+                        try Transfer(id:UUID(),text:speech.text,created:Date()).save()
+                        shared = true
+                        speech.message = "Switch to Ducking in your destination app and tap Insert dictation."
+                    } catch {
+                        speech.message = "Sharing is unavailable. Check the App Group or copy your text manually."
+                    }
+                } label: {
+                    Label("Send to keyboard",systemImage:"keyboard")
+                }.disabled(speech.phase != .idle || speech.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                if shared {
+                    Button("Withdraw dictation") {
+                        Transfer.clear()
+                        shared = false
+                        speech.message = ""
+                    }
+                }
+            } footer: {
+                Text("Use this editor if you want to review a draft before sending it. Speech in this editor stays on this device. Sent text is available to the keyboard for two minutes. Clear removes it immediately.").foregroundStyle(Color.duckingDetail)
+            }
+            Section("Dictate in any supported field") {
+                Label("Tap the iPhone microphone below the keys to dictate where you’re typing.",systemImage:"mic.fill")
+                Text("If the microphone is missing, check Settings → General → Keyboard → Enable Dictation. iOS controls availability.")
+            }
+        }
+        .navigationTitle("Voice draft")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { speech.cancel() }
+    }
+
+    private var help: some View {
+        List {
+            Section("Editing") {
+                Label("Hold Space and slide to move the cursor.",systemImage:"cursorarrow.motionlines")
+                Label("Hold Delete to erase faster, or slide left on Delete to erase words.",systemImage:"delete.left")
+                Label("Tap Undo to restore an edit.",systemImage:"arrow.uturn.backward")
+            }
+            Section("Keyboard tools") {
+                Text("Tap the four squares beside suggestions for Paste, snippets, proofreading and cursor controls. Choose a shortcut with the pin button.")
+            }
+            Section("Privacy") {
+                Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected words and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. Ducking has no network service and never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
+                Text("With Full Access, tap Paste on the keyboard to insert text. Otherwise, use the app’s Paste menu. Ducking keeps only snippets you save in Personalize keyboard.")
+                Text("Choose Apple Passwords or another provider in Settings → General → AutoFill & Passwords. iOS uses its own keyboard in secure fields. Switch keyboards with the globe if AutoFill isn’t visible.")
+            }
+            Section("Vocabulary") {
+                Text("Includes English, texting slang and technical terms. Uppercase acronyms and mixed-case words keep their spelling.")
+                Link("FrequencyWords by Hermit Dave • English 2018",destination:URL(string:"https://github.com/hermitdave/FrequencyWords")!)
+                Link("Filtered and sorted list • CC BY-SA 4.0",destination:URL(string:"https://creativecommons.org/licenses/by-sa/4.0/")!)
+            }
+        }
+        .navigationTitle("Help & privacy")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
 }
 
 private enum SetupStep: String {

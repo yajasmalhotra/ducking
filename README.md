@@ -8,10 +8,11 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 
 Tap the highlighted letters at your normal pace, skipping spaces. The 32 taps cover all 26 letters and save a touch profile on your device. If you miss a key, try it again. You can skip the exercise and calibrate later under **Personalize keyboard**. Existing calibrations are preserved.
 
-Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New Keyboard → Ducking**. Return to Ducking, tap **Open Practice**, then hold the globe and select Ducking. Full Access is optional. On later launches, find these steps under **How to enable Ducking**.
+Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New Keyboard → Ducking**. Return to Ducking, tap **Open Practice**, then hold the globe and select Ducking. Full Access is optional. On later launches, find these steps under **Keyboard setup**.
 
 ## Try it
 
+- Tap the four squares to open **Keyboard tools**. Use the pin to choose Automatic, Review, Snippets, Paste (on iOS) or None. A pinned action only appears when available. Automatic prioritizes undo, then Paste with Full Access, then review when there’s room. Tools remain available even when the shortcut is hidden.
 - Tap the emoji beside the suggestions to replace a typed or swiped word like “pizza” with 🍕. Press Space first when typing to keep both. Matching runs locally and you can turn off Emoji suggestions in the app.
 - The suggestion bar gives longer words extra space. Swipe across it to see more when full words exceed the available width.
 - Tap hellp and choose Hello. Swipe world and use 123 for punctuation. Double-tap Shift for caps lock.
@@ -30,12 +31,12 @@ Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New
 - Saved words and the initial calibration are stored locally in the shared App Group. The extension reads those settings without Full Access. Full Access is optional and can be tried if the system suppresses haptic feedback. It also grants network and shared-container write capabilities, as described in [Apple’s keyboard documentation](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard). Ducking has no network client.
 - The highlighted suggestion is the best current match. Tap it to confirm a swipe or accept a prediction. After typing “as soon ”, try accepting “as possible” and undoing it.
 - Under **Personalize keyboard → Swipe trail**, pick a color, set the width from 2 to 10 points or hide the line. Reduce Motion disables the fade. Recognition uses the original samples.
-- Tap the wand to review up to 90 characters. Ducking can revisit close alternatives for the last six consecutive swipes, score combinations using nearby words, and offer an edit. On supported devices [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) gets the sentence and up to three alternative readings on request. The local fallback can also punctuate direct questions. Check the preview before applying. Typing or moving the cursor cancels review. The model can make mistakes.
+- Choose **Keyboard tools → Review** or tap the wand to review up to 90 characters. Ducking can revisit close alternatives for the last six consecutive swipes, score combinations using nearby words, and offer an edit. On supported devices [Apple’s on-device model](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models) gets the sentence and up to three alternative readings on request. The local fallback can also punctuate direct questions. Check the preview before applying. Typing or moving the cursor cancels review. The model can make mistakes.
 
 ## Paste, snippets and AutoFill
 
 - On iPhone with Full Access on, tap the system Paste icon to insert clipboard text. Otherwise, use the host app’s Paste menu. Ducking does not poll the clipboard or keep clipboard history.
-- In **Personalize keyboard → Saved snippets**, save up to 16 reusable replies of 1,024 UTF-8 bytes each. Tap a saved reply to edit it or the trash icon to delete it. Reopen the keyboard and use the snippets icon. These replies stay in the protected shared preferences file and work without Full Access. Do not store secrets here.
+- In **Personalize keyboard → Saved snippets**, save up to 16 reusable replies of 1,024 UTF-8 bytes each. Tap a saved reply to edit it or the trash icon to delete it. Reopen the keyboard and choose **Keyboard tools → Snippets**. These replies stay in the protected shared preferences file and work without Full Access. Do not store secrets here.
 - [Choose your password provider in iOS](https://support.apple.com/en-gb/guide/iphone/iphf9219d8c9/ios) under **Settings → General → AutoFill & Passwords**. The host and iOS supply AutoFill. Secure fields switch to the system keyboard. In marked sign-in fields, Ducking disables suggestions, learning and its clipboard tools. If necessary, hold the globe and select Apple’s keyboard. Ducking has no credential store or direct access to vaults.
 
 ## Touch learning and corrections
@@ -63,7 +64,7 @@ To test on an iPhone, quit the companion app, disable Full Access, open Notes, c
 
 ## Optional voice drafts in the app
 
-1. Open the Ducking app and tap **Dictate**. Grant microphone permission. Apple may download an English speech model on first use. SpeechAnalyzer and SpeechTranscriber process microphone buffers on device. The app does not write audio files or use a transcription service.
+1. Open **Voice draft** in Ducking and tap **Dictate**. Grant microphone permission. Apple may download an English speech model on first use. SpeechAnalyzer and SpeechTranscriber process microphone buffers on device. The app does not write audio files or use a transcription service.
 2. Tap **Stop** and review the text. Recording also stops after 90 seconds or when the app enters the background.
 3. Tap **Send to keyboard**, switch to the destination field and select Ducking. Tap **Insert dictation** to insert the reviewed text. The extension cannot start recording. It reads the shared container without Full Access. Dismissal or insertion records the item ID in the extension so it is not offered again.
 4. The handoff expires after two minutes. Sent text is stored in a protected App Group file excluded from backup. The app deletes expired data when active or next opened. Use **Withdraw dictation** or **Clear** to remove it right away.

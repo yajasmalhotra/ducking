@@ -20,6 +20,10 @@ struct Board: View {
     var systemBackdrop = false
     var allowPaste = false
     var nextKeyboard: (() -> Void)?
+    @State private var toolsOpen = false
+    @State private var choosingShortcut = false
+    @State private var toolsHint: String?
+    @AppStorage("ducking.shortcut") private var shortcut: SuggestionBar.Shortcut = .automatic
     @State private var showSnippets = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
@@ -64,6 +68,16 @@ struct Board: View {
     private var key: Color { dark ? Color(white:0.31) : .white }
     private var control: Color { key }
     private let stripHeight = SuggestionBar.height
+    private var portraitExtension: Bool {
+        #if os(iOS)
+        systemBackdrop && verticalSizeClass != .compact
+        #else
+        false
+        #endif
+    }
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
     private var keyFill: Color {
         if reduceTransparency { return key }
         if dark && systemBackdrop { return .white.opacity(0.20) }
@@ -81,8 +95,9 @@ struct Board: View {
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         .environment(\.symbolVariants,.none)
         .background(fill == nil || fill == key ? keyFill : (fill ?? key),
-                    in:RoundedRectangle(cornerRadius:8,style:.continuous))
-        .padding(.horizontal,TapGrid.horizontal).padding(.vertical,TapGrid.vertical)
+                    in:RoundedRectangle(cornerRadius:7.5,style:.continuous))
+        .padding(.horizontal,TapGrid.horizontal).padding(.top,TapGrid.vertical)
+        .padding(.bottom,portraitExtension ? 7 : TapGrid.vertical)
         .contentShape(Rectangle())
     }
     private func tapGrid(_ w:CGFloat, _ h:CGFloat) -> TapGrid {
@@ -389,7 +404,7 @@ struct Board: View {
     }
     private func suggestionButtons(_ words:[String]) -> some View {
         ForEach(Array(words.enumerated()),id:\.offset) { i,word in
-            let best = word == typing.options.first && (words.count > 1 || word != typing.literal)
+            let best = typing.hasInput && word == typing.options.first && (words.count > 1 || word != typing.literal)
             Button { typing.choose(word) } label: {
                 Text(word == typing.literal ? "“"+word+"”" : word)
                     .font(.system(size:18,weight:best ? .semibold : .regular))
@@ -400,8 +415,10 @@ struct Board: View {
             }
             .background {
                 if best {
-                    RoundedRectangle(cornerRadius:9,style:.continuous)
-                        .fill(accent.opacity(dark ? 0.3 : 0.16)).padding(.horizontal,4).padding(.vertical,3)
+                    Color.clear.frame(height:28)
+                        .glassEffect(.regular.tint(accent.opacity(dark ? 0.16 : 0.08)),
+                                     in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                        .padding(.horizontal,4).allowsHitTesting(false)
                 }
             }
             .accessibilityAddTraits(best ? .isSelected : [])
@@ -484,25 +501,17 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Dismiss dictation")
             } else {
-                #if os(iOS)
-                if allowPaste && !typing.field.numeric {
-                    PasteButton(payloadType:String.self) { values in
-                        if let first = values.first { typing.insertVerbatim(first) }
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).frame(width:40,height:40)
-                    .accessibilityLabel("Paste text")
-                }
-                #endif
-                if !typing.preferences.snippets.isEmpty && !typing.field.numeric {
-                    Button { showSnippets = true } label: {
-                        Image(systemName:"text.badge.plus").frame(width:40,height:40)
-                    }.accessibilityLabel("Saved snippets")
-                }
-                if typing.canUndo {
-                    Button { typing.undoLast() } label: {
-                        Image(systemName:"arrow.uturn.backward").frame(width:40,height:44)
-                    }.accessibilityLabel("Undo last edit")
-                }
+                Button {
+                    stopGestures()
+                    choosingShortcut = false
+                    toolsHint = nil
+                    toolsOpen = true
+                } label: {
+                    Image(systemName:"square.grid.2x2.fill")
+                        .font(.system(size:15)).frame(width:28,height:28)
+                        .glassEffect(.regular.interactive(),in:.circle)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Keyboard tools")
                 if typing.options.isEmpty { Color.clear }
                 else {
                     let words = typing.displayedOptions
@@ -522,13 +531,137 @@ struct Board: View {
                             .frame(width:46,height:44).contentShape(Rectangle())
                     }.accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
                 }
-                if typing.canReview {
-                    Button { typing.proofread() } label: {
-                        Image(systemName:"wand.and.stars").frame(width:40,height:44)
-                    }.accessibilityLabel("Proofread last sentence on device")
+                if let action = shortcut.visible(pasteEnabled:allowPaste,
+                        hasSnippets:!typing.preferences.snippets.isEmpty,canReview:typing.canReview,
+                        canUndo:typing.canUndo,emoji:typing.emojiSuggestion != nil) {
+                    shortcutButton(action)
                 }
             }
         }.frame(maxWidth:.infinity).frame(height:stripHeight)
+    }
+
+    #if os(iOS)
+    private var pasteButton: some View {
+        PasteButton(payloadType:String.self) { values in
+            guard let first = values.first else { return }
+            toolsOpen = false
+            typing.insertVerbatim(first)
+        }.accessibilityLabel("Paste text")
+    }
+    #endif
+
+    @ViewBuilder private func shortcutButton(_ action:SuggestionBar.Action) -> some View {
+        switch action {
+        case .paste:
+            #if os(iOS)
+            pasteButton.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
+            #endif
+        case .snippets:
+            Button { showSnippets = true } label: {
+                Image(systemName:"text.badge.plus").frame(width:44,height:44)
+            }.accessibilityLabel("Saved snippets")
+        case .undo:
+            Button { typing.undoLast() } label: {
+                Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
+            }.accessibilityLabel("Undo last edit")
+        case .review:
+            Button { typing.proofread() } label: {
+                Image(systemName:"wand.and.stars").frame(width:44,height:44)
+            }.accessibilityLabel("Proofread last sentence on device")
+        }
+    }
+
+    private func tool(_ title:String,_ icon:String,action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            VStack(spacing:5) {
+                Image(systemName:icon).font(.system(size:19))
+                Text(title).font(.system(size:14,weight:.medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.glass).buttonBorderShape(.roundedRectangle(radius:16))
+    }
+
+    private func pin(_ choice:SuggestionBar.Shortcut,_ title:String,_ icon:String) -> some View {
+        tool(title,shortcut == choice ? "checkmark.circle.fill" : icon) {
+            shortcut = choice
+            choosingShortcut = false
+            selectionFeedback()
+        }
+        .accessibilityAddTraits(shortcut == choice ? .isSelected : [])
+    }
+
+    private var toolsPanel: some View {
+        VStack(spacing:10) {
+            HStack(spacing:6) {
+                Button {
+                    if choosingShortcut { choosingShortcut = false } else { toolsOpen = false }
+                } label: {
+                    Image(systemName:choosingShortcut ? "chevron.left" : "keyboard")
+                        .frame(width:30,height:30)
+                }.buttonStyle(.glass).buttonBorderShape(.circle)
+                    .accessibilityLabel(choosingShortcut ? "Back to tools" : "Back to keyboard")
+                Text(choosingShortcut ? "Pin a shortcut" : (toolsHint ?? "Keyboard tools"))
+                    .font(.system(size:toolsHint == nil ? 16 : 14,weight:.medium))
+                    .multilineTextAlignment(.center).frame(maxWidth:.infinity)
+                Button {
+                    toolsHint = nil
+                    choosingShortcut.toggle()
+                } label: {
+                    Image(systemName:choosingShortcut ? "xmark" : "pin")
+                        .frame(width:30,height:30)
+                }.buttonStyle(.glass).buttonBorderShape(.circle)
+                    .accessibilityLabel(choosingShortcut ? "Cancel" : "Choose shortcut")
+            }.frame(height:44)
+            GlassEffectContainer(spacing:6) {
+                if choosingShortcut {
+                    HStack(spacing:10) {
+                        pin(.automatic,"Automatic","sparkles")
+                        pin(.hidden,"None","eye.slash")
+                    }
+                    HStack(spacing:10) {
+                        pin(.review,"Review","wand.and.stars")
+                        pin(.snippets,"Snippets","text.badge.plus")
+                        #if os(iOS)
+                        pin(.paste,"Paste","clipboard")
+                        #endif
+                    }
+                } else {
+                    HStack(spacing:10) {
+                        tool("Review","wand.and.stars") {
+                            toolsOpen = false
+                            typing.proofread()
+                        }.disabled(!typing.canReview).opacity(typing.canReview ? 1 : 0.45)
+                        tool("Snippets","text.badge.plus") {
+                            if typing.preferences.snippets.isEmpty {
+                                toolsHint = "Save snippets in Personalize keyboard."
+                            } else {
+                                toolsOpen = false
+                                showSnippets = true
+                            }
+                        }
+                        #if os(iOS)
+                        if allowPaste {
+                            pasteButton.buttonStyle(.glass).buttonBorderShape(.roundedRectangle(radius:16))
+                                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        } else {
+                            tool("Paste","clipboard") {
+                                toolsHint = "Use the app’s Paste menu or allow Full Access."
+                            }
+                        }
+                        #endif
+                    }
+                    HStack(spacing:10) {
+                        tool("Undo","arrow.uturn.backward") {
+                            toolsOpen = false
+                            typing.undoLast()
+                        }.disabled(!typing.canUndo).opacity(typing.canUndo ? 1 : 0.45)
+                        tool("Cursor left","arrow.left.to.line") { typing.moveCursor(-1) }
+                        tool("Cursor right","arrow.right.to.line") { typing.moveCursor(1) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal,12).padding(.bottom,10)
     }
 
     private func bottom(_ w:CGFloat, _ h:CGFloat) -> some View {
@@ -597,17 +730,21 @@ struct Board: View {
     var body: some View {
         GeometryReader { bounds in
             let w = max(1,(bounds.size.width-2*outerInset)/10)
-            let h = max(1,(bounds.size.height-stripHeight)/4)
+            let reserve = portraitExtension ? SuggestionBar.portraitReserve : stripHeight
+            let h = max(1,(bounds.size.height-reserve)/4)
             VStack(spacing:0) {
                 if typing.field.numeric {
                     HStack {
                         if typing.field == .decimal, let switcher { switcher.frame(width:44) }
                         Spacer()
                         Button(typing.returnLabel) { typing.tap("\n") }.padding(.horizontal)
-                    }.frame(height:stripHeight)
+                    }.frame(height:reserve)
                     numbers(h)
+                } else if toolsOpen && !calibrating && typing.field != .credential {
+                    toolsPanel
                 } else {
-                    strip.frame(height:stripHeight-(emoji && !typing.field.literal ? 0 : topSlop),alignment:.top)
+                    strip.frame(height:reserve)
+                        .padding(.bottom,emoji && !typing.field.literal ? 0 : -topSlop)
                     if emoji && !typing.field.literal {
                         ScrollView(.horizontal,showsIndicators:false) {
                             LazyHGrid(rows:Array(repeating:GridItem(.fixed(h),spacing:0),count:3),spacing:0) {
@@ -640,9 +777,9 @@ struct Board: View {
             }
             #endif
         }
-        .onChange(of:typing.field) { _,_ in emoji = false; showSnippets = false; stopGestures() }
+        .onChange(of:typing.field) { _,_ in toolsOpen = false; emoji = false; showSnippets = false; stopGestures() }
         .onChange(of:typing.options) { _,_ in showSnippets = false }
-        .onDisappear { showMargins = false; stopGestures() }
+        .onDisappear { toolsOpen = false; showMargins = false; stopGestures() }
     }
     private func stopGestures() {
         stopDelete()
@@ -953,7 +1090,7 @@ private struct KeyboardMaterial: ViewModifier {
     let dark: Bool
     let systemBackdrop: Bool
     @ViewBuilder func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius:21,style:.continuous)
+        let shape = RoundedRectangle(cornerRadius:26,style:.continuous)
         if systemBackdrop {
             content
         } else if opaque {
