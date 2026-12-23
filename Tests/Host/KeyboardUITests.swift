@@ -37,9 +37,15 @@ final class KeyboardUITests: XCTestCase {
         // gesture covering the same endpoints should produce a word.
         drag(67,684,111,684,2400,hold:0.16)
         check("w")
+        // Slower release over E after a stationary press.
+        drag(67,684,111,684,920,hold:0.14)
+        check("w")
         drag(67,684,111,684,270)
         check("we")
         drag(73,684,102,684,185)
+        check("we")
+        // A sustained sweep spanning just over half a key.
+        drag(77,684,100,684,138)
         check("we")
         drag(47,740,88,740,300)
         check("as")

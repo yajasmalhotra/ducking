@@ -1636,6 +1636,23 @@ do {
         }
         return mode.accepts(path,duration:0.18,midWord:false,movingFor:motion.movingTime(until:0.18))
     }
+    // The OS may withhold stationary samples before a release slip.
+    // Moving for 48 ms cleared the legacy cutoff even after a long hold.
+    let flick = [1.5,1.70,1.94,2.20,2.50].map { Point($0,0.5) }
+    expect(!timed(flick,0.116),"accelerating release over E stays W")
+    let release = [1.5,1.53,1.51,1.54,1.58,1.75,1.95,2.22,2.5].map { Point($0,0.5) }
+    expect(!SwipeSensitivity.balanced.accepts(release,duration:0.13,midWord:false,movingFor:0.048),
+           "avoid interpreting a slip after a short press as a swipe")
+    expect(SwipeSensitivity.high.accepts(release,duration:0.13,midWord:false,movingFor:0.048),
+           "high sensitivity still accepts the same slip")
+    let clipped = [1.75,1.77,1.80,1.85,1.91,2.01,2.09,2.15,2.20,2.24,2.25].map { Point($0,0.5) }
+    expect(timed(clipped,0),"braking into E after half a key width")
+    expect(expanded.swipe(clipped).first == "we","decode the deliberate partial swipe")
+    expect(!timed(clipped,0,mode:.low),"low sensitivity keeps the partial swipe a tap")
+    expect(!SwipeSensitivity.balanced.accepts(clipped,duration:0.18,midWord:false,rollover:true,movingFor:0.09),
+           "never rescue a partial swipe during thumb overlap")
+    expect(!SwipeSensitivity.balanced.accepts(clipped,duration:0.18,midWord:true,movingFor:0.09),
+           "never rescue a partial swipe in a tapped word")
     expect(timed(points,0),"steady W to E motion")
     expect(!timed(points,0.16),"delayed lift slip stays W")
     expect(!timed(points,0.16,mode:.low),"low sensitivity protects a delayed slip")

@@ -1,5 +1,37 @@
 # Ducking keyboard benchmarks
 
+## Build 36 · Short sweeps and release slips
+
+Balanced mode uses the timing of the first substantial movement, the distance traveled during the press and the approach to the last key. An eight-unit network compares 13 motion features at lift. It trained on 36,336 ambiguous contacts from 50,000 simulated examples. The keyboard keeps the coefficients locally. The new decision skips overlapping thumbs and unfinished tapped words.
+
+The [paired check](Human/README.md#short-sweeps-and-release-slips) fixes the start, lift and press duration, then changes how the finger gets there. The last seed was run after tuning. The stationary variant reuses the positive swipes and removes initial jitter from the slips.
+
+| Simulated input | Trials | Measure | Build 35 | Build 36 |
+| --- | ---: | --- | ---: | ---: |
+| Intentional we, as, ok, ik and hi | 2,000 | Correct first choice | 1,873 | 1,980 |
+| Tap slipping toward the same target | 2,000 | False swipes | 705 | 67 |
+| Same slip after a stationary press | 2,000 | False swipes | 651 | 89 |
+| Earlier release stress test | 1,000 | False swipes | 202 | 17 |
+| Smooth drift | 1,000 | False swipes | 55 | 22 |
+| Overlap and midword controls | 2,000 | False swipes | 0 | 0 |
+| Earlier short words | 2,000 | Correct first choice | 1,837 | 1,847 |
+| Compressed turns | 1,000 | Correct first choice | 689 | 692 |
+
+The 107 additional hits on the final paired seed included 46 “we”, 39 “as”, 12 “ok” and 10 “ik”. None of the previously correct words regressed on that seed. On the second development seed the new version lost two “ik” and one “ok”. The slip controls deliberately cross key boundaries. Their error rates cannot estimate how often accidental swipes happen in everyday use.
+
+| Public FUTO gestures within two key units of touch-down | Trials | Correct first choice, 35 → 36 |
+| --- | ---: | ---: |
+| Development | 3,173 | 2,933 → 2,931 |
+| Test | 2,948 | 2,742 → 2,743 |
+| Regions | 727 | 658 → 659 |
+| Additional sample | 1,123 | 1,066 → 1,065 |
+
+Recorded results were essentially flat. Four “was”, one “as” and one “we” recovered. Six “as” and one “in” became taps. On 3,319 single-letter prompts both versions activated 51 times, with two gains and two losses. These prompts do not establish tap intent. Both public splits and earlier recorded samples informed development.
+
+An optimized Mac microbenchmark on the 9,480 unfiltered synthetic check gestures took 146 ns per decision in Build 35 and 217 ns in Build 36. Each result is the median of three alternating runs, each with 15 batches of 20 passes. It covers motion tracking and activation only. The normal decoder suite still scored 1,483 of 1,500 two-letter gestures and 64 of 64 “subagent” swipes.
+
+One iOS host test passed all 21 text checks on the 440 × 956 simulator, including a release over E after holding W and a sustained 23-point swipe across the same two keys. The signed iPhone, simulator and Mac builds passed. Physical thumb feel and hardware latency remain unverified.
+
 ## Build 35 · Initialisms in context
 
 After “merge the”, a P → R swipe passes over O. Ducking now compares “PR” with ordinary words that fit that motion. A specific phrase and a matching stroke can put the initialism first. A broad cue like “an” can only add an alternative. The 12-unit network adds 18,208 bytes to the bundled context file. Training used 10,679 comparisons from 17,400 simulated gestures, with 3,747 positive examples.

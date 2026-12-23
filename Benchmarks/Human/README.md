@@ -700,3 +700,53 @@ done
 For Build 34, extract `git archive 9dde93f Engine` into an empty directory. Compile the same Preference.swift against that Engine and run the binary from the extracted directory so it loads the original resources. Use identical inputs generated with Build 35 for both runs. Add `--rows` to the replay command to compare individual predictions. Scoring ignores case. The host UI test checks uppercase insertion separately.
 
 The two seed sets vary motion for the same 40 prompts. The controls use everyday completions, words with similar paths and the identical initialism without a prefix. The personal run replaces the prefix with “testing my” and records four simulated uses per target before replay. The recorded subset keeps all public gesture rows whose prefix matches a cue, including broad cues. It measures unintended effects on ordinary typing.
+
+## Short sweeps and release slips
+
+Run in the repository root with the temporary directory, Python with NumPy and the public motion files from “Tap and swipe intent” above. The gesture model trains on synthetic data only. To regenerate the constants, compare the output with the bias and eight rows in `SwipeIntent` in Engine/Personal.swift.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+swiftc -O -D DUCKING_TRAIN_ACTIVATION Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/features"
+python3 Training/activation.py --simulate | "$d/features" | python3 Training/activation.py > "$d/weights.swift"
+```
+
+For a paired replay, use the same touch stream with each build. Build 36 keeps Build 35's vocabulary and model resources. Both executables can run in the Build 36 checkout.
+
+```sh
+mkdir -p "$d/build35"
+git archive d991267 Engine | tar -x -C "$d/build35"
+swiftc -O "$d"/build35/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/prior"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/current"
+python3 Benchmarks/Human/intent.py check > "$d/tap-check.tsv"
+for seed in 665210 324842 871503; do
+    python3 Benchmarks/Human/release.py --seed "$seed" > "$d/pairs-$seed.tsv"
+    python3 Benchmarks/Human/release.py --seed "$seed" --still > "$d/still-$seed.tsv"
+done
+for input in "$d/tap-check.tsv" "$d"/pairs-*.tsv "$d"/still-*.tsv; do
+    echo "$input"
+    "$d/prior" --top-three < "$input"
+    "$d/current" --top-three < "$input"
+done
+swiftc -O Engine/*.swift Benchmarks/Human/ActivationTiming.swift -o "$d/activation-time"
+"$d/activation-time" < "$d/tap-check.tsv"
+```
+
+The paired generator chooses **we**, **as**, **ok**, **ik** or **hi** before simulating a full or undershot swipe. A second gesture has identical endpoints and duration but moves only at release. `--still` omits jitter during the hold, so the one-point movement filter removes those samples. It repeats the same positive strokes. Count the positives once per seed. The report uses 871503 for the final comparison. The other two seeds informed development.
+
+For the recorded comparison, select the single-letter rows and gestures whose samples all stay within two key units of touch-down. Run the two executables above with `--rows` on each file. Use the full public dev and test motion inputs, plus the earlier regions and unseen samples where available.
+
+```sh
+for set in dev-motion test-motion regions unseen; do
+    awk -F '\t' '{
+        n=split($4,p," ")
+        keep=1
+        for (i=3;i<n;i+=2)
+            if ((p[i]-p[1])^2+(p[i+1]-p[2])^2>=4) keep=0
+        if (keep || $6=="single") print
+    }' "$d/$set.tsv" > "$d/compact-$set.tsv"
+    for bin in prior current; do
+        "$d/$bin" --rows --top-three < "$d/compact-$set.tsv" > "$d/$bin-$set.log"
+    done
+done
+```

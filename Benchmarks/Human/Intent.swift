@@ -30,6 +30,15 @@ import Foundation
                 }
                 path.append(point)
             }
+            #if DUCKING_TRAIN_ACTIVATION
+            let moving = motion.movingTime(until:duration)
+            if path.count >= 4, duration >= 0.055, moving >= 0.025,
+               let first = path.first, path.allSatisfy({ first.distance($0) < 1.8 }),
+               path.contains(where:{ first.distance($0) > 0.4 }) {
+                let x = SwipeIntent.features(path,duration:duration,moving:moving)
+                print(kind,x.map { String($0) }.joined(separator:" "))
+            }
+            #else
             #if LEGACY_MOTION
             let ok = SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:kind == "midword",
                 rollover:kind == "overlap")
@@ -51,6 +60,7 @@ import Foundation
             if isSwipe ? guess == target : !ok { g.correct += 1 }
             groups[kind] = g
             if CommandLine.arguments.contains("--rows") { print(kind,target,ok,guess,separator:"\t") }
+            #endif
         }
         for kind in groups.keys.sorted() {
             let g = groups[kind]!
