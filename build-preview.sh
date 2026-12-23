@@ -4,7 +4,7 @@ export MACOSX_DEPLOYMENT_TARGET=26.0
 cd "$(dirname "$0")"
 dest="${1:-Ducking Preview.app}/Contents"
 mkdir -p "$dest/MacOS" "$dest/Resources"
-cp Engine/model.tsv Engine/*.txt "$dest/Resources/"
+cp Engine/model.tsv Engine/detail.bin Engine/*.txt "$dest/Resources/"
 cat > "$dest/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

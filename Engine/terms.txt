@@ -14,6 +14,8 @@ AED
 af
 AFAIK
 AFK
+afterparties
+afterparty
 agent
 agentic
 agentically
@@ -59,6 +61,8 @@ Atlanta
 ATM
 attachments
 AUD
+audiobook
+audiobooks
 aura
 authentication
 autocapitalization
@@ -232,6 +236,8 @@ COO
 cooked
 cool
 Copilot
+copypasta
+copypastas
 cortisol
 cos
 could've
@@ -276,7 +282,9 @@ debug
 debugger
 debugging
 deepfake
+deepfaked
 deepfakes
+deepfaking
 DeepSeek
 def
 defs
@@ -290,6 +298,7 @@ deliveries
 delulu
 dependencies
 dependency
+deplatforming
 deploy
 deployable
 deployed
@@ -352,6 +361,7 @@ dudes
 dunno
 dw
 earbuds
+EarPods
 EDT
 een
 emails
@@ -407,6 +417,8 @@ FBI
 feed
 feeds
 feelin
+fibermaxxer
+fibermaxxers
 fibermaxxing
 FIFA
 Figma
@@ -417,6 +429,8 @@ fintech
 fir
 fire
 Firebase
+firetruck
+firetrucks
 firewave
 firewaves
 fitna
@@ -438,6 +452,8 @@ frfr
 frictionmaxxing
 fricy
 friendslop
+friendzone
+friendzoned
 frontend
 fs
 FTP
@@ -506,6 +522,7 @@ griefing
 groceries
 Grok
 groupchat
+groupchats
 GST
 GT
 gtfo
@@ -811,6 +828,8 @@ NDA
 needn't
 nerfed
 Netflix
+newsfeed
+newsfeeds
 NextJS
 NFC
 NFL
@@ -876,12 +895,14 @@ outfits
 Outlook
 outta
 overconsumption
+oversharing
 Ozempic
 PaaS
 pakka
 paneer
 parallelize
 parasocial
+parasociality
 parasocially
 paratha
 passkey
@@ -904,6 +925,10 @@ pfp
 PhD
 phir
 phones
+photobomb
+photobombed
+photobombing
+photobombs
 photocard
 photodump
 photos
@@ -931,6 +956,12 @@ posttraining
 POV
 PR
 prefill
+preorder
+preordered
+preordering
+preorders
+presale
+presales
 presentations
 pretraining
 prob
@@ -988,6 +1019,7 @@ refactor
 refactoring
 releases
 reminders
+replayable
 replies
 Replit
 repo
@@ -1051,9 +1083,13 @@ sayin
 scaffolding
 schedules
 screencast
+screencasts
 screenrecording
+screensharing
 screenshot
 screenshots
+screenshotting
+screentime
 scroll
 scrollable
 scroller
@@ -1111,6 +1147,9 @@ sloppost
 slopposting
 slopposts
 slopware
+smartglasses
+smartphones
+smartwatch
 smartwatches
 SMH
 SMS
@@ -1120,9 +1159,15 @@ Snapchat
 snatched
 snippet
 snippets
+socialmaxxing
 sooo
 soooo
 sorta
+soundbar
+soundbars
+soundbite
+soundbites
+soundcheck
 soz
 speakers
 spellcheck
@@ -1207,6 +1252,8 @@ they'd
 thi
 thik
 thinkin
+thirsttrap
+thirsttraps
 tho
 thoda
 thru
@@ -1216,6 +1263,10 @@ TikTok
 tiktoks
 TIL
 till
+timecode
+timecodes
+timelapse
+timelapses
 timelines
 TLDR
 TLDRs
@@ -1242,6 +1293,7 @@ tools
 tooltips
 Toronto
 TouchID
+touchscreen
 touchscreens
 TPU
 trackpad
@@ -1292,6 +1344,9 @@ unironically
 unmute
 unmuted
 unserious
+unsubscribe
+unsubscribed
+unsubscribing
 updates
 UPI
 uploads
@@ -1329,6 +1384,7 @@ videos
 vids
 visionOS
 voicemails
+voiceovers
 VoIP
 VoLTE
 VP

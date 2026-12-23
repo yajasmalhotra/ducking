@@ -234,6 +234,64 @@ for word in ["quantitative","microbiology","diffusion"] {
     expect(expanded.swipe(Layout.path(word)).first == word,"supplemental swipe "+word)
     expect(!expanded.recognizes(word),"swipe vocabulary must not change the tap dictionary")
 }
+// The mapped index is for swipes only. Check the entire path, including
+// the last key of a longer word that could otherwise be lost at lift.
+for word in ["turbocharger","grandfathered","crosswind","paperclip","boathouses","motorsports"] {
+    let path = Layout.path(word)
+    expect(expanded.swipe(path).first == word,"extended swipe "+word)
+    let drift = path.enumerated().map { i,p in
+        Point(p.x+0.14*sin(Double(i)),p.y+0.12*cos(Double(i)))
+    }
+    let options = expanded.swipe(drift)
+    expect(options.first == word,"slight drift \(word): \(options)")
+    expect(!expanded.recognizes(word),"extended vocabulary must not change taps "+word)
+}
+// Downsampled public FUTO swipe for "socially" (Training/FUTO-LICENSE.txt).
+// A rare, sensitive term previously displaced the intended word.
+do {
+    let path = [
+        Point(1.78823,1.94871),Point(1.84511,1.93299),Point(3.00242,1.47312),Point(5.20082,0.53372),
+        Point(6.82303,0.56123),Point(7.21128,0.76169),Point(6.53865,1.56745),Point(4.41197,2.50685),
+        Point(3.72450,2.62083),Point(4.06081,2.38500),Point(5.78442,1.28052),Point(7.22611,0.82458),
+        Point(7.49566,0.84423),Point(7.00355,0.90319),Point(4.39713,0.97394),Point(1.47912,1.34341),
+        Point(0.87079,1.54386),Point(1.09582,1.66178),Point(3.46238,1.87796),Point(6.78594,1.60675),
+        Point(8.34881,1.81900),Point(8.86317,1.84259),Point(8.98187,1.85045),Point(8.95714,1.77577),
+        Point(8.16334,1.45346),Point(6.15288,0.87174),Point(4.96589,0.62412),Point(4.82988,0.57695),
+        Point(4.80268,0.57695),Point(4.80021,0.59267)
+    ]
+    let matches = expanded.swipe(path)
+    expect(matches.first == "socially" && !matches.contains("suicidally"),"sensitive near miss: \(matches)")
+}
+// FUTO "some" (Training/FUTO-LICENSE.txt). A precise start and end
+// should not automatically grant a specialist spelling priority.
+do {
+    let path = [
+        Point(2.08558,1.43837),Point(2.08558,1.43837),Point(2.08558,1.43837),Point(2.62720,1.29750),
+        Point(3.47831,1.03085),Point(4.39977,0.81954),Point(5.42673,0.60321),Point(6.50997,0.44724),
+        Point(7.22743,0.38184),Point(7.63540,0.35669),Point(7.91677,0.33656),Point(8.10668,0.33153),
+        Point(8.17702,0.34662),Point(8.19109,0.42712),Point(8.08558,0.60824),Point(7.81125,0.88998),
+        Point(7.43845,1.24216),Point(7.10082,1.65471),Point(6.83353,2.04713),Point(6.66471,2.31378),
+        Point(6.60141,2.41440),Point(6.50293,2.54018),Point(6.39742,2.60558),Point(6.05979,2.57540),
+        Point(5.58851,2.39931),Point(5.04689,2.12763),Point(4.56155,1.84086),Point(4.17468,1.59433),
+        Point(3.85111,1.36290),Point(3.52052,1.13147),Point(3.19695,0.88495),Point(2.94373,0.69377),
+        Point(2.76084,0.56296),Point(2.63423,0.48749),Point(2.54279,0.44724),Point(2.50762,0.43215),
+        Point(2.49355,0.42712),Point(2.48652,0.42712)
+    ]
+    let matches = expanded.swipe(path,after:"follows",phrasePrefix:["data","follows"])
+    expect(matches.first == "some","protect a common short word: \(matches)")
+}
+for word in ["smartwatch","audiobook","afterparty","photobomb","screenshotting","copypasta",
+             "deepfaking","deplatforming","oversharing","socialmaxxing","fibermaxxers"] {
+    expect(expanded.recognizes(word),"recognize current term "+word)
+    expect(expanded.swipe(Layout.path(word)).first == word,"swipe current term "+word)
+}
+do {
+    let path = Layout.path("paperclip")
+    expanded.setPersonal(["PaperClip"])
+    expect(expanded.swipe(path).first == "PaperClip","personal case wins over the extended index")
+    expanded.setPersonal([])
+    expect(expanded.swipe(path).first == "paperclip","reset personal case")
+}
 expect(expanded.suggest("",after:"me",phrasePrefix:["let","me"]).first == "know","let me know")
 expect(expanded.suggest("",after:"you",phrasePrefix:["see","you"]).contains("soon"),"see you soon")
 expect(expanded.suggest("",after:"you",phrasePrefix:["have","you"]).contains("been"),"have you been")

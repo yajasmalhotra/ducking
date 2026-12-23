@@ -27,6 +27,7 @@ jobs:
           test -s "$ext/model.tsv"
           test -s "$ext/context.txt"
           test -s "$ext/lexicon.txt"
+          cmp Engine/detail.bin "$ext/detail.bin"
           for key in CFBundleVersion CFBundleShortVersionString; do
             test "$(plutil -extract "$key" raw "$app/Info.plist")" = "$(plutil -extract "$key" raw "$ext/Info.plist")"
           done

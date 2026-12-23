@@ -25,7 +25,96 @@ enum Layout {
     static func path(_ word: String) -> [Point] { word.compactMap { centers[$0] } }
 }
 
+// Keep the extended vocabulary file-backed. The header has 677 offsets for
+// 26 x 26 endpoint buckets and a sentinel. Training/detail.py writes 16-byte
+// records. Only close paths are ever expanded into Swift strings.
+private struct DetailIndex {
+    private let data: Data
+    private let offsets: [Int]
+    private static let header = 4+677*4
+
+    init?(directory:URL) {
+        guard let bytes = try? Data(contentsOf:directory.appendingPathComponent("detail.bin"),options:.alwaysMapped),
+              bytes.count >= Self.header, bytes.prefix(4).elementsEqual("DSW1".utf8) else { return nil }
+        var table = [Int]()
+        for i in 1...677 {
+            let offset = bytes.withUnsafeBytes { Int(UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:4*i,as:UInt32.self))) }
+            guard offset >= (table.last ?? 0) else { return nil }
+            table.append(offset)
+        }
+        guard table.first == 0, Self.header + table[676]*16 == bytes.count else { return nil }
+        offsets = table
+        data = bytes
+    }
+
+    func search(_ nearby:[(bucket:Int,cost:Double)], trail:[Point], length:Double, radius:Double,
+                keys:[Point], inspect:(_ path:[Point],_ cutoff:Double)->Double?)
+                -> [(word:String,cost:Double,rank:Int)] {
+        let x0 = Int(trail[5].x*16), x1 = Int(trail[9].x*16)
+        let x2 = Int(trail[14].x*16), x3 = Int(trail[18].x*16)
+        var minX = trail[0].x, maxX = minX
+        for pt in trail { minX = min(minX,pt.x); maxX = max(maxX,pt.x) }
+        let left = Int((minX+1.2)*2), right = Int(ceil((maxX-1.2)*2))
+        let low = Int((length-3)*2), high = Int((length*2.3+2)*2)
+        let tolerance = Int(min(104,56+length*2))
+        var path = [Point]()
+        var hits = [(word:String,cost:Double,rank:Int)]()
+        data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            for (bucket,endpoints) in nearby {
+                if endpoints > radius { break }
+                let first = bucket/26, last = bucket%26
+                for i in offsets[bucket]..<offsets[bucket+1] {
+                    let p = Self.header+i*16
+                    let span = Int(raw[p+8])
+                    if span < low || span > high || raw[p+9] > left || raw[p+10] < right { continue }
+                    let dx = abs(x0-Int(raw[p+12]))+abs(x1-Int(raw[p+13]))
+                    if dx+abs(x2-Int(raw[p+14]))+abs(x3-Int(raw[p+15])) > tolerance { continue }
+                    let code = UInt64(littleEndian:raw.loadUnaligned(fromByteOffset:p,as:UInt64.self))
+                    let count = Int(code >> 60)
+                    guard (6...14).contains(count) else { continue }
+                    let rank = Int(raw[p+11])
+                    let bias = endpoints + 0.001*Double(rank)
+                    let cutoff = hits.count < 4 ? Double.infinity : hits[3].cost-bias
+                    if cutoff <= 0 { continue }
+                    path.removeAll(keepingCapacity:true)
+                    path.append(keys[first])
+                    var bits = code
+                    for _ in 1..<(count-1) {
+                        let letter = Int(bits & 31)
+                        if letter >= 26 { break }
+                        path.append(keys[letter])
+                        bits >>= 5
+                    }
+                    guard path.count == count-1 else { continue }
+                    path.append(keys[last])
+                    guard let error = inspect(path,cutoff), error < cutoff else { continue }
+                    let cost = error+bias
+                    var letters = [UInt8(first+97)]
+                    for j in 0..<(count-2) { letters.append(UInt8((code >> (j*5)) & 31)+97) }
+                    letters.append(UInt8(last+97))
+                    hits.append((String(decoding:letters,as:UTF8.self),cost,rank))
+                    hits.sort { $0.cost < $1.cost }
+                    if hits.count > 4 { hits.removeLast() }
+                }
+            }
+        }
+        return hits
+    }
+}
+
 final class Predictor {
+    private var detailIndex: DetailIndex?
+    // The historical supplement includes forms that would be particularly
+    // disruptive as guesses. Require a precise trace for these new entries.
+    // Personal entries, the original vocabulary and typing are independent.
+    private static let deliberateOnly = Set("""
+        suicidally suicidalness suicidality suicidology suicided suicidio
+        nonsuicidal parasuicide parasuicidal incestuously molestations molests
+        murderousness murderously genocides overdosing pedophilia paedophilia
+        pedophilic pornographers niggah niggard niggardliness fagging fagged
+        muthafucka sonuvabitch sumbitch fucken sluttish bitchiness bitched
+        """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+
     private struct Word {
         let text: String
         let letters: [Character]
@@ -176,6 +265,11 @@ final class Predictor {
             }
             #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
             language = SwipeLanguage(directory:directory)
+            #if DUCKING_TRAIN_DETAIL
+            detailIndex = DetailIndex(directory:directory)
+            #elseif !DUCKING_SKIP_LEXICON
+            if language?.detail != nil { detailIndex = DetailIndex(directory:directory) }
+            #endif
             #endif
             let ranked = read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init)
             recognized.reserveCapacity(ranked.count)
@@ -507,6 +601,44 @@ final class Predictor {
     #if DUCKING_TRAINING || DUCKING_TRAIN_JOINT || DUCKING_TRAIN_LIFT || DUCKING_TRAIN_DIRECT || DUCKING_TRAIN_TIMING
     var trainingRow: ((String,[Double]) -> Void)?
     #endif
+    private struct TemplateFit {
+        let trail:[Point]
+        // Reuse the same storage for all three rounding passes and all
+        // candidates. Grow only for unusually long dictionary entries.
+        var lengths = Array(repeating:0.0,count:24)
+        var template = Array(repeating:Point(0,0),count:24)
+        // Compare both the straight polyline and a path with rounded turns.
+        // Short paths and repeated letters retain their actual endpoints.
+        mutating func error(_ path:[Point],_ rounding: Double, cutoff: Double) -> Double {
+            if path.count > lengths.count {
+                lengths = Array(repeating:0,count:path.count)
+                template = Array(repeating:trail[0],count:path.count)
+            }
+            template[0] = path[0]
+            for i in 1..<path.count {
+                var q = path[i]
+                if rounding > 0 && i+1 < path.count {
+                    let before = path[i-1], after = path[i+1]
+                    q = Point(q.x+(before.x+after.x-2*q.x)*rounding,q.y+(before.y+after.y-2*q.y)*rounding)
+                }
+                lengths[i] = lengths[i-1]+template[i-1].distance(q)
+                template[i] = q
+            }
+            var j = 1, total = 0.0
+            let step = lengths[path.count-1]/Double(trail.count-1)
+            for i in 1..<(trail.count-1) {
+                let target = step*Double(i)
+                while j < path.count-1 && lengths[j] <= target { j += 1 }
+                let t = (target-lengths[j-1])/max(0.000001,lengths[j]-lengths[j-1])
+                let u = template[j-1], v = template[j]
+                let dx = u.x+(v.x-u.x)*t-trail[i].x, dy = u.y+(v.y-u.y)*t-trail[i].y
+                total += (dx*dx+dy*dy).squareRoot()
+                if total >= cutoff*5 { break }
+            }
+            return total/5
+        }
+    }
+
     func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true,
                habits:TypingHabits? = nil, phrasePrefix:[String] = [],
                closeMatches: ((Int)->Void)? = nil) -> [String] {
@@ -553,40 +685,7 @@ final class Predictor {
             queue.insert(hit,at:lo)
         }
         var path = [Point]()
-        // Reuse the same storage for all three rounding passes and all
-        // candidates. Grow only for unusually long dictionary entries.
-        var lengths = Array(repeating:0.0,count:24)
-        var template = Array(repeating:a,count:24)
-        // Compare both the straight polyline and a path with rounded turns.
-        // Short paths and repeated letters retain their actual endpoints.
-        func error(_ rounding: Double, cutoff: Double) -> Double {
-            if path.count > lengths.count {
-                lengths = Array(repeating:0,count:path.count)
-                template = Array(repeating:a,count:path.count)
-            }
-            template[0] = path[0]
-            for i in 1..<path.count {
-                var q = path[i]
-                if rounding > 0 && i+1 < path.count {
-                    let before = path[i-1], after = path[i+1]
-                    q = Point(q.x+(before.x+after.x-2*q.x)*rounding,q.y+(before.y+after.y-2*q.y)*rounding)
-                }
-                lengths[i] = lengths[i-1]+template[i-1].distance(q)
-                template[i] = q
-            }
-            var j = 1, total = 0.0
-            let step = lengths[path.count-1]/Double(trail.count-1)
-            for i in 1..<(trail.count-1) {
-                let target = step*Double(i)
-                while j < path.count-1 && lengths[j] <= target { j += 1 }
-                let t = (target-lengths[j-1])/max(0.000001,lengths[j]-lengths[j-1])
-                let u = template[j-1], v = template[j]
-                let dx = u.x+(v.x-u.x)*t-trail[i].x, dy = u.y+(v.y-u.y)*t-trail[i].y
-                total += (dx*dx+dy*dy).squareRoot()
-                if total >= cutoff*5 { break }
-            }
-            return total/5
-        }
+        var alignment = TemplateFit(trail:trail)
         // Every rounded template stays inside its keys' bounding box.
         // Distance outside either axis lower-bounds the full shape error,
         // so entire candidates can be dismissed without building a path.
@@ -662,9 +761,9 @@ final class Predictor {
                 for byte in stroke.text.utf8 where (97...122).contains(byte) {
                     path.append(Self.keys[Int(byte-97)])
                 }
-                let direct = error(0,cutoff:limit)
-                let softened = path.count > 2 ? error(0.095,cutoff:min(limit,direct))+0.07 : direct
-                let curved = path.count > 2 ? error(0.18,cutoff:min(limit,direct,softened))+0.19 : direct
+                let direct = alignment.error(path,0,cutoff:limit)
+                let softened = path.count > 2 ? alignment.error(path,0.095,cutoff:min(limit,direct))+0.07 : direct
+                let curved = path.count > 2 ? alignment.error(path,0.18,cutoff:min(limit,direct,softened))+0.19 : direct
                 let score = bias + min(direct,softened,curved)
                 if best.count == shortlist && score >= best[shortlist-1].score { continue }
                 if specific && min(direct,softened,curved) < shapeLimit {
@@ -1338,6 +1437,97 @@ final class Predictor {
                     best.insert(chosen,at:0)
                 }
                 #endif
+            }
+        }
+        // A long stroke can carry enough information for a word outside
+        // the general dictionary. Leave direct, short and personal readings
+        // alone. Compare a bounded set before applying the user's feedback.
+        if !exact, length >= 7, deviation > 1.4, let index = detailIndex,
+           let lead = best.first, personal[lead.text] == nil {
+            let initial = Self.flexibleFit(trail,keys:Layout.path(lead.text))
+            #if DUCKING_TRAIN_DETAIL
+            let explore = initial > 0.58, radius = 1.75
+            #else
+            // The extended list contains names and specialist terminology.
+            // Skip its buckets when a familiar reading already fits well.
+            let miss = nearby.first?.cost ?? 1
+            // A very direct trace can still be mistaken for a shorter
+            // word with a different ending. Only search the nearest
+            // endpoint bucket when the initial reading is otherwise good.
+            let precise = miss < 0.10 || (miss < 0.46 && length >= 12 && initial > 1.05 && lead.score > 1.3)
+            let uncertain = length >= 9 && lead.score > 1.8 && initial > 1.65 &&
+                terms[lead.text] == nil && (chat[lead.text] ?? 0) < 0.6
+            let explore = precise || uncertain, radius = uncertain ? 1.75 : 0.46
+            #endif
+            if explore {
+                let hits = index.search(nearby,trail:trail,length:length,radius:radius,keys:Self.keys) { path,cutoff in
+                    let limit = min(cutoff,2.8+2.8*detail)
+                    let direct = alignment.error(path,0,cutoff:limit)
+                    let softened = alignment.error(path,0.095,cutoff:min(limit,direct))+0.07
+                    let curved = alignment.error(path,0.18,cutoff:min(limit,direct,softened))+0.19
+                    let cost = min(direct,softened,curved)
+                    guard cost < limit else { return nil }
+                    return cost
+                }
+                if !hits.isEmpty {
+                    let state = language?.encode(previous:prev,prefix:phrasePrefix)
+                    func features(_ w:String,fit:Double,prior:Double) -> [Double] {
+                        let keys = Layout.path(w)
+                        let motion = GestureRanker.features(trail,points:points,keys:keys,length:length,fit:fit)
+                        let joint = jointFeatures(w,trail:trail,points:points,length:length,fit:fit,prior:prior,
+                            pair:context?[w] ?? 0,hint:chat[w] ?? 0,hidden:state,shape:motion)
+                        return [fit,GestureRanker.score(motion),JointRanker.score(joint),Double(keys.count),
+                                a.distance(keys[0]),b.distance(keys.last!),joint[41],joint[42],joint[43],joint[44]]
+                    }
+                    let original = features(lead.text,fit:initial,prior:lead.prior)
+                    #if !DUCKING_TRAIN_DETAIL
+                    var choice:String?, margin = -Double.infinity
+                    #endif
+                    for (i,hit) in hits.enumerated() where personal[hit.word] == nil {
+                        let fit = Self.flexibleFit(trail,keys:Layout.path(hit.word))
+                        #if !DUCKING_TRAIN_DETAIL
+                        // Passing close to both endpoints alone cannot override
+                        // a common reading such as "some" or explicit intent.
+                        if fit >= 0.12 && Self.deliberateOnly.contains(hit.word) { continue }
+                        let traced = fit < 0.12 || (precise && fit < 0.46 && fit+0.70 < initial &&
+                            !common.contains(lead.text) && (chat[lead.text] ?? 0) < 0.6)
+                        if !uncertain && !traced { continue }
+                        guard fit < 3.4, fit < initial-0.12 else { continue }
+                        #endif
+                        let other = features(hit.word,fit:fit,prior:-3)
+                        var x = [length,deviation,Double(points.count),lead.score,lead.prior,
+                                 spoken[lead.text] ?? 0,context?[lead.text] ?? 0,chat[lead.text] ?? 0,
+                                 common.contains(lead.text) ? 1.0:0,terms[lead.text] != nil ? 1.0:0,
+                                 Double(i),Double(hit.rank),hit.cost,hit.cost-hits[0].cost]
+                        x += original + other
+                        for j in 0..<original.count { x.append(original[j]-other[j]) }
+                        #if DUCKING_TRAIN_DETAIL
+                        print("detail",lead.text,hit.word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","),separator:"\t")
+                        #else
+                        let score = language?.detail?.score(x) ?? -.infinity
+                        var penalty = max(0,lead.prior-3)*0.45 + (common.contains(lead.text) ? 1.0 : 0)
+                        penalty += Double(max(0,8-hit.word.utf8.count))*0.35
+                        // A nearly identical spelling (especially an added
+                        // plural) needs its own distinct turn or a precise fit.
+                        if score > penalty, abs(hit.word.utf8.count-lead.text.utf8.count) <= 1,
+                           Self.distance(Array(lead.text),Array(hit.word)) <= 1 {
+                            penalty += 4.0
+                        }
+                        let advantage = traced ? 10-fit : score-penalty
+                        // A small fit difference should keep the established
+                        // word in front, even when the alternate is plausible.
+                        if !traced && initial-fit < 0.55 && recognized[lead.text] != nil { continue }
+                        if advantage > margin { choice = hit.word; margin = advantage }
+                        #endif
+                    }
+                    #if !DUCKING_TRAIN_DETAIL
+                    if let choice, margin > 2.3 {
+                        best.insert((choice,lead.score-0.18,-3),at:0)
+                    } else if let choice, margin > 0.75, best.count >= 3, best[2].score-lead.score > 0.74 {
+                        best.insert((choice,best[2].score,-3),at:2)
+                    }
+                    #endif
+                }
             }
         }
         // Personal usage only settles close calls. Keep explicit corrections
@@ -2454,7 +2644,7 @@ private final class SwipeLanguage {
     private final class Parameters: Decodable {
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
-        let recovery, phrasing: SwipeDecision?
+        let recovery, phrasing, detail: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2466,7 +2656,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
-    let recovery, phrasing: SwipeDecision?
+    let recovery, phrasing, detail: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -2496,6 +2686,7 @@ private final class SwipeLanguage {
         recognizer = p.stroke.flatMap(StrokeRecognizer.init)
         recovery = p.recovery
         phrasing = p.phrasing
+        detail = p.detail
         bridge = p.bridge.flatMap { SwipeLanguage($0) }
     }
 

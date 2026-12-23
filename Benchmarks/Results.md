@@ -1,5 +1,37 @@
 # Ducking keyboard benchmarks
 
+## Build 30 · More specific words on longer swipes
+
+On the reused [FUTO public test split](https://huggingface.co/datasets/futo-org/swipe.futo.org), first-choice accuracy rose from 87.06% to 87.49%. Of 311 changed answers, 212 became correct, two became wrong and 97 remained wrong. Words of seven or more characters accounted for 196 of the 210 net gains. Across all four public samples below, every first choice for a two- or three-letter prompt stayed the same.
+
+| Correct first choices | Build 29 | Build 30 | Recovered | Lost |
+| --- | ---: | ---: | ---: | ---: |
+| Public development, 52,565 | 45,914 | 46,182 | 270 | 2 |
+| Public test, 48,401 | 42,137 | 42,347 | 212 | 2 |
+| Previous additional sample, 12,628 | 10,828 | 10,888 | 60 | 0 |
+| New additional sample, 11,895 | 10,380 | 10,425 | 45 | 0 |
+| Generated longer terms, 1,600 | 1,020 | 1,427 | 407 | 0 |
+| Generated everyday controls, 1,600 | 1,555 | 1,555 | 0 | 0 |
+
+The public test split had 44,239 correct top-three results, up from 43,997. The two regressions were “wentworth” → “arbeitet” and “transplanted” → “transplanters”. The development sample lost “presenters” to “passkeys” and “departing” to “deepfaking”. Early versions also displaced “some” and “socially”. Both now have regression tests. New sensitive forms require a precise trace. This guard only applies to the supplemental vocabulary and covers a limited set of words.
+
+The two additional samples use separate byte ranges of the training file outside the calibration data. The new ranges were opened after fitting the model and before the last ranking adjustments. Prompts or writers may overlap. These comparisons count rejected gestures as misses. They use supplied prefixes and omit one-letter prompts.
+
+### Where the improvement came from
+
+The keyboard adds 56 terms to the main dictionary. A separate index of 155,455 words only participates in longer, distinctive swipes. An on-device network compares at most four of those words with the original answer. [Training, data sources and replay commands](Human/README.md#extended-vocabulary-for-long-swipes)
+
+| First choices | Build 29 | New terms alone | Full Build 30 |
+| --- | ---: | ---: | ---: |
+| Generated longer terms, 1,600 | 1,020 | 1,269 | 1,427 |
+| New public sample, 11,895 | 10,380 | 10,380 | 10,425 |
+
+The middle column uses the same executable and text files with the new binary index omitted. This isolates the index and its selector together. Five of the generated targets were added to the main vocabulary after reviewing misses. The 32 longer prompts deliberately stress gaps in vocabulary. They include “paperclip” (49/50 in Build 30), “turbocharger” (32/50) and “grandfathered” (9/50). The remaining 32 prompts cover familiar words, including “hi”, “ig” and “subagent”. The separate 6,400 paired gestures, 9,600 drifted swipes, 5,600 compact swipes and 4,750 specificity checks all retained their prior first-choice totals.
+
+Across three interleaved optimized runs per version on the first 8,000 development gestures, median p95 Mac decode time was 1.684 ms for Build 29 and 1.669 ms for Build 30. The observed ranges overlap. Median peak process footprint rose from 18.33 to 19.61 MiB. The binary index adds 2,489,992 bytes to the keyboard bundle. Timing excludes touch delivery and drawing.
+
+The signed iOS device build and simulator build passed. The real extension appeared in Practice. The 12 input checks in a separate simulator app ran before the final “some” adjustment. The Swift regression suite includes that adjustment. The curved gesture measurements are offline replays. Physical iPhone performance remains unverified.
+
 ## Build 29 · When “to” is really “typo”
 
 Ducking now recognizes more everyday digital terms and objects in common-word mode. A separate on-device selector compares nearby words with the same first key using motion, word frequency and the previous two words. A regression test feeds the exact same stroke to the keyboard after different prefixes. It produces “to” by default, “made a typo” and “I want to”. [Training and reproduction](Human/README.md#short-words-and-their-longer-neighbors)

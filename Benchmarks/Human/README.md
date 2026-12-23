@@ -484,3 +484,69 @@ p.write_text(json.dumps(model))
 WEIGHTS
 (cd "$d/dictionary" && "$d/build29-replay" --rows --top-three < "$d/phrasing.tsv")
 ```
+
+## Extended vocabulary for long swipes
+
+Ducking searches a separate, read-only index for distinctive paths. The 26 × 26 buckets encode first and last letters. A small header stores the bucket offsets. Each 16-byte record stores up to 12 interior letters, the length, span, horizontal bounds, frequency band and four positions along the rounded path. The decoder only expands the best geometric matches into text. A small network compares the ordinary reading with at most four candidates. The first reading stays available when a candidate replaces it. Words in this index never become automatic tap corrections.
+
+The source is the [lowercase word list](https://github.com/david47k/top-english-wordlists) derived from Google Books, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Filtering and packing are in `Training/detail.py`. For the shipping index, run the following in the checkout with the new terms. Use the same absolute scratch path, `$root` and `calibration.tsv` as in the short swipe recognition section above.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/david47k/top-english-wordlists/b7585f32cee8e140001054ad5b0bbf373245c360/top_english_words_lower_1000000.txt -o "$d/million.txt"
+python3 Training/detail.py "$d/million.txt" --output "$d/detail.bin"
+cmp Engine/detail.bin "$d/detail.bin"
+```
+
+Training used the previous text vocabulary before 56 entries were added to the main dictionary. Reproduce those inputs by combining the previous resources with the new trainer and instrumented Swift code. The extra words that moved into the main dictionary are excluded when regenerating the shipping index.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+mkdir -p "$d/build29" "$d/detail-training"
+git archive db3cecf Engine | tar -x -C "$d/build29"
+cp -R "$d/build29/Engine" "$d/detail-training/"
+cp -R Training "$d/detail-training/"
+swiftc -O -D DUCKING_TRAIN_DETAIL Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/compare-detail"
+(
+    cd "$d/detail-training" || exit 1
+    python3 Training/detail.py "$d/million.txt"
+    python3 Training/expansion.py --simulate "$d/million.txt" > "$d/curved.tsv"
+    for set in calibration curved; do
+        "$d/compare-detail" --rows < "$d/$set.tsv" > "$d/detail-$set.log"
+    done
+    python3 Training/expansion.py --install Engine/context.txt "$d/detail-calibration.log" "$d/detail-curved.log"
+)
+```
+
+The label is whether the proposed longer word matches the original prompt. The training run retained 124,584 pairwise comparisons where one of the two words was correct, including 3,108 wins for the new candidate. No prompt target enters the model at inference. The public replays use at most the preceding two prompt words. Test the checked-in weights and both vocabularies with the same motion files.
+
+```sh
+swiftc -O "$d"/build29/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/previous"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/updated"
+python3 Benchmarks/Human/detail.py > "$d/detail.tsv"
+for start in 1200000000 3200000000; do
+    curl -fsSL --range "$start-$((start+33554431))" --max-filesize 33554432 \
+        "$root/train.jsonl" -o "$d/block-$start" || exit 1
+    test "$(wc -c < "$d/block-$start")" -eq 33554432 || exit 1
+    sed '1d;$d' "$d/block-$start" | python3 Benchmarks/Human/prepare.py --intent > "$d/block-$start.tsv"
+done
+cat "$d"/block-*.tsv > "$d/additional.tsv"
+for set in detail dev-motion test-motion regions additional; do
+    (cd "$d/build29" && "$d/previous" --rows --top-three < "$d/$set.tsv") > "$d/previous-$set"
+    "$d/updated" --rows --top-three < "$d/$set.tsv" > "$d/updated-$set"
+    tail -3 "$d/previous-$set"
+    tail -3 "$d/updated-$set"
+done
+```
+
+The generated set has 32 prompts in each group and 50 attempts per prompt. The seventh input field identifies the group. The words were fixed before the initial comparison. Five missed targets were subsequently added to the main vocabulary, so use the public checks to assess generalization. The test and additional samples were also inspected during development. Results on them are comparisons on recorded inputs, not a blind estimate of everyday typing.
+
+To run with only the main vocabulary additions, copy the text resources to an empty directory, omitting `detail.bin`. This disables both the long-word index and its selector. Leave the shipped resource files intact.
+
+```sh
+subset=$(mktemp -d)
+mkdir "$subset/Engine"
+cp Engine/*.txt Engine/model.tsv "$subset/Engine/"
+for set in detail additional; do
+    (cd "$subset" && "$d/updated" --rows --top-three < "$d/$set.tsv") > "$d/terms-$set"
+done
+```
