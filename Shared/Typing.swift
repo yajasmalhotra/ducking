@@ -188,7 +188,9 @@ final class Typing: ObservableObject {
         habits.clear()
         tappedPrefix = []
         vocabulary = .ready
-        if ending != nil {
+        let hadDraft = !draft.isEmpty
+        draft.clearTyped()
+        if ending != nil || hadDraft {
             ending = nil
             refresh()
         }
@@ -327,6 +329,9 @@ final class Typing: ObservableObject {
         options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
+        // A new word can have no dictionary neighbors at all. Still
+        // provide the quoted button so the user can confirm its spelling.
+        if options.isEmpty, canConfirmSpelling(partial,in:text) { options = [partial] }
         if partial.isEmpty, !capsLock, let completion = model?.continuation(after:text) {
             options = [completion]+Array(options.prefix(2))
         }
@@ -651,6 +656,13 @@ final class Typing: ObservableObject {
               tokens(text).1 == word, canReplace() else { return nil }
         return retry
     }
+    private func canConfirmSpelling(_ word:String,in text:String) -> Bool {
+        guard learnsSwipes, useHabits, !capsLock, !skipCorrection, swipeRetry == nil,
+              word == typed, word == literalKeys, Predictor.DraftSwipes.eligible(word),
+              personal[word.lowercased()] == nil, model?.recognizes(word) == false,
+              text.hasSuffix(word), canReplace() else { return false }
+        return text.dropLast(word.count).last.map { $0.isWhitespace || $0 == "(" } ?? true
+    }
     private func learnRetypedSwipe(_ word:String) {
         guard let retry = swipeRetry, retry.remaining.isEmpty, learnsSwipes, canReplace(),
               let text = context(), text == snapshot, text.hasSuffix(retry.prefix+typed),
@@ -906,8 +918,14 @@ final class Typing: ObservableObject {
             undo = ("",addition,"","")
             return
         }
-        if committed, hasDraftChoice, let winner = strokeWinner, options.contains(word),
-           draft.contains(winner), winner != word { draft.forget(winner) }
+        if committed, hasDraftChoice, let winner = strokeWinner, options.contains(word), winner != word {
+            if draft.contains(winner) { draft.forget(winner) }
+            // Choosing the offered name adds a real gesture to the
+            // spelling. Keep this correction in the same draft only.
+            if learnsSwipes, draft.contains(word), canReplace() {
+                draft.teach(word,rejected:winner,trail:lastPath)
+            }
+        }
         if committed, !hasDraftChoice, learnsSwipes, let key = swipeMemoryKey,
            let winner = strokeWinner, winner != word, options.contains(word), !word.contains(" ") {
             if Self.sameGesture(key,word) {
@@ -917,7 +935,8 @@ final class Typing: ObservableObject {
             }
         }
         let retry = !committed && word == suffix ? draftRetry(for:word) : nil
-        if retry == nil && suffix == typed && !committed {
+        let confirm = !committed && word == literal && canConfirmSpelling(word,in:text)
+        if !confirm && retry == nil && suffix == typed && !committed {
             learnRetypedSwipe(word)
             if suffix == word, let text = snapshot,
                let alternative = proposal(typed,previous:tokens(text).0) {
@@ -932,6 +951,8 @@ final class Typing: ObservableObject {
             replacing = word+" "
             if let retry, snapshot?.hasSuffix(retry.prefix+replacing) == true {
                 draft.teach(word,rejected:retry.rejected,trail:retry.path)
+            } else if confirm, snapshot?.hasSuffix(String(text.suffix(32))+" ") == true {
+                draft.confirm(word)
             }
             committed = true
             shift = capsLock

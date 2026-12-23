@@ -6,6 +6,7 @@ import Foundation
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")
         let model = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
+        let typed = CommandLine.arguments.contains("--typed")
         var draft = Predictor.DraftSwipes()
         var learned = false, accepted = 0, attempts = 0, unknown = false
         var totals = [String:[Int]](), times = [Double]()
@@ -29,6 +30,13 @@ import Foundation
                 movingFor:motion.movingTime(until:duration),times:motion.times)
             if kind == "correct" { unknown = !model.recognizes(word) }
             guard unknown else { continue }
+            if kind == "correct" && typed {
+                draft = Predictor.DraftSwipes()
+                attempts += 1
+                learned = draft.confirm(word)
+                if learned { accepted += 1 }
+                continue
+            }
             let choices = ok ? model.swipe(path,after:prefix.last ?? "",phrasePrefix:prefix) : []
             let trail = Predictor.sample(path)
             if kind == "correct" {

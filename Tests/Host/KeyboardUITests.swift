@@ -3,6 +3,30 @@ import XCTest
 // Use a disposable simulator with Ducking already enabled and selected.
 // The coordinates are measured on a 440 × 956 point portrait iPhone.
 final class KeyboardUITests: XCTestCase {
+    func testConfirmNewName() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        let field = app.textFields["sample"]
+        let keys = [(418.0,684.0),(46,740),(198,684),(176,797),(263,740),
+                    (418,684),(328,684),(394,740),(373,684),(198,684)]
+        for (x,y) in keys { tap(x,y) }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot")
+        tap(70,634) // Keep the exact spelling, with no prior rejected swipe.
+        XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot ")
+        for (x,y) in keys.prefix(3) { tap(x,y) }
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Typed name completion"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(198,634)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot patchpilot ")
+    }
+
     func testToolsHeader() throws {
         let app = XCUIApplication()
         app.launch()

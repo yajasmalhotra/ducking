@@ -1,5 +1,33 @@
 # Ducking keyboard benchmarks
 
+## Build 61 · Swipe a new name after typing it once
+
+After you tap the quoted spelling of a new name, Ducking can recognize its first swipe. It compares the name with the ordinary first choice using the existing shape and timing networks. A small logistic model weighs those readings alongside the path fit and spelling differences. The model was fitted on 15,310 comparisons from generated swipes and the public training split. The ten coefficients are compiled into the keyboard. [Training and replay instructions](Human/README.md#first-swipe-after-a-typed-name) cover both the positive and misleading examples.
+
+The name must have 5–24 ASCII letters and at least four distinct letters. Pressing Space after typing an unfamiliar word normally does not register a new name. A confirmed name shares the six-entry draft limit with corrected swipes. Typed entries cannot evict real swipe examples. If the spelling and the familiar word use the same key sequence, the familiar word stays first until you explicitly correct the swipe.
+
+| Synthetic gestures | Attempts | First without | First with | Top three without | Top three with |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32 invented names, development paths | 1,536 | 0 | 1,299 | 0 | 1,526 |
+| Same names, fresh paths | 768 | 0 | 651 | 0 | 768 |
+| Similar familiar words, all seeds | 2,304 | 1,948 | 1,948 | 2,115 | 2,115 |
+| Short controls, all seeds | 3,456 | 3,118 | 3,118 | 3,350 | 3,350 |
+| Harder spellings, fresh paths | 992 | 2 | 419 | 14 | 950 |
+| Corresponding familiar words | 992 | 840 | 840 | 910 | 909 |
+
+The invented names were selected outside the vocabulary. The zero baseline is specific to that sample. The harder set includes identical paths, one-key changes, and additional syllables. One group was already recognized and skipped. One had too few distinct letters to learn and still counts. On the development paths for the harder set, first choices went from 1 to 430 of 992 and from 836 to 836 on the corresponding controls.
+
+| Public human gestures | Attempts | First without | First with | Top three without | Top three with |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Repeated unfamiliar spelling, dev | 145 | 84 | 112 | 91 | 135 |
+| Repeated unfamiliar spelling, test | 99 | 59 | 81 | 63 | 97 |
+| Misleading name, dev | 17,580 | 16,072 | 16,072 | 16,650 | 16,638 |
+| Misleading name, test | 16,192 | 14,746 | 14,745 | 15,313 | 15,307 |
+
+The first occurrence of each repeated spelling supplies a hypothetical typed confirmation. No motion from that first occurrence enters the ranking. Later recordings can come from different users. In the stress test every new draft contains a misleading invented name with the same first and last letters as the target. The sole test first-choice loss was “censorship” becoming “censhirdip”. The original remained available. The public splits have been used for other keyboard tests. These are controlled comparisons, not estimates of improvement for a particular person.
+
+Retraining from the documented inputs reproduced all ten coefficients. The added ranking work for a single typed name took 0.041 ms at the 95th percentile on the first simulated run and 0.103 ms on the third, during concurrent builds. These timings on a Mac exclude ordinary decoding, insertion and rendering. All five simulator tests passed, including the 32 existing typing checks and a new typing test that confirmed “Patchpilot” then accepted it after “pat”. Swift editor tests cover the first swipe, a subsequent correction, disabled learning and rejected insertions. The signed iOS builds and Mac preview passed verification. Physical iPhone behavior is unverified.
+
 ## Build 56 · Learning a spelling from one corrected swipe
 
 For an unfamiliar spelling like “PatchPilot”, the keyboard can use the gesture the user rejected as a first example. After a full deletion and verified literal correction, it compares the next path against both that example and the intended key sequence. For a close call it can compare the spelling with the decoder’s first choice using the existing geometric and temporal neural networks. The draft holds at most six examples in memory. It adds no model download or vocabulary file.

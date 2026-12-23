@@ -586,8 +586,9 @@ final class Predictor {
     // Keep the example and spelling together in RAM for this draft only.
     struct DraftSwipes {
         private struct Example {
-            let spelling, token, rejected:String
-            let keys, sample:[Point]
+            let spelling, token:String
+            let keys:[Point]
+            let correction:(rejected:String,sample:[Point])?
         }
         private var examples = [Example]()
         var isEmpty:Bool { examples.isEmpty }
@@ -605,20 +606,86 @@ final class Predictor {
             examples.removeAll { $0.token == token }
         }
 
+        static func eligible(_ spelling:String) -> Bool {
+            (5...24).contains(spelling.utf8.count) &&
+                spelling.allSatisfy { $0.isASCII && $0.isLetter } &&
+                Set(spelling.lowercased()).count >= 4
+        }
+
+        mutating func clearTyped() { examples.removeAll { $0.correction == nil } }
+
+        // A quoted spelling can supply a key sequence before its first
+        // swipe. Never manufacture a gesture or overwrite a real example.
+        @discardableResult
+        mutating func confirm(_ spelling:String) -> Bool {
+            guard Self.eligible(spelling), !contains(spelling) else { return false }
+            if examples.count == 6 {
+                guard let index = examples.firstIndex(where:{ $0.correction == nil }) else { return false }
+                examples.remove(at:index)
+            }
+            let token = spelling.lowercased()
+            examples.append(Example(spelling:spelling,token:token,keys:Layout.path(token),correction:nil))
+            return true
+        }
+
         @discardableResult
         mutating func teach(_ spelling:String, rejected:String, trail:[Point]) -> Bool {
-            guard (5...24).contains(spelling.utf8.count),
-                  spelling.allSatisfy({ $0.isASCII && $0.isLetter }),
-                  trail.count == 24 else { return false }
+            guard Self.eligible(spelling), trail.count == 24 else { return false }
             let token = spelling.lowercased(), keys = Layout.path(token)
-            guard token != rejected.lowercased(), Set(token).count >= 4,
+            guard token != rejected.lowercased(),
                   trail[0].distance(keys[0]) <= 1.45, trail[23].distance(keys.last!) <= 1.45,
                   Predictor.flexibleFit(trail,keys:keys) < 4.1 else { return false }
             forget(token)
-            if examples.count == 6 { examples.removeFirst() }
-            examples.append(Example(spelling:spelling,token:token,rejected:rejected.lowercased(),
-                                    keys:keys,sample:trail))
+            if examples.count == 6 {
+                examples.remove(at:examples.firstIndex(where:{ $0.correction == nil }) ?? 0)
+            }
+            examples.append(Example(spelling:spelling,token:token,keys:keys,correction:(rejected.lowercased(),trail)))
             return true
+        }
+
+        // The neural readers collapse double letters. Use the same
+        // definition of a key visit when measuring spelling differences.
+        private static func visits(_ word:String) -> [Character] {
+            word.reduce(into:[]) { keys,c in
+                if c.isLetter && keys.last != c { keys.append(c) }
+            }
+        }
+
+        private static func advantage(_ reader:KeySequence?, points:[Point],
+                                      name:String, word:String) -> Double? {
+            guard let reading = reader?.read(points),
+                  let x = reading.likelihood(name), x.isFinite,
+                  let y = reading.likelihood(word), y.isFinite else { return nil }
+            return x-y
+        }
+
+        // Logistic model fitted by Training/quoted.py. A typed example
+        // has no motion evidence of its own. Compare the two spellings
+        // against the full current stroke, including the timing of turns.
+        private static let weights = [1.812073, 0.004029, 2.974314, 0.249373, 0.180938,
+                                      0.967850, 1.078587, -0.039883, -0.910792, -1.272007]
+        private enum Decision { case insert, offer, skip }
+        private static func typedDecision(_ name:String, _ word:String, fit:Double, other:Double,
+                                          points:[Point], model:Predictor) -> Decision {
+            if name == word { return .insert }
+            if word.isEmpty { return fit < 3.1 ? .insert : .skip }
+            let a = visits(name), b = visits(word)
+            guard a != b, !b.isEmpty else { return .offer }
+            guard points.count >= 7,
+                  let spatial = advantage(model.language?.sequence,points:points,name:name,word:word),
+                  let temporal = advantage(model.language?.temporal,points:points,name:name,word:word)
+            else { return fit < 2.4 && fit+1.3 < other ? .insert : .offer }
+            let shape = max(-20,min(20,spatial)), timing = max(-20,min(20,temporal))
+            let x:[Double] = [fit,min(6,other)-fit,shape,timing,Double(a.count-b.count),
+                              Double(min(5,Predictor.distance(a,b))),Double(a.count),
+                              a.first == b.first ? 1 : 0,a.last == b.last ? 1 : 0]
+            #if DUCKING_TRAIN_TYPED
+            print("typed",name,word,x.map { String(Int(($0*1000).rounded())) }.joined(separator:","),separator:"\t")
+            #endif
+            let score = zip(weights.dropFirst(),x).reduce(weights[0]) { $0+$1.0*$1.1 }
+            // Do not let a poor reference path overrule both readers.
+            if score > 5.5 && shape+timing > -12 { return .insert }
+            return score < -2.5 ? .skip : .offer
         }
 
         // Compare a new gesture against both the spelling and the user's
@@ -631,7 +698,9 @@ final class Predictor {
                       trail[23].distance(example.keys.last!) <= 1.4 else { continue }
                 let fit = Predictor.flexibleFit(trail,keys:example.keys)
                 guard fit < 3.8 else { continue }
-                let distance = zip(trail,example.sample).reduce(0.0) { $0+$1.0.distance($1.1) }/24
+                let distance = example.correction.map { correction in
+                    zip(trail,correction.sample).reduce(0.0) { $0+$1.0.distance($1.1) }/24
+                } ?? 0.65
                 let cost = fit+min(1.4,distance)
                 if cost < (best?.cost ?? .infinity) { best = (example,cost,fit,distance) }
             }
@@ -639,21 +708,20 @@ final class Predictor {
             let item = best.example, winner = choices.first?.lowercased() ?? ""
             let rival = Layout.path(winner)
             let other = rival.isEmpty ? Double.infinity : Predictor.flexibleFit(trail,keys:rival)
-            let replay = winner == item.rejected && best.distance < 0.28
-            // For a close match, ask both sequence models for the odds
-            // of these two spellings, even for an unindexed proper name.
-            var lead = winner == item.token || replay || (best.fit < 3.1 && best.fit+0.55 < other)
-            if !lead, best.fit <= other+1.15, points.count >= 7, winner.utf8.count >= 4 {
-                func advantage(_ reader:KeySequence?) -> Double? {
-                    guard let reading = reader?.read(points),
-                          let name = reading.likelihood(item.token), name.isFinite,
-                          let base = reading.likelihood(winner), base.isFinite else { return nil }
-                    return name-base
-                }
-                if let shape = advantage(model.language?.sequence),
-                   let timing = advantage(model.language?.temporal) {
+            var lead:Bool
+            if let correction = item.correction {
+                let replay = winner == correction.rejected && best.distance < 0.28
+                lead = winner == item.token || replay || (best.fit < 3.1 && best.fit+0.55 < other)
+                if !lead, best.fit <= other+1.15, points.count >= 7, winner.utf8.count >= 4,
+                   let shape = Self.advantage(model.language?.sequence,points:points,name:item.token,word:winner),
+                   let timing = Self.advantage(model.language?.temporal,points:points,name:item.token,word:winner) {
                     lead = shape+timing > 1 && min(shape,timing) > -2.5
                 }
+            } else {
+                if !winner.isEmpty && winner.utf8.count <= 3 { return choices }
+                let decision = Self.typedDecision(item.token,winner,fit:best.fit,other:other,points:points,model:model)
+                if decision == .skip { return choices }
+                lead = decision == .insert
             }
             guard lead || (best.fit < 3.5 && best.fit <= other+1.15) else { return choices }
             var result = choices.filter { $0.lowercased() != item.token }

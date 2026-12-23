@@ -1476,3 +1476,35 @@ done
 ```
 
 The recorded replay groups repeated alphabetic targets of 5–24 characters outside the tap dictionary. The extended swipe vocabulary can already match some of them. Each group uses the first gesture for a simulated correction if it produced a different word and the motion passed the similarity check. All later attempts count toward the totals even if no correction was learned. They may come from different people. Use `--rows` on the Swift runner for the individual choices and the flag indicating whether the correction was learned. Do not use private messages for replay.
+
+## First swipe after a typed name
+
+Use the four-column public training file from [Regenerate the weights](#regenerate-the-weights) and the six-column dev and test exports from [Reading key sequences](#reading-key-sequences). For training, the four-column converter below interpolates the missing timestamps. Install NumPy in the training environment. Use Bash from the repository root and set `d` to the directory containing the three files.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1
+set -eo pipefail
+swiftc -O -D DUCKING_TRAIN_TYPED Engine/*.swift Benchmarks/Human/Draft.swift -o "$d/collect"
+python3 Training/quoted.py | "$d/collect" --typed --rows > "$d/typed-training"
+python3 Benchmarks/Human/quoted.py --recorded "$d/train.tsv" |
+    "$d/collect" --typed --rows >> "$d/typed-training"
+python3 Training/quoted.py --fit "$d/typed-training"
+```
+
+The printed intercept and nine coefficients go into `DraftSwipes.weights`. The generator builds new spellings from the on-device vocabulary, then simulates either the new spelling or the familiar word. Public training gestures add harder negative examples. The label is whether the new spelling or the ordinary decoder's first word matches the prompt. Comparisons where neither wins are omitted from fitting. The development set informed the insertion and suggestion thresholds. No names or touch traces go into the weights as lookup entries.
+
+```sh
+swiftc -O Engine/*.swift Benchmarks/Human/Draft.swift -o "$d/draft"
+for seed in 875193 423951 2310468; do
+    python3 Benchmarks/Human/draft.py --seed "$seed" | "$d/draft" --typed
+done
+for seed in 651242 765891; do
+    python3 Benchmarks/Human/quoted.py --seed "$seed" | "$d/draft" --typed
+done
+for split in dev test; do
+    python3 Benchmarks/Human/draft.py --recorded "$d/$split.tsv" | "$d/draft" --typed
+    python3 Benchmarks/Human/quoted.py --recorded "$d/$split.tsv" | "$d/draft" --typed
+done
+```
+
+In `--typed` mode the first row supplies only a hypothetical confirmed spelling. Its path never enters recognition or learning. The recorded positive replay substitutes this action for the first occurrence of a repeated target outside the tap dictionary. The distractor replay instead pairs a real swipe with a fabricated spelling that shares its endpoints. It measures accidental promotions. The hard synthetic pairs include identical key sequences such as “mesage” and “message”. The runner skips groups whose initial spelling is already recognized. An ineligible spelling such as a name with too few distinct letters still counts in the results. Neither acceptance of a spelling nor subsequent corrections are inferred from a real user's edits.

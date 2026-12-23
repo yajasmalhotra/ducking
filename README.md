@@ -4,7 +4,9 @@ An English keyboard for iOS 26 and later. Ducking learns where you tap, uses nea
 
 The extension uses UIKit’s keyboard-style input view for its backdrop, translucent keycaps and SF Symbols. The Mac preview and dark calibration screen use SwiftUI Liquid Glass. Light calibration uses a gray backdrop for contrast. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
 
-Try correcting a name that Ducking has never seen. Swipe **PatchPilot**. If another word appears, delete that entire swipe, type **PatchPilot**, then tap the quoted spelling. Swipe it again in the same draft. Ducking compares the motion with your first attempt and can also complete the name after you type **pat**. Save it in your personal dictionary to keep it across drafts.
+Type **PatchPilot** and tap the quoted spelling. You can now swipe it in the same draft or type **pat** to see a completion. For an uncertain gesture the name can appear alongside the ordinary word. Choosing it teaches Ducking your motion. This requires both learning switches in **Personalize keyboard → Swipe predictions**.
+
+Ducking can also learn a new name after a failed swipe. Delete the whole result, type the spelling and confirm it with Space or the quoted button. Up to six names stay in memory until the field is cleared, the session ends or the text changes externally. Use the personal dictionary to keep one across drafts.
 
 For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).
 
