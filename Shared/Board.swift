@@ -471,11 +471,15 @@ struct Board: View {
         offset = 0
     }
     private func suggestionButtons(_ words:[String],atEdge:Bool) -> some View {
+        let offer = typing.systemOffer
         let highlighted = typing.highlightedOption
         return ForEach(Array(words.enumerated()),id:\.offset) { i,word in
             let best = word == highlighted
             let edge = i == 0 && atEdge
-            Button { typing.choose(word) } label: {
+            Button {
+                if let offer { typing.chooseSystem(offer,keepLiteral:word == offer.trigger) }
+                else { typing.choose(word) }
+            } label: {
                 Text(word == typing.literal ? "“"+word+"”" : word)
                     .font(.system(size:18,weight:best ? .medium : .regular))
                     .foregroundStyle(ink.opacity(best ? 1 : (dark ? 0.75 : 0.88)))
@@ -574,7 +578,7 @@ struct Board: View {
                 if let action {
                     shortcutButton(action)
                 }
-                if typing.options.isEmpty { Color.clear }
+                if typing.options.isEmpty && typing.systemOffer == nil { Color.clear }
                 else {
                     let words = typing.displayedOptions
                     ViewThatFits(in:.horizontal) {

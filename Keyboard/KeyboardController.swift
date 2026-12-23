@@ -95,6 +95,7 @@ final class KeyboardController: UIInputViewController {
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
+    private var vocabularyTask: Task<Void,Never>?
     private var height: NSLayoutConstraint?
     override func loadView() {
         // Let UIKit composite its keyboard material with the host surface.
@@ -152,6 +153,13 @@ final class KeyboardController: UIInputViewController {
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         typing.symbols = false
         typing.apply(.load())
+        vocabularyTask?.cancel()
+        vocabularyTask = Task { [weak self] in
+            guard let lexicon = await self?.requestSupplementaryLexicon(), !Task.isCancelled else { return }
+            let entries = lexicon.entries.map { ($0.userInput,$0.documentText) }
+            let vocabulary = await Task.detached(priority:.utility) { SystemVocabulary(entries) }.value
+            if !Task.isCancelled { self?.typing.systemVocabulary = vocabulary }
+        }
         presses.haptics = typing.preferences.haptics
         presses.prepare()
         host?.rootView = Board(typing:typing,
@@ -165,6 +173,9 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        vocabularyTask?.cancel()
+        vocabularyTask = nil
+        typing.systemVocabulary = SystemVocabulary()
         typing.endSession()
     }
     override func viewWillLayoutSubviews() {

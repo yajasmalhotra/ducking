@@ -3,6 +3,33 @@ import XCTest
 // Use a disposable simulator with Ducking already enabled and selected.
 // The coordinates are measured on a 440 × 956 point portrait iPhone.
 final class KeyboardUITests: XCTestCase {
+    // Run only on the disposable English fixture with the iOS "omw"
+    // shortcut. This exercises the actual UIKit lexicon without injection.
+    func testSystemShortcut() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        let field = app.textFields["sample"]
+        tap(373,684)
+        tap(351,797)
+        tap(67,684)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"omw")
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "System expansion"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(240,634)
+        XCTAssertEqual(field.value as? String,"On my way! ")
+        tap(23,634)
+        XCTAssertEqual(field.value as? String,"Omw")
+        tap(222,852)
+        XCTAssertEqual(field.value as? String,"Omw ")
+    }
+
     func testNewVerb() throws {
         let app = XCUIApplication()
         app.launch()

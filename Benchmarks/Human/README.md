@@ -1551,3 +1551,17 @@ python3 Benchmarks/Human/apostrophes.py --corpus "$d/english.txt" | "$d/mixed"
 The transfer set uses different seeds and 21 new phrase pairs. The first version was tested after training. The final comma check and modifier guard were refined afterward. The recorded comparison matches each control stroke to one of those pairs with the same letters. It changes the supplied contexts and intended punctuation while leaving coordinates and timing intact. It does not establish what a participant intended in a conversation. The original controls retain the source prompt history where available.
 
 The paired runner verifies equal first motions. A pair succeeds if both messages are correct immediately or after one offered repair per message. A rejected gesture disqualifies the pair. The corpus check reuses the training sentences with simulated strokes and retains up to 96 characters before a comma boundary. It measures interference with known constructions.
+
+## iOS vocabulary lookup
+
+From the repository root, run the following on a Mac with Xcode installed.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+swiftc -O Engine/*.swift Shared/Typing.swift Benchmarks/Human/SystemVocabulary.swift -o "$TMPDIR/ducking-vocabulary"
+"$TMPDIR/ducking-vocabulary"
+```
+
+This replay alternates an empty index with 12,000 synthetic spellings and 200 shortcuts. It compares the exact text, visible choices, highlighted word and quoted spelling after every key. It turns off frequency learning to keep both conditions comparable. The first pass warms the engine. The timing includes tapping and reading the bar state in memory. It excludes UIKit, layout, haptics, acquiring the iOS lexicon and the cost of communicating with a host app. The final section accepts and undoes each synthetic expansion.
+
+The simulator host test `testSystemShortcut` requires the English iOS shortcut **omw → On my way!** and Ducking’s default automatic toolbar action. Use a disposable configured simulator. It taps real keys in another app and exercises acceptance, Undo and Space.

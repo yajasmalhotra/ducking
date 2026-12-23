@@ -177,6 +177,87 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    let vocabulary = SystemVocabulary([("omw","On my way!"),("idk","I don’t know"),("ig","Instagram"),
+        ("@@","address@example.org"),("brb2","Back in two"),("iphone","iPhone"),("Wrold","Wrold"),
+        ("","Freind"),("WIP","Work in progress"),("dup","One"),("dup","Two"),("mult","Two\nlines")])
+    typing.systemVocabulary = vocabulary
+    _ = typeLine("wrold")
+    expect(typing.highlightedOption == nil && typing.displayedOptions == ["wrold"],"no competing correction for a supplied name")
+    expect(typeLine("wrold ") == "wrold " && typeLine("Freind ") == "Freind ","protect supplied names")
+    expect(typing.preferences.words.isEmpty,"no automatic dictionary writes")
+    for (trigger,output) in [("omw","On my way!"),("idk","I don’t know"),("ig","Instagram"),
+                              ("@@","address@example.org"),("brb2","Back in two"),("iphone","iPhone"),
+                              ("WIP","Work in progress")] {
+        _ = typeLine(trigger,prefix:"Send ")
+        expect(typing.displayedOptions == [trigger,output] && typing.highlightedOption == output,
+               "offer exact iOS pair "+trigger)
+        if let offer = typing.systemOffer {
+            typing.chooseSystem(offer,keepLiteral:false)
+            expect(text == "Send "+output+" " && typing.undoLast() && text == "Send "+trigger,
+                   "insert and undo "+trigger)
+            expect(typing.systemOffer == nil,"undo does not immediately reoffer")
+            _ = typeLine(trigger)
+            typing.chooseSystem(offer,keepLiteral:true)
+            expect(text == trigger+" ","literal system choice "+trigger)
+        }
+        expect(typeLine(trigger+" ") == trigger+" ","no silent expansion "+trigger)
+    }
+    for token in ["xomw","omw2","OMW","wip","dup","mult","me@omw","https://omw"] {
+        _ = typeLine(token)
+        expect(typing.systemOffer == nil,"no partial, ambiguous or wrong case expansion "+token)
+    }
+    typing.capitalize = true
+    _ = typeLine("omw")
+    expect(text == "Omw" && typing.systemOffer?.output == "On my way!","allow automatic sentence capital")
+    typing.capitalize = false
+    _ = typeLine("")
+    typing.toggleShift()
+    for key in "omw" { typing.tap(String(key)) }
+    expect(text == "Omw" && typing.systemOffer == nil,"honor manual Shift")
+    _ = typeLine("mw",prefix:"o")
+    expect(typing.systemOffer == nil,"no matching host-supplied prefix")
+    _ = typeLine("")
+    typing.insertVerbatim("omw")
+    expect(typing.systemOffer == nil,"no expansion on pasted text")
+    _ = typeLine("")
+    typing.swipe(Layout.path("coffee"),fallback:"c")
+    for key in "omw" { typing.tap(String(key)) }
+    expect(typing.systemOffer != nil,"shortcut after a swipe")
+    _ = typeLine("omw")
+    if let offer = typing.systemOffer {
+        typing.canReplace = { false }
+        typing.chooseSystem(offer,keepLiteral:false)
+        expect(text == "omw","no replacement before another letter")
+        typing.canReplace = { true }
+        text = "Different omw"
+        typing.chooseSystem(offer,keepLiteral:false)
+        expect(text == "Different omw","stale host snapshot")
+        _ = typeLine("omw")
+        typing.systemVocabulary = SystemVocabulary([("omw","New expansion")])
+        typing.chooseSystem(offer,keepLiteral:false)
+        expect(text == "omw","stale system vocabulary")
+        typing.systemVocabulary = vocabulary
+    }
+    for field in [Field.credential,.email,.url,.number,.decimal] {
+        typing.field = field
+        _ = typeLine("omw")
+        expect(typing.systemOffer == nil,"no system offers in literal fields")
+    }
+    typing.field = .normal
+    typing.predictions = false
+    _ = typeLine("omw")
+    expect(typing.systemOffer == nil,"no system offers when predictions disabled")
+    typing.predictions = true
+    var saved = Preferences()
+    saved.words = ["OMW"]
+    typing.apply(saved)
+    _ = typeLine("omw")
+    expect(typing.systemOffer == nil && typing.options.first == "OMW","saved spelling takes priority")
+    typing.apply(Preferences())
+    typing.systemVocabulary = SystemVocabulary()
+    expect(typeLine("wrold ") == "world ","normal typo correction without protected name")
+}
+do {
     expect(typeLine("PIZZA",prefix:"Get ") == "Get PIZZA","emoji is opt-in per word")
     let pizza = typing.emojiSuggestion!
     expect(pizza.emoji == "🍕","case insensitive emoji")

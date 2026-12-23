@@ -1,6 +1,36 @@
 import Foundation
 import Combine
 
+// UIKit supplies both spellings and substitutions, without origin labels.
+// Keep these out of the swipe dictionary, frequency index and shared defaults.
+struct SystemVocabulary: Sendable {
+    private var spellings = Set<String>()
+    private var outputs = [String:String]()
+
+    init(_ entries: [(String,String)] = []) {
+        var ambiguous = Set<String>()
+        for (input, output) in entries {
+            guard !output.isEmpty, output.utf8.count <= 1024 else { continue }
+            let key = input.isEmpty ? output : input
+            guard key.utf8.count <= 64, !key.contains(where: \.isWhitespace) else { continue }
+            if key.lowercased() == output.lowercased() {
+                spellings.insert(key.lowercased())
+            }
+            guard key != output, !output.contains(where: \.isNewline) else { continue }
+            if let other = outputs[key], other != output { ambiguous.insert(key) }
+            outputs[key] = output
+        }
+        for key in ambiguous { outputs.removeValue(forKey:key) }
+    }
+
+    func protects(_ word:String) -> Bool { spellings.contains(word.lowercased()) }
+    func expansion(_ word:String, autoCapitalized:Bool) -> String? {
+        if let exact = outputs[word] { return exact }
+        guard autoCapitalized, let first = word.first else { return nil }
+        return outputs[first.lowercased() + word.dropFirst()]
+    }
+}
+
 final class Typing: ObservableObject {
     @Published var options = [String]()
     @Published var shift = true
@@ -34,15 +64,49 @@ final class Typing: ObservableObject {
     var hasInput: Bool { snapshot?.isEmpty == false }
     private var lastPredictions = true
     var midWord: Bool { !committed && !typed.isEmpty }
+    @Published var systemVocabulary = SystemVocabulary()
+    private var tappedRun = ""
+    private var automaticInitial = false
+
+    struct SystemOffer: Equatable {
+        let trigger, output: String
+    }
+    var systemOffer: SystemOffer? {
+        guard !tappedRun.isEmpty, predictions, field == .normal, !committed, !skipCorrection,
+              let output = systemVocabulary.expansion(tappedRun,autoCapitalized:automaticInitial),
+              output != tappedRun, personal[Self.normalized(tappedRun)] == nil,
+              snapshot?.hasSuffix(tappedRun) == true else { return nil }
+        return SystemOffer(trigger:tappedRun,output:output)
+    }
+    // The button captures both sides. A later field or lexicon update
+    // must never redirect a tap to a different replacement.
+    func chooseSystem(_ offer:SystemOffer, keepLiteral:Bool) {
+        guard offer == systemOffer, let text = context(), text == snapshot, canReplace() else { return }
+        let replacement = (keepLiteral ? offer.trigger : offer.output)
+        let addition = replacement.last?.isWhitespace == true ? "" : " "
+        lastSpace = -.infinity
+        resetWord()
+        if keepLiteral {
+            insert(addition)
+        } else {
+            for _ in offer.trigger { erase() }
+            insert(replacement + addition)
+        }
+        refresh()
+        if !keepLiteral { undo = (offer.trigger,replacement+addition,"","") }
+    }
     var literal: String? {
+        if let offer = systemOffer { return offer.trigger }
         guard !committed, !replacing.isEmpty, predictions, !options.isEmpty else { return nil }
         return replacing
     }
     var displayedOptions: [String] {
+        if let offer = systemOffer { return [offer.trigger,offer.output] }
         guard let literal else { return options }
         return Array(([literal]+options.filter { $0 != literal }).prefix(3))
     }
     var highlightedOption: String? {
+        if let offer = systemOffer { return offer.output }
         guard hasInput, let first = options.first else { return nil }
         // Keep the quoted input available even when it is itself a word.
         // Highlight a matching continuation, never an unrelated rewrite.
@@ -241,6 +305,8 @@ final class Typing: ObservableObject {
         replacing = ""
     }
     private func resetWord() {
+        tappedRun = ""
+        automaticInitial = false
         ending = nil
         tappedPrefix = []
         typed = ""
@@ -329,7 +395,13 @@ final class Typing: ObservableObject {
             options = [choice]+Array(other.filter { $0.lowercased() != name.lowercased() }.prefix(2))
             return
         }
-        if Predictor.protectedCase(partial) { options = [partial]; return }
+        // Don't highlight a competing correction for an exact supplied
+        // name just because it is missing from Ducking's base vocabulary.
+        if Predictor.protectedCase(partial) ||
+           (partial == typed && !typed.isEmpty && systemVocabulary.protects(typed) && model?.recognizes(typed) != true) {
+            options = [partial]
+            return
+        }
         options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
@@ -374,13 +446,15 @@ final class Typing: ObservableObject {
         options = candidate.replacement.count > 12 ? [candidate.replacement] : [candidate.replacement]+Array(options.prefix(2))
     }
     private func proposal(_ word:String, previous:String) -> String? {
-        guard let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        guard !systemVocabulary.protects(word), systemOffer == nil,
+              let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
         if let split = model.splitRun(word) { return split }
         return model.correction(word,after:previous,taps:taps,profile:profile)
     }
     func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, now: Double = ProcessInfo.processInfo.systemUptime) {
         endDelete()
         if swipeRetry?.remaining.isEmpty == false { swipeRetry = nil }
+        let automaticShift = shift && !capsLock && !shiftTime.isFinite
         shiftTime = -.infinity
         if raw == " ", preferences.doubleSpace, !field.literal, now >= lastSpace, now-lastSpace < 0.34,
            let text = context(), text == snapshot, text.last == " ", let end = text.dropLast().last,
@@ -427,6 +501,21 @@ final class Typing: ObservableObject {
             }
         }
         let value = shift && !symbols ? key.uppercased() : key
+        // Only a complete token actually tapped in this field can reveal a
+        // shortcut. Track nonletter triggers such as @@ across symbol keys.
+        var run = ""
+        var initial = false
+        if predictions, field == .normal, !skipCorrection, let before = snapshot,
+           aligned, key == raw, value.count == 1, value.first?.isWhitespace == false {
+            if before.isEmpty || before.last?.isWhitespace == true || before.last == "(" {
+                run = value
+                initial = automaticShift && value != raw
+            } else if !tappedRun.isEmpty, tappedRun.utf8.count + value.utf8.count <= 64,
+                      before.hasSuffix(tappedRun) {
+                run = tappedRun + value
+                initial = automaticInitial
+            }
+        }
         if !continued.isEmpty {
             if [" ",".","!","?",",",";",":"].contains(value), !typed.isEmpty,
                !skipCorrection, snapshot?.hasSuffix(" "+typed) == true {
@@ -512,6 +601,8 @@ final class Typing: ObservableObject {
         }
         if committed && context() == snapshot && snapshot?.last == " " &&
             [".",",","?","!",";",":","\n"].contains(key) { erase() }
+        tappedRun = run
+        automaticInitial = initial
         insert(value)
         if key == " " || key == "\n" { symbols = false }
         if let (token,retry) = newSpelling, context()?.hasSuffix(retry.prefix+token+" ") == true {

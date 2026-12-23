@@ -1,5 +1,16 @@
 # Ducking keyboard benchmarks
 
+## Build 65 · iOS spellings and shortcut lookup
+
+The [synthetic vocabulary replay](Human/README.md#ios-vocabulary-lookup) compares an empty index with a populated one in the same keyboard engine. In five optimized Mac runs, the median time to build the 12,200-entry index was 10.53 ms. Ducking builds it off the main actor.
+
+| Index | Taps per run | Median per tap | 95th percentile |
+| --- | ---: | ---: | ---: |
+| Empty | 1,134 | 63.21 µs | 150.71 µs |
+| 12,000 spellings and 200 shortcuts | 1,134 | 63.13 µs | 150.29 µs |
+
+Each column reports the median of five runs. The small differences are within timing noise. All unrelated messages kept identical text, choices, highlights and literal spellings. Each of the 200 synthetic substitutions inserted and reversed correctly in every run. This measures lookup and prediction in memory. It excludes iOS delivery of the lexicon, host app communication, rendering and haptics.
+
 ## Build 63 · Recognizing new phrases from related constructions
 
 Ducking can learn that “decide” follows “could” and transfer that evidence to “we’ll decide”. A second classifier compares likely predicates with noun phrases. Both learn from CC0 text and the existing word embeddings. Training exports four small sets, adding 17,905 bytes to the context file. On the keyboard a new role-based repair waits for the next word to finish. It needs a tap to change text. A clear determiner and singular subject can instead choose “lets” at swipe release, as in “my phone lets anyone”.
