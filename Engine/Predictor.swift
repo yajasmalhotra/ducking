@@ -1941,7 +1941,8 @@ final class Predictor {
 
     // Keep both gestures in the decision. A frequent phrase alone cannot
     // override a clearly better first path.
-    func reconsider(_ path: [Point], alternatives: [String], next: String, previous:String = "") -> String? {
+    func reconsider(_ path: [Point], alternatives: [String], next: String, previous:String = "",
+                    tapped:Bool = false) -> String? {
         let trail = path.count == 24 ? path : Self.sample(path)
         guard trail.count == 24, let original = alternatives.first else { return nil }
         let word = original.lowercased(), right = next.lowercased()
@@ -1977,12 +1978,23 @@ final class Predictor {
                let new = bridge.evidence(other,after:both), let old = bridge.evidence(word,after:both),
                let a = bridge.evidence(other,after:left), let b = bridge.evidence(word,after:left) {
                 guard penalty < 1.8, new > 1.5, new-old > 4.0, new-old-(a-b) > 3.5 else { continue }
+                // A tapped continuation may still be a prefix. Require stronger
+                // evidence to displace a well-established phrase on the left.
+                if tapped, (pairs[previous]?[word] ?? 0) > 6, new-old < 5.5 { continue }
                 gain = min(2.3,0.32*(new-old))
             } else {
                 // Back off to corpus counts when the network has no score.
                 // A common continuation alone cannot undo a strong prefix.
                 guard pair >= log(10.0), pair > evidence,
                       (pairs[previous]?[word] ?? 0) <= (pairs[previous]?[other] ?? 0) else { continue }
+                if tapped {
+                    // Without a neural comparison, require independent support
+                    // from the left or a strong match at sentence start.
+                    let supported = pairs[previous]?[other] != nil || Self.chat[previous]?[other] != nil
+                    let opening = previous.isEmpty && pair >= log(50.0) &&
+                        abs(word.utf8.count-other.utf8.count) <= 1
+                    guard supported || opening else { continue }
+                }
                 gain = (pair-evidence)*0.34
             }
             if gain-penalty > best {

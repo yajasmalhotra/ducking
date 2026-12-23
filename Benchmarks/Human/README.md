@@ -619,3 +619,23 @@ for set in recorded generated; do
 done
 python3 Training/diagonal.py --recorded "$d/recorded-ends.log" --generated "$d/generated-ends.log" --install Engine/context.txt
 ```
+
+## Swipe followed by taps
+
+Run from the repository root with the public data and temporary directory above. The first two generators use predetermined phrases and the same simulated thumb motion as the neighboring-word benchmark. Repeat with `--check` for different paths on the same prompts.
+
+```sh
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Mixed.swift -o "$d/mixed"
+python3 Benchmarks/Human/mixed.py | "$d/mixed"
+python3 Benchmarks/Human/mixed.py --controls | "$d/mixed"
+python3 Benchmarks/Human/mixed.py --check | "$d/mixed"
+python3 Benchmarks/Human/mixed.py --check --controls | "$d/mixed"
+for split in dev test; do
+    python3 Benchmarks/Human/prepare.py --intent < "$d/$split.jsonl" > "$d/$split-motion.tsv"
+    python3 Benchmarks/Human/mixed.py --recorded "$d/$split-motion.tsv" | awk 'NR % 5 == 1' | "$d/mixed"
+done
+```
+
+For recorded paths, infer a possible continuation only when the next row's cue matches the current target and available prefix. Sample every fifth qualifying pair. Only the first gesture comes from a human. The editor receives the prefix, swipe and exact taps for the continuation. The intended swipe spelling is reserved for scoring. Learning and auto-capitalization are disabled.
+
+Use `--rows` on the Swift executable for the prefix, target, continuation, swipe result, offers before and after Space, and whether a shorter prefix triggered a preview. Rejected gestures count in the denominator and have no output row. The runner taps each matching offer after Space and checks the full text and Undo availability. Other offers count as errors even if they form a plausible phrase.

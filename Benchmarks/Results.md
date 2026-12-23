@@ -1,5 +1,22 @@
 # Ducking keyboard benchmarks
 
+## Build 33 · Swipe one word, tap the next
+
+If the phrase reads “we are dinner”, the bar can offer **ate dinner** as soon as you finish tapping “dinner”. The first word stays put until you accept. The on-device model compares nearby readings of the gesture with and without the tapped word. When that comparison is unavailable, a word pair needs additional support from the left or a strong match at the start of a sentence.
+
+| Swipe + tapped continuation | Trials | Correct without a tap on the bar, both builds | Correct offers after Space, build 33 | Wrong offers after Space |
+| --- | ---: | ---: | ---: | ---: |
+| Are / ate, development | 960 | 478 | 434 | 0 |
+| Are / ate, new gestures | 960 | 468 | 437 | 0 |
+| Everyday controls, development | 3,200 | 2,819 | 27 | 0 |
+| Everyday controls, new gestures | 3,200 | 2,839 | 29 | 0 |
+| Recorded gestures, development | 7,226 | 6,484 | 7 | 0 |
+| Recorded gestures, test | 6,646 | 5,925 | 6 | 3 |
+
+Build 32 offered zero matching repairs on these inputs. The [mixed replay](Human/README.md#swipe-followed-by-taps) accepted every correct offer after Space and verified the resulting text and Undo availability. Rejected swipes count as misses. With the new gestures, all 437 targeted repairs changed a swipe to “ate”. The same phrase prompts were used for both sets, so the result is specific to this ambiguity.
+
+The recorded rows pair public FUTO gestures with simulated exact taps inferred from adjacent prompts. These gestures have been used for earlier development. Two incorrect suggestions in the test sample challenged correct input (“if” to “of” and “enters” to “entered”). One other suggested the wrong repair. Before Space, one temporary preview appeared while typing a longer word in the development sample. None appeared on incomplete words in the test sample. No trial changed the first word automatically. A user study would be needed to measure real correction effort.
+
 ## Build 32 · Short swipes near adjacent keys
 
 On the decoder-only two-letter arc test, first choices rose from 1,432 to 1,483 of 1,500. “Am” improved from 26 to 50 of 50, “if” from 37 to 50 and “yo” from 40 to 50. “Ig” stayed at 50. These are controlled motions with a slight bow and both endpoints within half a key. Recorded swipes and drifted simulations showed smaller gains.

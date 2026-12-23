@@ -788,6 +788,100 @@ func tapMessage(_ editor:Typing,_ message:String) {
     editor.refresh()
     for key in message { editor.tap(String(key)) }
 }
+// Swiping the ambiguous turn and tapping the next word should get
+// the same optional repair. Capture no text from an earlier document.
+do {
+    let editor = fresh()
+    func type(_ letters:String) {
+        for c in letters { editor.tap(String(c)) }
+    }
+    func start(_ ending:String, authored:Bool = true) {
+        if authored { tapMessage(editor,"we ") }
+        else {
+            editor.endSession()
+            text = "we "
+            editor.refresh(external:true)
+        }
+        editor.swipe(clippedTurn,fallback:"a")
+        type(ending)
+    }
+    editor.resetPreferences()
+    editor.resetTypingHabits()
+    start("dinner")
+    expect(text == "we are dinner" && editor.displayedOptions.prefix(2).elementsEqual(["dinner","ate dinner"]),
+           "keep literal and highlight the mixed repair before space")
+    expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"a preview cannot train a swipe")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner ","accepting the preview adds one space")
+    let prior = EditMemory(prefs)
+    let matches = prior.matchingSwipes(Predictor.sample(clippedTurn),prefix:["we"])
+    expect(matches[prior.swipeID("ate")]?.precise == true,"teach only the original authored swipe")
+    expect(editor.undoLast() && text == "we are dinner" && prefs.data(forKey:"ducking.swipeExamples.v1") == nil,
+           "restore literal and withdraw the mixed lesson")
+    start("dinner ")
+    expect(!editor.options.contains("ate dinner"),"respect an undone mixed repair")
+    editor.resetPreferences()
+    start("dinner ")
+    expect(text == "we are dinner " && editor.options.first == "ate dinner","offer after space without applying")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner " && editor.undoLast() && text == "we are dinner ","restore separator on undo")
+    editor.resetPreferences()
+    start("dinner!",authored:false)
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner!" && prefs.data(forKey:"ducking.swipeExamples.v1") == nil,
+           "retain punctuation and never train an external prefix")
+    start("dinner")
+    editor.canReplace = { false }
+    editor.choose("ate dinner")
+    expect(text == "we are dinner","selection blocks mixed correction")
+    editor.canReplace = { true }
+    start("dinner")
+    text = "unrelated are dinner"
+    editor.choose("ate dinner")
+    expect(text == "unrelated are dinner","verify full snapshot before editing a matching suffix")
+    start("dinner")
+    type("s")
+    editor.choose("ate dinner")
+    expect(text == "we are dinners","continuing a word invalidates the old label")
+    start("din")
+    editor.moveCursor(-1)
+    type("ner ")
+    expect(!editor.options.contains("ate dinner"),"cursor move breaks the mixed candidate")
+    start("din")
+    editor.backspace()
+    type("nner ")
+    expect(!editor.options.contains("ate dinner"),"delete breaks the mixed candidate")
+    start("din")
+    editor.insertVerbatim("ner ")
+    expect(!editor.options.contains("ate dinner"),"paste cannot complete a mixed repair")
+    start("ready ")
+    expect(text == "we are ready " && !editor.options.contains("ate ready"),"preserve an appropriate reading")
+    start("dinner\n")
+    expect(!editor.options.contains("ate dinner"),"do not carry a repair across a new line")
+    var settings = Preferences()
+    settings.learnSwipes = false
+    editor.apply(settings)
+    start("dinner")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner " && prefs.data(forKey:"ducking.swipeExamples.v1") == nil,
+           "accept without learning when paused")
+    settings.add("Dinner")
+    editor.apply(settings)
+    start("dinner ")
+    expect(!editor.options.contains("ate dinner"),"leave personal dictionary words alone")
+    editor.apply(Preferences())
+    editor.predictions = false
+    start("dinner ")
+    expect(!editor.options.contains("ate dinner"),"no mixed repair in a field without predictions")
+    editor.predictions = true
+    editor.field = .credential
+    start("dinner ")
+    expect(!editor.options.contains("ate dinner"),"no mixed repair for credentials")
+    editor.field = .normal
+    editor.resetTypingHabits()
+    editor.resetPreferences()
+}
+
 // A correction selected after the second swipe must train the first
 // gesture only. An immediate Undo must also roll back that observation.
 do {

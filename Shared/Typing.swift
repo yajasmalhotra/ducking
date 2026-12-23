@@ -76,7 +76,16 @@ final class Typing: ObservableObject {
         let prefix: [String]
         let rejected, accepted: String
     }
-    private var phrase: (label:String, original:String, separator:String, lesson:SwipeLesson?)?
+    private typealias PhraseEdit = (label:String, original:String, separator:String, lesson:SwipeLesson?)
+    private var phrase: PhraseEdit?
+    private struct PreviousSwipe {
+        let path:[Point]
+        let word:String
+        let alternatives:[String]
+        let left:String
+        let authored:[String]?
+    }
+    private var swipeBeforeTaps: PreviousSwipe?
     private var strokeWinner: String?
     private var swipeMemoryKey: String?
     private var swipePrefix: [String]?
@@ -223,6 +232,7 @@ final class Typing: ObservableObject {
         strokeWinner = nil
         swipeMemoryKey = nil
         swipePrefix = nil
+        swipeBeforeTaps = nil
         swipeRetry = nil
     }
     private func tokens(_ text: String) -> (String,String) {
@@ -341,7 +351,11 @@ final class Typing: ObservableObject {
             return
         }
         lastSpace = raw == " " ? now : -.infinity
-        if context() != snapshot { resetWord() }
+        if context() != snapshot {
+            resetWord()
+        } else if committed, raw.count == 1, raw.first?.isLetter == true, let text = snapshot {
+            swipeBeforeTaps = previousSwipe(in:text)
+        }
         if let confirmation, predictions { record(confirmation.taps,word:confirmation.word) }
         confirmation = nil
         undo = nil
@@ -370,6 +384,7 @@ final class Typing: ObservableObject {
         var history = [String]()
         var completedTaps = [String]()
         var splitOffer: String?
+        var completedSwipe:PreviousSwipe?
         if value.count == 1 && value.first?.isLetter == true {
             if typed.count < 32 {
                 typed += value
@@ -400,6 +415,7 @@ final class Typing: ObservableObject {
                     if key != "\n" { history = recent+[typed] }
                     let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
                     if recognized {
+                        if key != "\n", typed == literalKeys { completedSwipe = swipeBeforeTaps }
                         learn(typed)
                         learnRetypedSwipe(typed)
                     }
@@ -443,6 +459,12 @@ final class Typing: ObservableObject {
         }
         refresh()
         if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
+        if let completedSwipe, let word = history.last {
+            suggestAfterTaps(completedSwipe,word:word,separator:value)
+        } else if let prior = swipeBeforeTaps, typed == literalKeys, !skipCorrection,
+                  (4...24).contains(typed.utf8.count) {
+            suggestAfterTaps(prior,word:typed,separator:"")
+        }
     }
     func moveCursor(_ delta:Int) {
         guard delta != 0 else { return }
@@ -589,6 +611,40 @@ final class Typing: ObservableObject {
         guard context.suffix(normalized.count).elementsEqual(normalized) else { return nil }
         return normalized
     }
+    // Preserve only the previous swipe's alternatives during the next
+    // tapped word. The caller must still verify the editable suffix.
+    private func previousSwipe(in text:String) -> PreviousSwipe? {
+        guard predictions, !field.literal, committed, snapshot == text, lastPath.count == 24,
+              let old = recentSwipes.last?.first, replacing == old+" ", text.hasSuffix(replacing),
+              personal[Self.normalized(old)] == nil, options.count > 1,
+              swipeMemoryKey == nil || swipeMemoryKey?.lowercased() == old.lowercased(), canReplace() else { return nil }
+        // The top suggestion can be a repair of an earlier phrase.
+        // Use the word actually inserted, never that label.
+        return PreviousSwipe(path:lastPath,word:old,alternatives:Array(options.dropFirst()),
+                             left:Self.swipeContext(text).dropLast().last ?? "",authored:swipePrefix)
+    }
+    private func repair(_ prior:PreviousSwipe, next:String, separator:String, tapped:Bool = false) -> PhraseEdit? {
+        guard let better = model?.reconsider(prior.path,alternatives:[prior.word]+prior.alternatives,
+                                             next:next,previous:prior.left,tapped:tapped) else { return nil }
+        let original = prior.word+" "+next, replacement = better+" "+next
+        var lesson: SwipeLesson?
+        if learnsSwipes, let prefix = prior.authored, !Self.sameGesture(prior.word,better) {
+            lesson = SwipeLesson(path:prior.path,prefix:prefix,rejected:prior.word,accepted:better)
+        }
+        return (replacement,original,separator,lesson)
+    }
+    private func suggestAfterTaps(_ prior:PreviousSwipe, word:String, separator:String) {
+        guard phrase == nil, predictions, !field.literal, !capsLock,
+              !Predictor.protectedCase(word), personal[Self.normalized(word)] == nil,
+              !Predictor.shorthand.contains(Self.normalized(word)),
+              let snapshot, snapshot.hasSuffix(prior.word+" "+word+separator),
+              model?.recognizes(word) == true,
+              let edit = repair(prior,next:word,separator:separator,tapped:true),
+              !memory.contains(edit.original,edit.label), canReplace() else { return }
+        phrase = edit
+        options = [edit.label]+Array(options.prefix(2))
+    }
+
     func swipe(_ points: [Point], fallback: String) {
         lastSpace = -.infinity
         let text = context() ?? ""
@@ -597,7 +653,7 @@ final class Typing: ObservableObject {
         var close = 1
         let prefix = predictions && !field.literal ? Self.swipeContext(text) : []
         let authored = authoredPrefix(text,context:prefix)
-        let priorPrefix = swipePrefix
+        let prior = previousSwipe(in:text)
         resetWord()
         let prev = prefix.last ?? ""
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
@@ -618,27 +674,13 @@ final class Typing: ObservableObject {
             swipePrefix = authored
             strokeWinner = candidates[0]
         }
-        // The first displayed option may itself be a phrase. Only compare
-        // the actual previous swipe to alternative readings of that stroke.
-        if predictions, !field.literal, committed, snapshot == text, !lastPath.isEmpty,
-           let old = recentSwipes.last?.first, replacing == old+" ", text.hasSuffix(replacing),
-           personal[Self.normalized(old)] == nil, canReplace(), let model {
-            let alternatives = Array(options.dropFirst())
-            let left = prefix.dropLast().last ?? ""
-            if let better = model.reconsider(lastPath,alternatives:[old]+alternatives,
-                                              next:candidates[0],previous:left) {
-                let original = old+" "+candidates[0], replacement = better+" "+candidates[0]
-                if !memory.contains(original,replacement) {
-                    // Learn the previous stroke with its own authored context.
-                    var lesson: SwipeLesson?
-                    if learnsSwipes, let priorPrefix, !Self.sameGesture(old,better) {
-                        lesson = SwipeLesson(path:lastPath,prefix:priorPrefix,rejected:old,accepted:better)
-                    }
-                    phrase = (replacement,original," ",lesson)
-                }
-            } else if learnsSwipes, useHabits, let priorPrefix, priorPrefix.last == left {
-                memory.confirmSwipe(lastPath,winner:old,alternatives:alternatives,prefix:priorPrefix) {
-                    model.confirms(old,over:$0,previous:left,next:candidates[0])
+        if let prior, let model {
+            if let edit = repair(prior,next:candidates[0],separator:" ") {
+                if !memory.contains(edit.original,edit.label) { phrase = edit }
+            } else if learnsSwipes, useHabits,
+               let prefix = prior.authored, prefix.last == prior.left {
+                memory.confirmSwipe(prior.path,winner:prior.word,alternatives:prior.alternatives,prefix:prefix) {
+                    model.confirms(prior.word,over:$0,previous:prior.left,next:candidates[0])
                 }
             }
         }
@@ -707,11 +749,14 @@ final class Typing: ObservableObject {
                 return
             }
             for _ in suffix { erase() }
-            insert(word+phrase.separator)
+            // Like a word completion, accepting before Space appends one.
+            // Undo restores the exact original, including an absent separator.
+            let replacement = word+(phrase.separator.isEmpty ? " " : phrase.separator)
+            insert(replacement)
             resetWord()
             refresh()
-            undo = (suffix,word+phrase.separator,phrase.original,word)
-            if let lesson = phrase.lesson, learnsSwipes, snapshot?.hasSuffix(word+phrase.separator) == true {
+            undo = (suffix,replacement,phrase.original,word)
+            if let lesson = phrase.lesson, learnsSwipes, snapshot?.hasSuffix(replacement) == true {
                 priorSwipeMemory = memory
                 memory.teachSwipe(lesson.path,from:lesson.rejected,to:lesson.accepted,prefix:lesson.prefix)
             }
