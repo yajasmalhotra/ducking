@@ -582,6 +582,95 @@ final class Predictor {
         return best + 0.38*ends
     }
 
+    // A correction can name something the dictionary has never seen.
+    // Keep the example and spelling together in RAM for this draft only.
+    struct DraftSwipes {
+        private struct Example {
+            let spelling, token, rejected:String
+            let keys, sample:[Point]
+        }
+        private var examples = [Example]()
+        var isEmpty:Bool { examples.isEmpty }
+
+        func contains(_ word:String) -> Bool {
+            !examples.isEmpty && examples.contains { $0.token == word.lowercased() }
+        }
+        func completion(_ token:String) -> String? {
+            guard !examples.isEmpty, token.utf8.count >= 3 else { return nil }
+            let prefix = token.lowercased()
+            return examples.last { $0.token.hasPrefix(prefix) && $0.token != prefix }?.spelling
+        }
+        mutating func forget(_ word:String) {
+            let token = word.lowercased()
+            examples.removeAll { $0.token == token }
+        }
+
+        @discardableResult
+        mutating func teach(_ spelling:String, rejected:String, trail:[Point]) -> Bool {
+            guard (5...24).contains(spelling.utf8.count),
+                  spelling.allSatisfy({ $0.isASCII && $0.isLetter }),
+                  trail.count == 24 else { return false }
+            let token = spelling.lowercased(), keys = Layout.path(token)
+            guard token != rejected.lowercased(), Set(token).count >= 4,
+                  trail[0].distance(keys[0]) <= 1.45, trail[23].distance(keys.last!) <= 1.45,
+                  Predictor.flexibleFit(trail,keys:keys) < 4.1 else { return false }
+            forget(token)
+            if examples.count == 6 { examples.removeFirst() }
+            examples.append(Example(spelling:spelling,token:token,rejected:rejected.lowercased(),
+                                    keys:keys,sample:trail))
+            return true
+        }
+
+        // Compare a new gesture against both the spelling and the user's
+        // example. Only displace the decoder's choice on a clear match.
+        func rank(_ choices:[String], points:[Point], trail:[Point], model:Predictor) -> [String] {
+            guard !examples.isEmpty, trail.count == 24 else { return choices }
+            var best:(example:Example,cost:Double,fit:Double,distance:Double)?
+            for example in examples {
+                guard trail[0].distance(example.keys[0]) <= 1.4,
+                      trail[23].distance(example.keys.last!) <= 1.4 else { continue }
+                let fit = Predictor.flexibleFit(trail,keys:example.keys)
+                guard fit < 3.8 else { continue }
+                let distance = zip(trail,example.sample).reduce(0.0) { $0+$1.0.distance($1.1) }/24
+                let cost = fit+min(1.4,distance)
+                if cost < (best?.cost ?? .infinity) { best = (example,cost,fit,distance) }
+            }
+            guard let best else { return choices }
+            let item = best.example, winner = choices.first?.lowercased() ?? ""
+            let rival = Layout.path(winner)
+            let other = rival.isEmpty ? Double.infinity : Predictor.flexibleFit(trail,keys:rival)
+            let replay = winner == item.rejected && best.distance < 0.28
+            // For a close match, ask both sequence models for the odds
+            // of these two spellings, even for an unindexed proper name.
+            var lead = winner == item.token || replay || (best.fit < 3.1 && best.fit+0.55 < other)
+            if !lead, best.fit <= other+1.15, points.count >= 7, winner.utf8.count >= 4 {
+                func advantage(_ reader:KeySequence?) -> Double? {
+                    guard let reading = reader?.read(points),
+                          let name = reading.likelihood(item.token), name.isFinite,
+                          let base = reading.likelihood(winner), base.isFinite else { return nil }
+                    return name-base
+                }
+                if let shape = advantage(model.language?.sequence),
+                   let timing = advantage(model.language?.temporal) {
+                    lead = shape+timing > 1 && min(shape,timing) > -2.5
+                }
+            }
+            guard lead || (best.fit < 3.5 && best.fit <= other+1.15) else { return choices }
+            var result = choices.filter { $0.lowercased() != item.token }
+            // Keep the original first choice and the closest spelling
+            // alternative. For Cloudsy, retain cloudy ahead of court.
+            if result.count == 3 {
+                func shared(_ other:String) -> Int {
+                    zip(item.token,other.lowercased()).prefix { $0 == $1 }.count
+                }
+                let last = shared(result[2])
+                if last >= 3 && last > shared(result[1]) { result.swapAt(1,2) }
+            }
+            result.insert(item.spelling,at:lead ? 0 : min(1,result.count))
+            return Array(result.prefix(3))
+        }
+    }
+
     // Recognize these less familiar senses in text, but require the
     // same swipe evidence as the wider vocabulary (pinger vs pioneer).
     private static let specialistTerms:Set<String> = ["pinger","pingers"]

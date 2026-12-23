@@ -1374,6 +1374,133 @@ noLearning.dragDelete(steps:1)
 noLearning.endDelete()
 for c in "zebra " { noLearning.tap(String(c)) }
 expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"unrelated retype ignored")
+// A new spelling can be taught without adding any raw words or
+// gesture examples to preferences. Only the active field can reuse it.
+do {
+    let editor = fresh()
+    let name = "PatchPilot", token = name.lowercased()
+    let stroke = Predictor.sample(Layout.path(token))
+    func start(_ value:String = "") {
+        editor.endSession()
+        text = value
+        editor.refresh()
+    }
+    func enter(_ word:String) {
+        for c in word {
+            if c.isUppercase { editor.toggleShift() }
+            editor.tap(String(c).lowercased())
+        }
+    }
+    func reject() {
+        editor.swipe(stroke,fallback:"p")
+        expect(!text.isEmpty && text != name+" ","unknown spelling absent before correction")
+        editor.deleteWord()
+        expect(text.isEmpty,"remove the entire rejected spelling")
+    }
+    let before = prefs.persistentDomain(forName:suite) as NSDictionary? ?? [:]
+    reject()
+    enter(name+" ")
+    expect(text == name+" ","keep mixed case replacement "+text)
+    editor.swipe(stroke.map { Point($0.x+0.12,$0.y-0.06) },fallback:"p")
+    expect(text == name+" "+name+" ","one correction teaches a new spelling "+text)
+    expect(editor.options.first == name,"draft spelling leads its swipe")
+    editor.choose(name)
+    enter("pat")
+    expect(editor.highlightedOption == name,"offer just-taught name after three letters")
+    editor.choose(name)
+    expect(text == name+" "+name+" "+name+" ","accept temporary completion "+text)
+    expect(before.isEqual(prefs.persistentDomain(forName:suite) ?? [:]),"temporary spelling leaves preferences alone")
+    start()
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(name),"field switch forgets the spelling")
+    start()
+    reject()
+    enter(token)
+    editor.choose(token)
+    editor.swipe(stroke,fallback:"p")
+    expect(text == token+" "+token+" ","quoted correction teaches a spelling")
+    let alternative = editor.options.dropFirst().first
+    if let alternative { editor.choose(alternative) }
+    editor.swipe(stroke,fallback:"p")
+    expect(alternative != nil && !editor.options.contains(token),"reject a temporary suggestion")
+    start()
+    reject()
+    enter(name+" ")
+    text = "new draft "
+    editor.refresh(external:true)
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(name),"external edits clear temporary vocabulary")
+    start()
+    reject()
+    enter(name+" ")
+    editor.resetPreferences()
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(name),"reset forgets new spelling")
+    start()
+    var settings = Preferences()
+    settings.learnSwipes = false
+    editor.apply(settings)
+    reject()
+    enter(name+" ")
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(name),"disabled learning skips unfamiliar names")
+    start()
+    editor.apply(Preferences())
+    reject()
+    enter(token+" ")
+    editor.swipe(stroke,fallback:"p")
+    expect(text == token+" "+token+" ","plain Space commits an uncorrected spelling")
+    editor.deleteWord()
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(token),"deleting an entire learned swipe withdraws it")
+    start()
+    reject()
+    enter(name+" ")
+    editor.endSession()
+    editor.refresh()
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(name),"same text in new session cannot recover name")
+    for field in [Field.credential,.email,.url,.number,.decimal] {
+        start()
+        editor.field = field
+        editor.swipe(stroke,fallback:"p")
+        editor.deleteWord()
+        enter(name+" ")
+        editor.swipe(stroke,fallback:"p")
+        expect(!editor.options.contains(name),"literal fields skip draft learning")
+    }
+    editor.field = .normal
+    start()
+    reject()
+    editor.predictions = false
+    enter(name+" ")
+    editor.predictions = true
+    editor.swipe(stroke,fallback:"p")
+    expect(!editor.options.contains(name),"predictions off skips new names")
+    start()
+    let straight = Predictor.sample(Layout.path("werty"))
+    editor.swipe(straight,fallback:"w")
+    expect(!text.isEmpty && text != "werty ","new name requires correction")
+    editor.deleteWord()
+    enter("werty")
+    expect(editor.displayedOptions.contains("werty"),"straight gesture correction is selectable")
+    editor.choose("werty")
+    editor.swipe(straight,fallback:"w")
+    expect(text == "werty werty ","replaying an ambiguous straight gesture "+text)
+    var draft = Predictor.DraftSwipes()
+    expect(!draft.teach("we",rejected:"wet",trail:stroke),"reject short tokens")
+    expect(!draft.teach("hello123",rejected:"hello",trail:stroke),"reject digits")
+    expect(!draft.teach("totally",rejected:"hello",trail:stroke),"reject unrelated replacement")
+    expect(draft.isEmpty,"invalid examples leave no record")
+    for w in ["patchpilot","taskforge","pixelmill","bytebake","devgarden","sprintdock","storbloom"] {
+        expect(draft.teach(w,rejected:"other",trail:Predictor.sample(Layout.path(w))),"add example "+w)
+    }
+    expect(!draft.contains("patchpilot") && draft.contains("taskforge") && draft.contains("storbloom"),
+           "evict the oldest of seven names")
+    let short = Layout.path("hi")
+    expect(draft.rank(["hi","ho"],points:short,trail:Predictor.sample(short),model:expanded) == ["hi","ho"],
+           "unrelated short choices remain untouched with a full draft")
+}
 var swipeEdits = EditMemory(prefs)
 let shape = Predictor.sample(ambiguous)
 swipeEdits.teachSwipe(shape,from:"food",to:"good")

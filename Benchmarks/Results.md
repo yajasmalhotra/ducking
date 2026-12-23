@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 56 · Learning a spelling from one corrected swipe
+
+For an unfamiliar spelling like “PatchPilot”, the keyboard can use the gesture the user rejected as a first example. After a full deletion and verified literal correction, it compares the next path against both that example and the intended key sequence. For a close call it can compare the spelling with the decoder’s first choice using the existing geometric and temporal neural networks. The draft holds at most six examples in memory. It adds no model download or vocabulary file.
+
+The [draft replay](Human/README.md#learning-a-new-spelling-within-a-draft) simulates a correction on the first gesture. It compares subsequent swipes with and without the draft ranking, holding the underlying decoder and gestures constant. The first two motion seeds informed development. The third used fresh paths for the same 32 names and control prompts.
+
+| Synthetic swipes | Attempts | First without | First with | Top three without | Top three with |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| New spellings, first two runs | 1,536 | 0 | 1,406 | 0 | 1,533 |
+| Similar words, first two runs | 1,536 | 1,309 | 1,309 | 1,409 | 1,409 |
+| Short words, first two runs | 2,304 | 2,075 | 2,075 | 2,228 | 2,228 |
+| New spellings, third run | 768 | 0 | 705 | 0 | 768 |
+| Similar words, third run | 768 | 639 | 638 | 706 | 706 |
+| Short words, third run | 1,152 | 1,043 | 1,043 | 1,122 | 1,122 |
+
+The names were deliberately chosen outside the usual vocabulary. The zero baseline reflects that selection. The third run changed one correct “reveal” into “reveelo”. The familiar spelling remained available. The 95th percentile additional ranking cost was below 0.04 ms on this Mac with one learned name. This excludes ordinary decoding, rendering and event handling.
+
+| Repeated recorded targets outside the tap dictionary | Later attempts | First without | First with | Top three without | Top three with |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 145 | 84 | 112 | 91 | 129 |
+| Test | 99 | 59 | 81 | 63 | 92 |
+
+The public replay includes all later gestures even when the first one was already right or unsuitable for learning. The first attempt yielded an example for 43 of 119 development spellings and 34 of 85 test spellings. Among the 39 later test gestures for those 34 words, first choices went from 7 to 29 correct and all 39 appeared in the top three. Repeated recordings may come from different people. The test neither establishes same-user gains nor measures how often people will actually correct unfamiliar words.
+
+The independent simulator app passed all 32 text checks. A straight W-to-Y gesture produced an ordinary word. After deleting it, typing “Werty” and choosing the quoted spelling, the next identical swipe inserted “Werty”. Clearing the field removed the learned reading. Both iOS Release builds and the Mac preview passed signature checks. During concurrent builds the habit index exceeded the regression test’s ten-second deadline. The suite passed unchanged at that deadline after the builds finished. Physical device performance is unverified.
+
 ## Build 55 · Distinguishing neighboring keys on short swipes
 
 The same diagonal from the I/O gap to N inserted “turn on” and “log in” in the independent simulator app. A separate regression test checks precise strokes for “turn in” and “log on”. Ducking also uses the turn at A to distinguish the final S and D in “has” and “had”. The new model can reorder two existing choices. It adds 4,917 bytes and was trained on 15,544 comparisons. [Training and replay instructions](Human/README.md#comparing-neighboring-keys) include the two simulation seeds.

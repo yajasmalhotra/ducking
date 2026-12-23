@@ -1457,3 +1457,22 @@ for sample in pairs unseen; do
     python3 Benchmarks/Human/neighbors.py --compare "$d/$sample.tsv" "$d/before-$sample" "$d/after-$sample"
 done
 ```
+
+## Learning a new spelling within a draft
+
+Each synthetic example starts a new field. The first swipe is followed by a simulated correction. Two further swipes target the same spelling with different motion. The next two target nearby familiar words and the last three target short words. The spelling label only enters the model when correcting the first gesture. The replay compares the regular decoder with the extra draft ranking on identical input. It does not simulate editing or touch delivery. The editor and iOS tests exercise those separately.
+
+Use Python 3.11 or newer and the six-column dev and test inputs from [Reading key sequences](#reading-key-sequences). The four-column files from the beginning of this document lack timing.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 PYTHONDONTWRITEBYTECODE=1
+swiftc -O Engine/*.swift Benchmarks/Human/Draft.swift -o "$d/draft"
+for seed in 875193 423951 2310468; do
+    python3 Benchmarks/Human/draft.py --seed "$seed" | "$d/draft"
+done
+for split in dev test; do
+    python3 Benchmarks/Human/draft.py --recorded "$d/$split.tsv" | "$d/draft"
+done
+```
+
+The recorded replay groups repeated alphabetic targets of 5–24 characters outside the tap dictionary. The extended swipe vocabulary can already match some of them. Each group uses the first gesture for a simulated correction if it produced a different word and the motion passed the similarity check. All later attempts count toward the totals even if no correction was learned. They may come from different people. Use `--rows` on the Swift runner for the individual choices and the flag indicating whether the correction was learned. Do not use private messages for replay.

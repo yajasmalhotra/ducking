@@ -112,6 +112,8 @@ final class Typing: ObservableObject {
         var remaining:String
     }
     private var swipeRetry: SwipeRetry?
+    private var draft = Predictor.DraftSwipes()
+    private var hasDraftChoice = false
     private var learnsSwipes: Bool { predictions && !field.literal && preferences.learnSwipes }
     private var skipCorrection = false
     var canReplace: () -> Bool = { true }
@@ -218,6 +220,7 @@ final class Typing: ObservableObject {
     }
     func endSession() {
         endDelete()
+        draft = .init()
         cancelReview()
         recentSwipes.removeAll()
         reviewRows.removeAll()
@@ -250,6 +253,7 @@ final class Typing: ObservableObject {
         nearbyTap = nil
         swipeBeforeTaps = nil
         swipeRetry = nil
+        hasDraftChoice = false
     }
     private func tokens(_ text: String) -> (String,String) {
         let suffix = text.reversed().prefix { $0.isLetter || $0 == "'" }
@@ -268,6 +272,7 @@ final class Typing: ObservableObject {
     func refresh(external: Bool = false) {
         let current = context()
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
+        if external || !learnsSwipes || current?.isEmpty != false { draft = .init() }
         lastPredictions = predictions
         cancelReview()
         recentSwipes.removeAll()
@@ -311,6 +316,13 @@ final class Typing: ObservableObject {
                 return
             }
         }
+        if learnsSwipes, !capsLock, typed == partial, typed == literalKeys,
+           let name = draft.completion(partial) {
+            let choice = format(name,upper:partial.first?.isUppercase == true)
+            let other = model?.suggest(partial,after:cue,phrasePrefix:prefix) ?? []
+            options = [choice]+Array(other.filter { $0.lowercased() != name.lowercased() }.prefix(2))
+            return
+        }
         if Predictor.protectedCase(partial) { options = [partial]; return }
         options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
@@ -351,7 +363,7 @@ final class Typing: ObservableObject {
         options = candidate.replacement.count > 12 ? [candidate.replacement] : [candidate.replacement]+Array(options.prefix(2))
     }
     private func proposal(_ word:String, previous:String) -> String? {
-        guard let model, personal[Self.normalized(word)] == nil, !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        guard let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
         if let split = model.splitRun(word) { return split }
         return model.correction(word,after:previous,taps:taps,profile:profile)
     }
@@ -374,6 +386,7 @@ final class Typing: ObservableObject {
         let aligned = context() == snapshot
         var continued = aligned && predictions && !field.literal ? reviewRows : []
         if !aligned {
+            draft = .init()
             resetWord()
         } else if committed, raw.count == 1, raw.first?.isLetter == true, let text = snapshot {
             swipeBeforeTaps = previousSwipe(in:text)
@@ -414,6 +427,7 @@ final class Typing: ObservableObject {
         }
         var history = [String]()
         var completedTaps = [String]()
+        var newSpelling:(String,SwipeRetry)?
         var splitOffer: String?
         var completedSwipe:PreviousSwipe?
         var priorTap, nextTap:Predictor.TapReading?
@@ -443,6 +457,7 @@ final class Typing: ObservableObject {
                    model.recognizes(typed) || personal[Self.normalized(typed)] != nil {
                     completedTaps = tappedPrefix+[typed]
                 }
+                if key == " ", clean, partial == typed, let retry = draftRetry(for:typed) { newSpelling = (typed,retry) }
                 if clean && partial == typed && !Predictor.protectedCase(typed) {
                     if key != "\n" { history = recent+[typed] }
                     let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
@@ -488,6 +503,9 @@ final class Typing: ObservableObject {
             [".",",","?","!",";",":","\n"].contains(key) { erase() }
         insert(value)
         if key == " " || key == "\n" { symbols = false }
+        if let (token,retry) = newSpelling, context()?.hasSuffix(retry.prefix+token+" ") == true {
+            draft.teach(token,rejected:retry.rejected,trail:retry.path)
+        }
         if !completedTaps.isEmpty, let current = context(),
            current.hasSuffix(completedTaps.joined(separator:" ")+value) {
             if value == " " {
@@ -604,6 +622,7 @@ final class Typing: ObservableObject {
         if !field.literal { undo = (removed+prior,"","","") }
         if var retry, retry.remaining.hasSuffix(removed) {
             retry.remaining.removeLast(count)
+            if retry.remaining.isEmpty && !draft.isEmpty { draft.forget(retry.rejected) }
             if snapshot.hasSuffix(retry.prefix+retry.remaining) { swipeRetry = retry }
         }
         return true
@@ -621,6 +640,16 @@ final class Typing: ObservableObject {
         skipCorrection = true
         refresh()
         return true
+    }
+    // A spelling outside the dictionary must be literal, fully retyped
+    // and still present in this field. It never enters EditMemory.
+    private func draftRetry(for word:String) -> SwipeRetry? {
+        guard let retry = swipeRetry, retry.remaining.isEmpty, learnsSwipes,
+              !skipCorrection, !capsLock, word == typed, typed == literalKeys,
+              personal[Self.normalized(word)] == nil, model?.recognizes(word) == false,
+              let text = context(), text == snapshot, text.hasSuffix(retry.prefix+word),
+              tokens(text).1 == word, canReplace() else { return nil }
+        return retry
     }
     private func learnRetypedSwipe(_ word:String) {
         guard let retry = swipeRetry, retry.remaining.isEmpty, learnsSwipes, canReplace(),
@@ -663,7 +692,7 @@ final class Typing: ObservableObject {
     // Preserve only the previous swipe's alternatives during the next
     // tapped word. The caller must still verify the editable suffix.
     private func previousSwipe(in text:String) -> PreviousSwipe? {
-        guard predictions, !field.literal, committed, snapshot == text, lastPath.count == 24,
+        guard predictions, !field.literal, committed, !hasDraftChoice, snapshot == text, lastPath.count == 24,
               let old = recentSwipes.last?.first, replacing == old+" ", text.hasSuffix(replacing),
               personal[Self.normalized(old)] == nil, options.count > 1,
               swipeMemoryKey == nil || swipeMemoryKey?.lowercased() == old.lowercased(), canReplace() else { return nil }
@@ -714,6 +743,7 @@ final class Typing: ObservableObject {
         lastSpace = -.infinity
         let text = context() ?? ""
         cancelReview()
+        if text != snapshot || !learnsSwipes { draft = .init() }
         if text != snapshot || !predictions || field.literal { reviewRows.removeAll() }
         if !reviewRows.isEmpty, !typed.isEmpty {
             if !skipCorrection && text.hasSuffix(" "+typed) { reviewRows.append([typed]) }
@@ -728,24 +758,30 @@ final class Typing: ObservableObject {
         resetWord()
         let prev = prefix.last ?? ""
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
-        guard let matches = model?.swipe(adjusted,after:prev,memory:learnsSwipes ? memory : nil,
-                                         preferCommon:preferences.preferCommon,
-                                         habits:useHabits ? habits : nil,phrasePrefix:prefix,
-                                         closeMatches:{ close = $0 }), !matches.isEmpty else {
-            tap(fallback)
-            return
-        }
+        guard let model else { tap(fallback); return }
+        let matches = model.swipe(adjusted,after:prev,memory:learnsSwipes ? memory : nil,
+                                  preferCommon:preferences.preferCommon,
+                                  habits:useHabits ? habits : nil,phrasePrefix:prefix,
+                                  closeMatches:{ close = $0 })
+        lastPath = Predictor.sample(adjusted)
         var candidates = matches.map { format($0,upper:shift) }
         if learnsSwipes {
-            let key = matches[0]
-            if let preferred = memory.preferredSwipe(key,among:matches,prefix:prefix) {
-                candidates.swapAt(0,preferred)
+            if let key = matches.first {
+                if let preferred = memory.preferredSwipe(key,among:matches,prefix:prefix) {
+                    candidates.swapAt(0,preferred)
+                }
+                swipeMemoryKey = key
             }
-            swipeMemoryKey = key
+            if !draft.isEmpty, !capsLock, canReplace(),
+               !candidates.contains(where:{ personal[Self.normalized($0)] != nil }) {
+                candidates = draft.rank(candidates,points:adjusted,trail:lastPath,model:model).map { format($0,upper:shift) }
+                hasDraftChoice = candidates.contains(where:draft.contains)
+            }
             swipePrefix = authored
-            strokeWinner = candidates[0]
+            strokeWinner = candidates.first
         }
-        if let prior, let model {
+        guard let first = candidates.first else { tap(fallback); return }
+        if let prior, !hasDraftChoice {
             if let edit = repair(prior,next:candidates[0],separator:" ") {
                 if !memory.contains(edit.original,edit.label) { phrase = edit }
             } else if learnsSwipes, useHabits,
@@ -755,16 +791,21 @@ final class Typing: ObservableObject {
                 }
             }
         }
-        lastPath = Predictor.sample(adjusted)
         if text.last?.isLetter == true { insert(" ") }
-        commit(candidates[0])
+        commit(first)
+        if hasDraftChoice {
+            reviewRows.removeAll()
+            recentSwipes.removeAll()
+            options = candidates
+            return
+        }
         if predictions && !field.literal {
             let winner = Self.normalized(candidates[0])
             let protect = personal[winner] != nil || Predictor.shorthand.contains(winner) ||
                 candidates[0].dropFirst().contains(where:{ $0.isUppercase }) || winner != matches[0].lowercased()
             let row = Array(candidates.prefix(protect ? 1 : max(1,close)))
             recentSwipes.append(row)
-            let review = protect ? row : model?.reviewChoices(candidates,close:close) ?? row
+            let review = protect ? row : model.reviewChoices(candidates,close:close)
             if !reviewRows.isEmpty || review.count > 1 {
                 reviewRows.append(review)
                 if reviewRows.count > 6 { reviewRows.removeFirst(reviewRows.count-6) }
@@ -849,7 +890,7 @@ final class Typing: ObservableObject {
         }
         // Confirming the current swipe should never erase and reinsert it.
         if committed, suffix == word+" " {
-            if learnsSwipes, let swipePrefix, word == strokeWinner, canReplace() {
+            if !hasDraftChoice, learnsSwipes, let swipePrefix, word == strokeWinner, canReplace() {
                 memory.confirmSwipe(lastPath,winner:word,alternatives:Array(options.dropFirst()),prefix:swipePrefix) { _ in true }
             }
             resetWord()
@@ -865,7 +906,9 @@ final class Typing: ObservableObject {
             undo = ("",addition,"","")
             return
         }
-        if committed, learnsSwipes, let key = swipeMemoryKey,
+        if committed, hasDraftChoice, let winner = strokeWinner, options.contains(word),
+           draft.contains(winner), winner != word { draft.forget(winner) }
+        if committed, !hasDraftChoice, learnsSwipes, let key = swipeMemoryKey,
            let winner = strokeWinner, winner != word, options.contains(word), !word.contains(" ") {
             if Self.sameGesture(key,word) {
                 memory.rememberSwipe(key,as:word,prefix:swipePrefix)
@@ -873,7 +916,8 @@ final class Typing: ObservableObject {
                 memory.teachSwipe(lastPath,from:winner,to:word,prefix:swipePrefix)
             }
         }
-        if suffix == typed && !committed {
+        let retry = !committed && word == suffix ? draftRetry(for:word) : nil
+        if retry == nil && suffix == typed && !committed {
             learnRetypedSwipe(word)
             if suffix == word, let text = snapshot,
                let alternative = proposal(typed,previous:tokens(text).0) {
@@ -886,6 +930,9 @@ final class Typing: ObservableObject {
             insert(" ")
             snapshot = context()
             replacing = word+" "
+            if let retry, snapshot?.hasSuffix(retry.prefix+replacing) == true {
+                draft.teach(word,rejected:retry.rejected,trail:retry.path)
+            }
             committed = true
             shift = capsLock
             options = []

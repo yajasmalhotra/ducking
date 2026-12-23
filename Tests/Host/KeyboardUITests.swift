@@ -205,5 +205,24 @@ final class KeyboardUITests: XCTestCase {
         point(34,631).tap()
         point(373,684).tap()
         check("go")
+
+        // Werty is an invented name on a single straight stroke. Correct
+        // the first swipe with the quoted spelling, then repeat the drag.
+        drag(67,684,242,684,700)
+        let first = (field.value as? String ?? "")
+        XCTAssertTrue(first.hasSuffix(" ") && first.lowercased() != "werty ")
+        for _ in first { point(408,797).tap() }
+        for x in [67.0,111,155,198,242] { point(x,684).tap() }
+        XCTAssertEqual((field.value as? String ?? "").lowercased(),"werty")
+        point(67,634).tap()
+        XCTAssertEqual((field.value as? String ?? "").lowercased(),"werty ")
+        drag(67,684,242,684,700)
+        let learned = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        learned.name = "One corrected name"
+        learned.lifetime = .keepAlways
+        add(learned)
+        check("werty werty")
+        drag(67,684,242,684,700)
+        XCTAssertNotEqual((field.value as? String ?? "").lowercased(),"werty ")
     }
 }
