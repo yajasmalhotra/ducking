@@ -281,6 +281,26 @@ enum Editing {
         return spaces + rest.prefix(while:part).count
     }
 
+    // The delay setting only affects the first repeat. Twelve single
+    // characters and a pause give the thumb time to lift before word mode.
+    static func deleteRepeat(_ index:Int, literal:Bool) -> (words:Int, interval:Int) {
+        if literal || index < 11 { return (0,90) }
+        if index == 11 { return (0,310) }
+        return (index < 19 ? 1 : 2,360)
+    }
+
+    static func repeatCount(_ before:String, words:Int) -> Int {
+        guard words > 0 else { return min(1,before.count) }
+        var count = deletionCount(before)
+        // Give a paragraph break its own tick. Limit the number of proxy
+        // calls per tick for long unbroken runs of text.
+        if words > 1, count < before.count, before.last?.isNewline == false {
+            let rest = String(before.dropLast(count))
+            if rest.last?.isNewline == false { count += deletionCount(rest) }
+        }
+        return min(count,24)
+    }
+
     static func cursorSteps(_ distance:Double) -> Int { Int(distance / 7) }
     static func deleteSteps(_ distance:Double) -> Int {
         distance < 22 ? 0 : 1 + Int((distance-22)/42)

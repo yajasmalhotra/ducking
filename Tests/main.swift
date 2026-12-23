@@ -36,7 +36,10 @@ typing.choose("Hello")
 precondition(text == "Hello ")
 typing.swipe(Layout.path("world"),fallback:"w")
 precondition(text == "Hello world ")
-typing.backspace()
+typing.beginDelete()
+precondition(text == "Hello world")
+typing.dragDelete(steps:1)
+typing.endDelete()
 precondition(text == "Hello ")
 typing.swipe(Layout.path("world"),fallback:"w")
 typing.tap("!")
@@ -159,8 +162,7 @@ for (input,desired) in [("teh ","the "),("i wqs goinf ","i was going "),("we fin
     expect(result == desired,input+" gave "+result)
 }
 _ = typeLine("wrold ")
-typing.backspace()
-expect(text == "wrold","undo")
+expect(typing.undoLast() && text == "wrold","undo")
 typing.tap(" ")
 expect(text == "wrold ","do not repeat")
 _ = typeLine("teh ")
@@ -218,7 +220,7 @@ do {
     typing.swipe(rare,fallback:"h")
     expect(text == "hi " && typing.emojiSuggestion?.emoji == "👋","commit hi and offer wave")
     typing.backspace()
-    expect(text.isEmpty,"delete swipe as one word")
+    expect(text == "hi","first delete removes only the swipe space")
 }
 // Uneven corner cutting on a phone can shift a whole later segment.
 for (word,j) in [("coffee",4),("early",13),("water",14),("parking",20),("camera",46)] {
@@ -347,8 +349,7 @@ prefs.removePersistentDomain(forName:suite)
 
 for (input,target) in [("onbmybway","on my way"),("youbsoon","you soon"),("iloveyou","i love you"),("letmeknow","let me know")] {
     expect(typeLine(input+" ") == target+" ","multiword "+input)
-    typing.backspace()
-    expect(text == input,"multiword undo "+input)
+    expect(typing.undoLast() && text == input,"multiword undo "+input)
     expect(typeLine(input+" ") == input+" ","remember refused split "+input)
 }
 for (input,target) in [("i lobe you","i love you"),("i eamt ti gi hone","i want to go home"),("ill be there in 5","I'll be there in 5"),("cant wait","can't wait")] {
@@ -356,8 +357,7 @@ for (input,target) in [("i lobe you","i love you"),("i eamt ti gi hone","i want 
     expect(typing.displayedOptions.contains(target),"offer "+target)
     typing.choose(target)
     expect(text == target+" ","accept "+target)
-    typing.backspace()
-    expect(text == input+" ","undo "+target)
+    expect(typing.undoLast() && text == input+" ","undo "+target)
     _ = typeLine(input+" ")
     expect(!typing.displayedOptions.contains(target),"phrase rejection "+target)
 }
@@ -379,12 +379,11 @@ _ = typeLine("ill be there!")
 expect(typing.displayedOptions.contains("I'll be there"),"end punctuation offers phrase correction")
 typing.choose("I'll be there")
 expect(text == "I'll be there!","phrase preserves punctuation")
-typing.backspace()
-expect(text == "ill be there!","restore exact phrase punctuation")
+expect(typing.undoLast() && text == "ill be there!","restore exact phrase punctuation")
 let original = fresh()
 for key in "wrold " { original.tap(String(key)) }
 expect(text == "world ","initial autocorrect")
-original.backspace()
+expect(original.undoLast(),"reject original correction")
 let next = fresh()
 for key in "wrold " { next.tap(String(key)) }
 expect(text == "wrold ","remember rejected correction after relaunch")
@@ -427,13 +426,15 @@ let replay = fresh()
 let nearbyPath = ambiguous.map { Point($0.x+0.02,$0.y+0.02) }
 replay.swipe(nearbyPath,fallback:"f")
 expect(text == "good ","learn nearby gesture after restart, got "+text)
-replay.backspace()
+replay.beginDelete()
+replay.dragDelete(steps:1)
+replay.endDelete()
 replay.swipe(Layout.path("food"),fallback:"f")
 expect(text == "food ","precise different gesture stays food")
 replay.resetPreferences()
 let retype = fresh()
 retype.swipe(ambiguous,fallback:"f")
-retype.backspace()
+for _ in "food " { retype.backspace() }
 for c in "good " { retype.tap(String(c)) }
 let corrected = fresh()
 corrected.swipe(nearbyPath,fallback:"f")
@@ -442,7 +443,9 @@ corrected.resetPreferences()
 let noLearning = fresh()
 noLearning.swipe(ambiguous,fallback:"f")
 expect(text == "food ","reset clears learned swipe")
-noLearning.backspace()
+noLearning.beginDelete()
+noLearning.dragDelete(steps:1)
+noLearning.endDelete()
 text = "elsewhere "
 noLearning.refresh(external:true)
 for c in "good " { noLearning.tap(String(c)) }
@@ -451,7 +454,9 @@ noLearning.endSession()
 text = ""
 noLearning.refresh()
 noLearning.swipe(ambiguous,fallback:"f")
-noLearning.backspace()
+noLearning.beginDelete()
+noLearning.dragDelete(steps:1)
+noLearning.endDelete()
 for c in "zebra " { noLearning.tap(String(c)) }
 expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"unrelated retype ignored")
 var swipeEdits = EditMemory(prefs)
@@ -560,6 +565,62 @@ expect(text.isEmpty && typing.undoLast() && text == "we chillin ","undo multi-wo
 typing.deleteWord()
 text += "other"
 expect(!typing.undoLast() && text == "we other","ignore stale restore")
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    let original = "one two three four five six seven eight nine ten eleven twelve abcdefghijklm"
+    var contents = original, pulses = 0
+    editor.context = { String(contents.suffix(96)) }
+    editor.insert = { contents += $0 }
+    editor.erase = { if !contents.isEmpty { contents.removeLast() } }
+    editor.deleteFeedback = { pulses += 1 }
+    editor.refresh()
+    editor.beginDelete()
+    expect(contents == original.dropLast() && pulses == 0,"immediate Delete with no duplicate touch pulse")
+    var elapsed = editor.preferences.deleteDelay
+    for i in 0..<12 {
+        elapsed += editor.repeatDelete() ?? 0
+        expect(contents == original.dropLast(i+2) && pulses == i+1,"single repeat \(i)")
+    }
+    expect(elapsed == 1500,"word acceleration delay")
+    for _ in 0..<7 { elapsed += editor.repeatDelete() ?? 0 }
+    expect(contents == "one two three four five " && elapsed == 4020 && pulses == 19,"one word per tick")
+    expect(editor.repeatDelete() == 360 && contents == "one two three " && pulses == 20,"two words per tick")
+    editor.endDelete()
+    expect(editor.repeatDelete() == nil && pulses == 20,"lift stops repeat")
+    expect(editor.undoLast() && contents == original,"one undo restores entire hold")
+    contents = "keep a"
+    editor.beginDelete()
+    editor.dragDelete(steps:1)
+    expect(contents == "keep ","drag doesn't cross a single-letter word")
+    editor.dragDelete(steps:2)
+    editor.endDelete()
+    expect(contents.isEmpty && editor.undoLast() && contents == "keep a","undo drag including first tap")
+    contents = "abc👩🏾‍💻"
+    editor.beginDelete()
+    editor.endDelete()
+    expect(contents == "abc","composed emoji is one deletion")
+    editor.beginDelete()
+    contents = "other document"
+    expect(editor.repeatDelete() == nil && contents == "other document","foreign text stops repeat")
+    editor.beginDelete()
+    editor.endSession()
+    expect(editor.repeatDelete() == nil && contents == "other documen","cancel on field change")
+    var settings = Preferences()
+    settings.haptics = false
+    editor.apply(settings)
+    let prior = pulses
+    contents = "ab"
+    editor.beginDelete()
+    _ = editor.repeatDelete()
+    expect(editor.repeatDelete() == nil && pulses == prior && contents.isEmpty,"silent and stop at start")
+    expect(Editing.repeatCount("word\nnext ",words:2) == 5,"do not skip paragraph breaks")
+    expect(Editing.repeatCount(String(repeating:"a",count:80),words:2) == 24,"bound a batch")
+    expect(Editing.deleteRepeat(50,literal:true).words == 0,"numeric fields stay precise")
+}
+_ = typeLine("thnaks ")
+typing.beginDelete()
+typing.endDelete()
+expect(text == "thanks","Delete after autocorrect removes exactly one character")
 var delta = 0
 typing.move = { delta += $0 }
 _ = typeLine("teh ")

@@ -20,6 +20,13 @@ final class Typing: ObservableObject {
     var context: () -> String? = { nil }
     var insert: (String) -> Void = { _ in }
     var erase: () -> Void = {}
+    var deleteFeedback: () -> Void = {}
+    private struct DeletePress {
+        let firstRemainder: Int
+        var repeats = 0
+        var dragSteps = 0
+    }
+    private var deletePress: DeletePress?
     var capitalize = true
     var predictions = true
     private var model: Predictor?
@@ -63,6 +70,7 @@ final class Typing: ObservableObject {
         let path:[Point]
         let rejected:String
         let prefix:String
+        var remaining:String
     }
     private var swipeRetry: SwipeRetry?
     private var learnsSwipes: Bool { predictions && !field.literal && preferences.learnSwipes }
@@ -143,6 +151,7 @@ final class Typing: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
+        endDelete()
         cancelReview()
         lastSpace = -.infinity
         capsLock = false
@@ -190,7 +199,7 @@ final class Typing: ObservableObject {
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
         lastPredictions = predictions
         cancelReview()
-        if external { resetWord(); lastSpace = -.infinity }
+        if external { endDelete(); resetWord(); lastSpace = -.infinity }
         phrase = nil
         snapshot = current
         committed = false
@@ -252,6 +261,8 @@ final class Typing: ObservableObject {
         return model.correction(word,after:previous,taps:taps,profile:profile)
     }
     func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, now: Double = ProcessInfo.processInfo.systemUptime) {
+        endDelete()
+        if swipeRetry?.remaining.isEmpty == false { swipeRetry = nil }
         shiftTime = -.infinity
         if raw == " ", preferences.doubleSpace, !field.literal, now >= lastSpace, now-lastSpace < 0.34,
            let text = context(), text == snapshot, text.last == " ", let end = text.dropLast().last,
@@ -371,21 +382,92 @@ final class Typing: ObservableObject {
         move(delta)
         refresh()
     }
+    // Touch-down already gets the normal UIKit key impact. Every later
+    // step gets one impact, even when it needs several proxy calls.
+    func beginDelete() {
+        endDelete()
+        guard let before = context(), !before.isEmpty else { backspace(); return }
+        let remainder = Editing.deletionCount(before)-1
+        if removeSuffix(1,from:before,continuing:false,feedback:false) {
+            deletePress = DeletePress(firstRemainder:remainder)
+        }
+    }
+
+    func endDelete() { deletePress = nil }
+
+    // Returns the delay until the next step. Never catch up missed ticks.
+    func repeatDelete() -> Int? {
+        guard var press = deletePress, press.dragSteps == 0,
+              let before = context(), before == snapshot, !before.isEmpty else { endDelete(); return nil }
+        let step = Editing.deleteRepeat(press.repeats,literal:field.literal)
+        let count = Editing.repeatCount(before,words:step.words)
+        press.repeats += 1
+        deletePress = press
+        guard removeSuffix(count,from:before,continuing:true,feedback:true) else { endDelete(); return nil }
+        return step.interval
+    }
+
+    func dragDelete(steps:Int) {
+        while var press = deletePress, press.dragSteps < steps {
+            guard let before = context(), before == snapshot, !before.isEmpty else { endDelete(); return }
+            // The first drag threshold includes the character already erased
+            // on touch-down, even when it was a complete one-letter word.
+            let count = press.dragSteps == 0 && press.repeats == 0
+                ? press.firstRemainder : Editing.deletionCount(before)
+            press.dragSteps += 1
+            deletePress = press
+            if count > 0 && !removeSuffix(count,from:before,continuing:true,feedback:true) {
+                endDelete()
+                return
+            }
+        }
+    }
+
     func deleteWord(continuing:Bool = false) {
-        lastSpace = -.infinity
         guard let before = context() else { return }
-        let removed = String(before.suffix(Editing.deletionCount(before)))
-        guard !removed.isEmpty else { return }
-        // Restore a whole Delete drag with one tap. Never accumulate across
-        // gestures or unrelated document changes.
+        removeSuffix(Editing.deletionCount(before),from:before,continuing:continuing,feedback:true)
+    }
+
+    func backspace() {
+        endDelete()
+        guard let before = context(), !before.isEmpty else {
+            // A selection hides the prefix. Let the host delete it atomically.
+            lastSpace = -.infinity
+            resetWord()
+            erase()
+            refresh()
+            return
+        }
+        removeSuffix(1,from:before,continuing:false,feedback:false)
+    }
+
+    @discardableResult private func removeSuffix(_ count:Int, from before:String,
+                                                  continuing:Bool, feedback:Bool) -> Bool {
+        guard count > 0, count <= before.count else { return false }
+        lastSpace = -.infinity
+        let removed = String(before.suffix(count))
+        let expected = String(before.dropLast(count))
         let prior = continuing && before == snapshot && undo?.replacement == "" ? undo?.original ?? "" : ""
+
+        // Keep a swipe eligible for retyping across character deletions.
+        // Stop if the user goes past its beginning or moves the cursor.
+        var retry = before == snapshot ? swipeRetry : nil
+        if committed, before == snapshot, before.hasSuffix(replacing),
+           let rejected = strokeWinner, lastPath.count == 24, learnsSwipes, canReplace() {
+            retry = SwipeRetry(path:lastPath,rejected:rejected,
+                               prefix:String(before.dropLast(replacing.count).suffix(32)),remaining:replacing)
+        }
         resetWord()
+        if feedback && preferences.haptics { deleteFeedback() }
         for _ in removed { erase() }
         refresh()
-        let expected = String(before.dropLast(removed.count))
-        if let snapshot, snapshot == expected || (!expected.isEmpty && snapshot.hasSuffix(expected)) {
-            undo = (removed+prior,"","","")
+        guard let snapshot, snapshot == expected || (!expected.isEmpty && snapshot.hasSuffix(expected)) else { return false }
+        if !field.literal { undo = (removed+prior,"","","") }
+        if var retry, retry.remaining.hasSuffix(removed) {
+            retry.remaining.removeLast(count)
+            if snapshot.hasSuffix(retry.prefix+retry.remaining) { swipeRetry = retry }
         }
+        return true
     }
     var canUndo: Bool { undo != nil }
     @discardableResult func undoLast() -> Bool {
@@ -400,26 +482,8 @@ final class Typing: ObservableObject {
         refresh()
         return true
     }
-    func backspace() {
-        lastSpace = -.infinity
-        if undo?.from.isEmpty == false && undoLast() { return }
-        var retry: SwipeRetry?
-        if committed, let before = context(), before == snapshot, before.hasSuffix(replacing),
-           let rejected = strokeWinner, lastPath.count == 24, learnsSwipes, canReplace() {
-            // Leave room in the proxy's bounded context for longer replacements.
-            let prefix = String(before.dropLast(replacing.count).suffix(32))
-            retry = SwipeRetry(path:lastPath,rejected:rejected,prefix:prefix)
-        }
-        resetWord()
-        if committed && context() == snapshot && snapshot?.hasSuffix(replacing) == true {
-            for _ in replacing { erase() }
-        } else { erase() }
-        refresh()
-        if let retry, snapshot?.hasSuffix(retry.prefix) == true { swipeRetry = retry }
-    }
-
     private func learnRetypedSwipe(_ word:String) {
-        guard let retry = swipeRetry, learnsSwipes, canReplace(),
+        guard let retry = swipeRetry, retry.remaining.isEmpty, learnsSwipes, canReplace(),
               let text = context(), text == snapshot, text.hasSuffix(retry.prefix+typed),
               (2...24).contains(word.count), word.allSatisfy({ $0.isLetter || $0 == "'" }),
               let model, model.recognizes(word) || personal[Self.normalized(word)] != nil else { return }

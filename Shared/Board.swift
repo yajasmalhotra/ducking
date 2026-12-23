@@ -34,8 +34,6 @@ struct Board: View {
     @State private var anchor = 0.0
     @State private var offset = 0
     @State private var repeating: Task<Void,Never>?
-    @State private var didRepeat = false
-    @State private var words = 0
     @GestureState private var spaceDown = false
     @GestureState private var deleteDown = false
     @State private var supportsReview = false
@@ -182,7 +180,7 @@ struct Board: View {
         if let gridControl {
             guard !calibrating else { return }
             if gridControl == .shift { shiftKey() }
-            if gridControl == .delete { deleteEnded() }
+            if gridControl == .delete { stopDelete() }
             return
         }
         let grid = tapGrid(w,h)
@@ -294,46 +292,34 @@ struct Board: View {
     private var deleteKey: some View {
         tile(deleteDown || gridControl == .delete ? "delete.left.fill" : "delete.left",icon:true,fill:deleteDown || gridControl == .delete ? Color.secondary.opacity(0.5) : control)
             .accessibilityLabel("Delete").accessibilityAddTraits(.isButton)
-            .accessibilityAction { typing.backspace() }
+            .accessibilityAction { typing.deleteFeedback(); typing.backspace() }
             .accessibilityAction(named:"Delete word") { typing.deleteWord() }
             .gesture(DragGesture(minimumDistance:0).updating($deleteDown) { _,down,_ in down = true }
                 .onChanged { deleteChanged(-$0.translation.width) }
-                .onEnded { _ in deleteEnded() })
+                .onEnded { _ in stopDelete() })
             .onChange(of:deleteDown) { _,down in if !down { stopDelete() } }
     }
     private func deleteChanged(_ distance:CGFloat) {
         if repeating == nil {
+            typing.beginDelete()
             let delay = typing.preferences.deleteDelay
             repeating = Task { @MainActor in
                 try? await Task.sleep(for:.milliseconds(delay))
-                var count = 0
-                while !Task.isCancelled {
-                    didRepeat = true
-                    typing.backspace()
-                    count += 1
-                    try? await Task.sleep(for:.milliseconds(count < 10 ? 85 : 48))
+                while !Task.isCancelled, let next = typing.repeatDelete() {
+                    try? await Task.sleep(for:.milliseconds(next))
                 }
             }
         }
         let steps = Editing.deleteSteps(distance)
-        if steps > words {
+        if steps > 0 {
             repeating?.cancel()
-            while words < steps {
-                typing.deleteWord(continuing:words > 0)
-                words += 1
-                selectionFeedback()
-            }
+            typing.dragDelete(steps:steps)
         }
-    }
-    private func deleteEnded() {
-        if words == 0 && !didRepeat { typing.backspace() }
-        stopDelete()
     }
     private func stopDelete() {
         repeating?.cancel()
         repeating = nil
-        didRepeat = false
-        words = 0
+        typing.endDelete()
     }
     private var spaceKey: some View {
         tile(" ",fill:spaceDown ? Color.secondary.opacity(0.5) : key)
@@ -402,9 +388,7 @@ struct Board: View {
                 if let review = typing.review {
                     if review.isEmpty { Text("No suggested edits") }
                     else {
-                        ScrollView(.horizontal,showsIndicators:false) {
-                            Text(review).lineLimit(1).padding(.leading,10)
-                        }
+                        ReviewPreview(text:review)
                         Button { typing.acceptReview() } label: {
                             Image(systemName:"checkmark.circle.fill").frame(width:44,height:44)
                         }.foregroundStyle(accent).accessibilityLabel("Apply edit")
@@ -484,9 +468,13 @@ struct Board: View {
             }
             if let switcher { switcher.frame(width:w*1.12) }
             if !typing.field.literal {
-                Button { if emoji { typing.backspace() } else { emoji = true } } label: {
-                    tile(emoji ? "delete.left" : "face.smiling",icon:true,fill:control)
-                }.frame(width:1.25*w)
+                if emoji {
+                    deleteKey.frame(width:1.25*w)
+                } else {
+                    Button { emoji = true } label: {
+                        tile("face.smiling",icon:true,fill:control)
+                    }.frame(width:1.25*w)
+                }
             }
             spaceKey
             if typing.field.literal {
@@ -773,6 +761,26 @@ private struct ContactSurface: UIViewRepresentable {
     }
 }
 #endif
+
+// Short edits need no scrolling. Keep the system scroll-edge blur
+// out of the single line of text when a longer edit needs scrolling.
+struct ReviewPreview: View {
+    let text: String
+
+    var body: some View {
+        let label = Text(text).font(.body).lineLimit(1).fixedSize()
+        ViewThatFits(in:.horizontal) {
+            label
+            ScrollView(.horizontal,showsIndicators:false) {
+                label.frame(height:SuggestionBar.height)
+            }
+            .scrollEdgeEffectHidden()
+            .id(text)
+        }
+        .padding(.horizontal,10)
+        .frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
 
 private struct SuggestionColumns: SwiftUI.Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

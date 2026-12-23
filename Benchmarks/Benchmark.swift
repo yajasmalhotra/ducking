@@ -185,8 +185,7 @@ import Foundation
         for raw in ["teh","wrold","tomorow","thnaks","keybaord","goinf","wqs","tomorroe"] {
             type(raw)
             precondition(text != raw+" ")
-            t.backspace()
-            precondition(text == raw)
+            precondition(t.undoLast() && text == raw)
             type(raw)
             if text != raw+" " { repeated+=1 }
         }

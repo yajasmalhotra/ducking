@@ -57,7 +57,7 @@ struct Personalization: View {
                 } header: {
                     Text("Gestures")
                 } footer: {
-                    Text("Choose Low if taps turn into swipes. A shorter delay starts repeating Delete sooner. Reopen the keyboard to use changes.")
+                    Text("Choose Low if taps turn into swipes. Delete removes one character immediately. The delay sets when it starts repeating. Keep holding to erase one word at a time, then two. Reopen the keyboard to use changes.")
                 }
                 Section {
                     Toggle("Limit swipes to common words",isOn:binding(\.preferCommon))

@@ -56,6 +56,12 @@ private final class KeyPressObserver: UIGestureRecognizer {
         if haptics { impact?.prepare() }
     }
 
+    func pulse() {
+        guard haptics else { return }
+        impact?.impactOccurred(intensity:0.65)
+        impact?.prepare()
+    }
+
     func select() {
         guard haptics else { return }
         selection?.selectionChanged()
@@ -74,8 +80,7 @@ private final class KeyPressObserver: UIGestureRecognizer {
             grid.finish(at:next.timestamp,rollover:true)
         }
         guard haptics, touches.contains(where: { ($0.view as? GridTouchFiltering)?.accepts($0) ?? true }) else { return }
-        impact?.impactOccurred(intensity:0.65)
-        impact?.prepare()
+        pulse()
     }
     override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
         if numberOfTouches <= touches.count { state = .failed }
@@ -125,6 +130,7 @@ final class KeyboardController: UIInputViewController {
         typing.insert = { [weak self] in self?.textDocumentProxy.insertText($0) }
         typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
         typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
+        typing.deleteFeedback = { [weak self] in self?.presses.pulse() }
         let child = UIHostingController(rootView:Board(typing:typing))
         child.safeAreaRegions = []
         host = child
