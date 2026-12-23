@@ -30,12 +30,56 @@ import Foundation
         print("Misses:",misses.joined(separator:" "))
     }
 
+    // Reproducible motor errors. Test separately from the original light noise.
+    static func imprecise(_ p:Predictor, words:[String], label:String) {
+        for style in ["cut corners","endpoint drift","mixed","continuous curves"] {
+            var first = 0, topThree = 0, times = [Double]()
+            for (j,word) in words.enumerated() {
+                let keys = Layout.path(word)
+                var trail = keys.indices.map { i -> Point in
+                    let k = keys[i], a = keys[max(0,i-1)], b = keys[min(keys.count-1,i+1)]
+                    let edge = i == 0 || i == keys.count-1
+                    let theta = Double(j)*1.397+Double(i)*2.714
+                    let round = edge ? 0 : (style == "endpoint drift" ? 0.05 : 0.15+0.045*sin(theta))
+                    let noise = edge && style != "cut corners" ? 0.66 : (style == "mixed" ? 0.34 : 0.16)
+                    return Point(k.x+round*(a.x+b.x-2*k.x)+noise*cos(theta),
+                                 k.y+round*(a.y+b.y-2*k.y)+noise*sin(theta))
+                }
+                if style == "continuous curves" {
+                    // A continuous quadratic arc around each point with
+                    // varying radii, asymmetric drift and a short lift tail.
+                    trail = [keys[0]]
+                    for i in keys.indices {
+                        let a = keys[max(0,i-1)], b = keys[i], c = keys[min(keys.count-1,i+1)]
+                        let radius = 0.22+0.16*cos(Double(i*17+j))
+                        for step in 0...5 {
+                            let t = Double(step)/5
+                            let u = radius*(1-t)*(1-t), v = radius*t*t
+                            let phase = Double(j*7+i)+t
+                            trail.append(Point(b.x+u*(a.x-b.x)+v*(c.x-b.x)+0.27*sin(phase),
+                                               b.y+u*(a.y-b.y)+v*(c.y-b.y)+0.32*cos(phase)))
+                        }
+                    }
+                    let last = trail.last!
+                    trail.append(Point(last.x+0.33*sin(Double(j)),last.y-0.2))
+                }
+                let start = DispatchTime.now().uptimeNanoseconds
+                let results = p.swipe(trail).map { $0.lowercased() }
+                times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
+                if results.first == word { first += 1 }
+                if results.contains(word) { topThree += 1 }
+            }
+            print(label,style,"top 1",first,"top 3",topThree,"of",words.count,"p95 ms",times.sorted()[times.count*95/100])
+        }
+    }
+
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")
         let p = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
         swipes(sets,p,label:"Original",noisy:false)
         swipes(sets,p,label:"Original",noisy:true)
         swipes(extra,p,label:"Additional",noisy:true)
+        imprecise(p,words:(sets+extra).flatMap { $0.split(separator:" ").map(String.init) },label:"Everyday")
         let t = Typing(url:url,defaults:nil)
         var text = ""
         t.capitalize = false

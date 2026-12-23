@@ -147,24 +147,61 @@ final class Predictor {
         }
         return best.map { $0.0 }
     }
+    // Banded dynamic time warping lets one rounded or overshot corner
+    // shift the next turn without moving the rest of the word out of phase.
+    private static func flexibleFit(_ trail:[Point],keys:[Point]) -> Double {
+        let n = trail.count
+        var prior = Array(repeating:Double.infinity,count:n+1)
+        var row = prior
+        var best = Double.infinity
+        for rounding in [0.0,0.08,0.16] {
+            if keys.count < 3 && rounding > 0 { break }
+            var shape = keys
+            if rounding > 0 {
+                for i in 1..<(keys.count-1) {
+                    let a = keys[i-1], b = keys[i], c = keys[i+1]
+                    shape[i] = Point(b.x+rounding*(a.x+c.x-2*b.x),b.y+rounding*(a.y+c.y-2*b.y))
+                }
+            }
+            let reference = sample(shape)
+            prior[0] = 0
+            for j in 1...n { prior[j] = .infinity }
+            for i in 1...n {
+                let lo = max(1,i-3), hi = min(n,i+3)
+                row[lo-1] = .infinity
+                if hi < n { row[hi+1] = .infinity }
+                for j in lo...hi {
+                    let d = trail[i-1].distance(reference[j-1])
+                    let cost = d < 0.35 ? d*d/0.7 : d-0.175
+                    row[j] = cost + min(prior[j-1],min(prior[j],row[j-1])+0.1)
+                }
+                swap(&row,&prior)
+            }
+            best = min(best,prior[n]/4.5+rounding*0.85)
+        }
+        let ends = trail[0].distance(keys[0])+trail[n-1].distance(keys[keys.count-1])
+        return best + 0.38*ends
+    }
+
     func swipe(_ points: [Point], after previous: String = "") -> [String] {
         let trail = Self.sample(points)
         guard let a = trail.first, let b = trail.last else { return [] }
         let context = pairs[previous.lowercased()]
-        var best = [(text:String,score:Double)]()
+        let shortlist = 18
+        var best = [(text:String,score:Double,prior:Double)]()
         var path = [Point](), lengths = [Double](), template = [Point]()
         // Compare both the straight polyline and a path with rounded turns.
         // Short paths and repeated letters retain their actual endpoints.
-        func error(_ rounded: Bool, cutoff: Double) -> Double {
+        func error(_ rounding: Double, cutoff: Double) -> Double {
             lengths.removeAll(keepingCapacity:true)
             lengths.append(0)
             template.removeAll(keepingCapacity:true)
             template.append(path[0])
             for i in 1..<path.count {
                 var q = path[i]
-                if rounded && i+1 < path.count {
+                if rounding > 0 && i+1 < path.count {
                     let before = path[i-1], after = path[i+1]
-                    q = Point(q.x*0.8+(before.x+after.x)*0.1,q.y*0.8+(before.y+after.y)*0.1)
+                    q = Point(q.x+(before.x+after.x-2*q.x)*rounding,q.y+(before.y+after.y-2*q.y)*rounding)
                 }
                 lengths.append(lengths[i-1]+template[i-1].distance(q))
                 template.append(q)
@@ -190,23 +227,38 @@ final class Predictor {
                 for stroke in candidates {
                     let language = stroke.prior*0.055 + (context?[stroke.text] ?? 0)*0.14
                     let bias = endpoints + 0.035*Double(stroke.text.utf8.count) - language
-                    let limit = best.count < 3 ? Double.infinity : best[2].score-bias
+                    let limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
                     guard limit > 0 else { continue }
                     path.removeAll(keepingCapacity:true)
                     for byte in stroke.text.utf8 where (97...122).contains(byte) {
                         path.append(Self.keys[Int(byte-97)])
                     }
-                    let direct = error(false,cutoff:limit)
-                    let softened = path.count > 2 ? error(true,cutoff:min(limit,direct))+0.07 : direct
-                    let score = bias + min(direct,softened)
-                    if best.count == 3 && score >= best[2].score { continue }
-                    best.append((stroke.text,score))
+                    let direct = error(0,cutoff:limit)
+                    let softened = path.count > 2 ? error(0.095,cutoff:min(limit,direct))+0.07 : direct
+                    let curved = path.count > 2 ? error(0.18,cutoff:min(limit,direct,softened))+0.19 : direct
+                    let score = bias + min(direct,softened,curved)
+                    if best.count == shortlist && score >= best[shortlist-1].score { continue }
+                    best.append((stroke.text,score,stroke.prior))
                     best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
-                    if best.count > 3 { best.removeLast() }
+                    if best.count > shortlist { best.removeLast() }
                 }
             }
         }
-        return best.map {
+        // Only run the more expensive alignment on plausible candidates.
+        let length = zip(trail,trail.dropFirst()).reduce(0.0) { $0 + $1.0.distance($1.1) }
+        // Compare every candidate for this gesture with the same weights.
+        // Short gestures have fewer turns, so their endpoints matter more.
+        let short = max(0,min(1,(6-length)/3))
+        for i in best.indices {
+            let keys = Layout.path(best[i].text)
+            let fit = Self.flexibleFit(trail,keys:keys)
+            let evidence = min(0.65,(context?[best[i].text] ?? 0)*0.1)
+            let frequency = best[i].prior * (0.052-0.027*short)
+            let informal = Self.shorthand.contains(best[i].text) ? 0.07 : 0
+            best[i].score = (0.22+short*0.15)*best[i].score + fit - frequency - evidence - informal
+        }
+        best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score < $1.score }
+        return best.prefix(3).map {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
         }
     }

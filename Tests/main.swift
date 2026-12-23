@@ -145,6 +145,20 @@ typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
 expect(expanded.recognizes("cryptic"),"recognition dictionary loads")
 expect(expanded.suggest("api").contains("API"),"optional canonical acronym")
+// Uneven corner cutting on a phone can shift a whole later segment.
+for (word,j) in [("coffee",4),("early",13),("water",14),("parking",20),("camera",46)] {
+    let keys = Layout.path(word)
+    let path = keys.indices.map { i -> Point in
+        let k = keys[i], a = keys[max(0,i-1)], b = keys[min(keys.count-1,i+1)]
+        let t = Double(i)*2.17+Double(j)*3.744
+        let weight = i == 0 || i == keys.count-1 ? 0.0 : 0.075
+        return Point(k.x+weight*(a.x+b.x-2*k.x)+0.23*sin(t),
+                     k.y+weight*(a.y+b.y-2*k.y)+0.21*cos(t+2))
+    }
+    expect(expanded.swipe(path).first?.lowercased() == word,"rounded swipe "+word)
+}
+expect(expanded.swipe(ambiguous,after:"very").first == "good","context resolves a close swipe")
+expect(expanded.swipe(Layout.path("food"),after:"very").first == "food","precise swipe beats context")
 expect(expanded.swipe(Layout.path("finna")).first == "finna","swipe slang")
 expect(expanded.swipe(Layout.path("github")).first == "GitHub","swipe tech term")
 let suite = "DuckingTests."+UUID().uuidString
