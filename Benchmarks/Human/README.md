@@ -262,6 +262,38 @@ python3 Benchmarks/Human/bridge.py --controls | "$d/bridge"
 
 For Build 22, extract the Engine directory from `fab758c` into a separate folder. Compile against that Engine with `-D LEGACY_BRIDGE` and run the binaries in the extracted directory so they load the matching vocabulary and model. Use `--rows` on either binary for individual decisions.
 
+## Timing and specific vocabulary
+
+Use the prepared public training rows, the CC0 English sentences below and the word lists and earlier networks from this checkout. Run the three feature exports in separate processes to reset the generators. The last one simulates gradual drift, different speeds between letters and curved corners. Training keeps the intended word and three alternatives for each qualifying stroke. The generator can pick the same words as the benchmark. The check split changes gestures, not vocabulary.
+
+```sh
+swiftc -O -D DUCKING_TRAIN_TIMING Engine/*.swift Training/Traces.swift -o "$d/timing"
+"$d/timing" < "$d/train.tsv" > "$d/public.bin"
+python3 Training/timing.py --prompts | "$d/timing" > "$d/generated.bin"
+python3 Training/timing.py --curves "$d/english.txt" | "$d/timing" > "$d/curves.bin"
+VECLIB_MAXIMUM_THREADS=1 python3 Training/timing.py "$d/public.bin" "$d/generated.bin" "$d/curves.bin" > "$d/timing.weights"
+```
+
+The 20 rows in TimingRanker contain 72 input coefficients, a bias and one output weight each. This training run used 26,362 public examples and 7,985 and 14,068 from the two generators. At inference, the keyboard compares the order and spacing of points against straight and rounded templates. Each comparison uses 28 samples and a band of five steps on either side. The keyboard uses no additional sensors or timers.
+
+For a paired comparison, prepare the public motion files under “Tap and swipe intent” above. Build 24 must run from its own directory so it reads the older vocabulary. Use the same Swift runner for all three builds. Pass `--rows` to the executables to get individual predictions. The final column of each generated file identifies the group.
+
+```sh
+mkdir -p "$d/build24"
+git archive e262a68 Engine | tar -x -C "$d/build24"
+swiftc -O "$d"/build24/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/previous"
+swiftc -O -D DUCKING_SKIP_TIMING Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/vocabulary"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/current"
+python3 Benchmarks/Human/specificity.py > "$d/targets.tsv"
+python3 Benchmarks/Human/specificity.py --check > "$d/check.tsv"
+for set in targets check dev-motion test-motion; do
+    echo "$set"
+    (cd "$d/build24" && "$d/previous" < "$d/$set.tsv")
+    "$d/vocabulary" < "$d/$set.tsv"
+    "$d/current" < "$d/$set.tsv"
+done
+```
+
 ## Regenerate the word-context network and swipe vocabulary
 
 Only the two text resources ship. Python and NumPy are needed for training. [Tatoeba's CC0 export](https://tatoeba.org/en/downloads) changes weekly. The December 19, 2026 archive had SHA-256 `a96e817d3cd8fbf6a33f22fff0ded29f91a0b43413335ba3d8c58eb43dd20775`. Extracting its 41,516 English rows gave SHA-256 `6eb97203d4df390ff3672b3d9f8e60e5f5260a2880b233126e4ed4cc664f64f0`. A different export or math library can change the weights. The committed resource is used for exact replay.
@@ -279,4 +311,4 @@ The network uses two shared 24-dimensional word embeddings, 48 hidden units and 
 
 The second network in the same resource estimates the middle word from its neighbors. It has 2,061 input entries, 196 output classes including unknown, and the same hidden dimensions. Training masks the right neighbor on 40% of samples to estimate what the prefix alone predicted. The public sentences are supplemented with short generated constructions. The motion generator is separate, though some of the same phrases occur in training and replay. The first network's parameters are unchanged.
 
-The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,549 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.
+The vocabulary script checks the pinned file hash. It extracts frequency ranks for 4,908 existing entries and 27,548 supplemental spellings of 6–18 letters. Source credit goes to [david47k/top-english-wordlists](https://github.com/david47k/top-english-wordlists) and [Google Books English 20120701](https://books.google.com/ngrams) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The resulting word list is filtered, lowercased and separated into two groups.

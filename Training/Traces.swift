@@ -67,7 +67,7 @@ import Foundation
                 precondition(fields.count <= 2)
                 trace = generator.trace(target)
             }
-            #if DUCKING_TRAIN_JOINT || DUCKING_TRAIN_LIFT || DUCKING_TRAIN_DIRECT
+            #if DUCKING_TRAIN_JOINT || DUCKING_TRAIN_LIFT || DUCKING_TRAIN_DIRECT || DUCKING_TRAIN_TIMING
             let prefix = fields.count > 1 ? fields[1].split(separator:" ").map(String.init) : []
             _ = model.swipe(trace,after:prefix.last ?? "",phrasePrefix:prefix)
             #else

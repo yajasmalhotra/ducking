@@ -8479,7 +8479,6 @@ aspirate
 interdepartmental
 nonnegative
 diatomic
-gatekeepers
 freehand
 japonica
 shrewdness

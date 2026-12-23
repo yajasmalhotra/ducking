@@ -1,5 +1,27 @@
 # Ducking keyboard benchmarks
 
+## Build 25 · Longer swipes and recent words
+
+The new timing model looks at where touch samples bunch up along a stroke. It compares two levels of corner rounding with a flexible speed and only runs for close calls with a plausible longer word. The [replay instructions](Human/README.md#timing-and-specific-vocabulary) include a build with the new vocabulary and phrase cues but no timing model. All columns use the same Balanced gesture thresholds.
+
+| First choice correct | Build 24 | Vocabulary and phrases only | Build 25 |
+| --- | ---: | ---: | ---: |
+| FUTO public development, 52,565 | 44,987 | 44,987 | 45,180 |
+| FUTO public test, 48,401 | 41,295 | 41,291 | 41,484 |
+| Generated development, 4,750 | 3,346 | 4,402 | 4,459 |
+| Generated check, 4,750 | 3,346 | 4,405 | 4,469 |
+| ↳ Similar paths, 1,600 | 1,342 | 1,342 | 1,378 |
+| ↳ Current vocabulary, 1,550 | 434 | 1,493 | 1,506 |
+| ↳ Specific vocabulary, 1,600 | 1,570 | 1,570 | 1,585 |
+
+The public test improved from 85.32% to 85.71%. Compared with vocabulary alone, the timing pass fixed 314 first choices and broke 121. Rejected swipes count as misses. On the generated check, most of the gains came from making words available. The 95 prompts were selected to probe these changes and each gets 50 attempts per split. Both splits use the same prompts with different seeds. These percentages do not estimate everyday accuracy.
+
+“Subagent” was correct on all 50 check attempts in both builds. “All three” still came out as “all the” 48 times. In a separate simulation with the prefix “all” and 500 attempts each for “the” and “three”, Build 25 got “the” first every time. It got “three” first 17 times and in the first three choices 498 times. To reproduce, use `contrast.swipe` with seeds 45560000 through 45560499 for “the” and 45561000 through 45561499 for “three” and run Human/Replay.swift with the prefix.
+
+The broader replay improved from 6,842 to 6,874 correct words out of 7,072 and from 2,079 to 2,109 complete phrases out of 2,304. The short challenge stayed at 712 of 720. The movement check stayed at 1,788 of 2,000 short swipes and 652 of 1,000 compact turns.
+
+Three interleaved runs per build on this Mac used the first 4,000 public development rows in Human/Replay.swift with diagnostic output for “the” and “three” outside the timed section. The median of the three p95 decoder times went from 1.58 to 1.60 ms. Median peak process footprint from `/usr/bin/time -l` went from 18.25 to 18.39 MiB. The signed iPhone release built, and an independent app on a cloned iOS simulator passed all ten input checks, including “yeah ig” and “what if”. These measurements do not cover physical iPhone touch sampling, haptics or end-to-end keyboard latency.
+
 ## Build 24 · Learning where you turn
 
 Selecting a two-word swipe repair now teaches the earlier gesture with its original prefix. Undo withdraws the observation. For competing words with matching endpoints, the keyboard measures the part of a rounded path that distinguishes the two spellings. It requires at least two corrections and three confirmations with separated averages before widening the match beyond earlier gesture examples.

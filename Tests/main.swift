@@ -249,13 +249,25 @@ do {
     typing.refresh()
 }
 for (cue,end) in [("vibe","coding"),("agentic","workflows"),("context","window"),
-                  ("aura","farming"),("harness","engineering"),("pull","request")] {
+                  ("aura","farming"),("harness","engineering"),("pull","request"),
+                  ("hydration","break"),("scroll","fatigue"),("weather","whiplash")] {
     expect(expanded.suggest("",after:cue,phrasePrefix:[cue]).contains(end),"predict "+cue+" "+end)
 }
-for term in ["tasteslop","frictionmaxxing","algospeak","moodboard","compaction","vibecoders"] {
+for term in ["tasteslop","frictionmaxxing","algospeak","moodboard","compaction","vibecoders",
+             "friendslop","firewave","tokenmaxxing","nonnamaxxing","swicy","fricy","carspreading"] {
     expect(expanded.recognizes(term),"recognizes "+term)
     expect(expanded.swipe(Layout.path(term)).first?.lowercased() == term,"swipe "+term)
     expect(typeLine(term+" ",prefix:"a ") == "a "+term+" ","keep "+term)
+}
+// Sparse development strokes with rounded turns. The timing pass
+// distinguishes these from "computer" and "worker", respectively.
+do {
+    let compiler = [Point(4.76,2.77),Point(7.65,1.02),Point(8.57,0.98),Point(8.16,2.54),Point(9.25,0.10),
+                    Point(8.16,0.26),Point(9.30,0.66),Point(5.61,0.47),Point(3.41,0.22),Point(4.23,0.10)]
+    let worktree = [Point(1.81,0.58),Point(6.66,0.44),Point(7.41,0.39),Point(4.50,0.44),Point(7.91,1.44),
+                    Point(7.25,1.12),Point(4.86,0.28),Point(3.99,0.54),Point(3.57,0.51),Point(3.48,0.45)]
+    expect(expanded.swipe(compiler,after:"the",phrasePrefix:["the"]).first == "compiler","rounded compiler")
+    expect(expanded.swipe(worktree,after:"a",phrasePrefix:["a"]).first == "worktree","rounded worktree")
 }
 for term in ["subagent","subagents","agentic","autofill","microdrama","ragebait","slopaganda","vibecoding","doomerism","worktree"] {
     expect(expanded.recognizes(term),"recognized modern term "+term)
