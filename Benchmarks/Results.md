@@ -1,5 +1,21 @@
 # Ducking keyboard benchmarks
 
+## Build 66 · Keeping a slipping tap from becoming a swipe
+
+A quick press on T can finish over O. In Balanced mode, Ducking now checks whether most of the motion happened near lift. A straight, accelerating drag across several keys can stay a tap if the timing model also rates it a slip. The same 60 ms contact braking toward O still swipes “to”. The change reuses the existing model and motion samples.
+
+The [matched gesture replay](Human/README.md#wide-slips-at-lift) uses the same endpoints and duration for both intentions. Each row uses a fresh seed after tuning. The stationary variant repeats the deliberate movements, so its successes overlap with the preceding row.
+
+| Simulated motion | Pairs | Accidental swipes, 65 → 66 | Correct intentional first words, both |
+| --- | ---: | ---: | ---: |
+| Fast | 3,200 | 457 → 422 | 2,903 |
+| Fast without idle jitter | 3,200 | 825 → 652 | 2,903 |
+| Longer | 2,000 | 14 → 13 | 2,000 |
+| Longer without idle jitter | 2,000 | 73 → 72 | 2,000 |
+| Varying acceleration and sample times | 9,600 | 1,634 → 1,371 | 8,720 |
+
+All changed rows were simulated releases. The recorded replay of 12,188 word gestures and 1,039 single-letter prompts and the 5,376 modern vocabulary attempts produced identical rows. The recorded motions informed tuning. The simulation deliberately makes slips travel to plausible second letters, so its error rates do not estimate everyday typing errors. Very short adjacent drags like W → E remain difficult. No new physical iPhone measurements were taken.
+
 ## Build 65 · iOS spellings and shortcut lookup
 
 The [synthetic vocabulary replay](Human/README.md#ios-vocabulary-lookup) compares an empty index with a populated one in the same keyboard engine. In five optimized Mac runs, the median time to build the 12,200-entry index was 10.53 ms. Ducking builds it off the main actor.

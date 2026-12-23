@@ -1565,3 +1565,31 @@ swiftc -O Engine/*.swift Shared/Typing.swift Benchmarks/Human/SystemVocabulary.s
 This replay alternates an empty index with 12,000 synthetic spellings and 200 shortcuts. It compares the exact text, visible choices, highlighted word and quoted spelling after every key. It turns off frequency learning to keep both conditions comparable. The first pass warms the engine. The timing includes tapping and reading the bar state in memory. It excludes UIKit, layout, haptics, acquiring the iOS lexicon and the cost of communicating with a host app. The final section accepts and undoes each synthetic expansion.
 
 The simulator host test `testSystemShortcut` requires the English iOS shortcut **omw → On my way!** and Ducking’s default automatic toolbar action. Use a disposable configured simulator. It taps real keys in another app and exercises acceptance, Undo and Space.
+
+## Wide slips at lift
+
+Compare Build 65 with Build 66 using the same dictionaries and the [timing replay](#timing-within-a-swipe). The additional generator integrates a speed profile with varying acceleration, approach speed, curvature, sampling frequency and event jitter. It pairs a delayed slipping press with an intentional swipe that slows before lift. It does not use the recognizer to draw paths.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 PYTHONDONTWRITEBYTECODE=1
+d=$(mktemp -d)
+mkdir "$d/base"
+git archive 97cf176 Engine | tar -x -C "$d/base"
+swiftc -O "$d"/base/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/base-replay"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/current-replay"
+for kind in fast release; do
+    python3 "Benchmarks/Human/$kind.py" --seed 1375292 > "$d/$kind.tsv"
+    python3 "Benchmarks/Human/$kind.py" --seed 1375292 --still > "$d/$kind-still.tsv"
+done
+python3 Benchmarks/Human/abrupt.py --seed 942177 > "$d/abrupt.tsv"
+python3 Benchmarks/Human/modern.py > "$d/modern.tsv"
+for set in fast fast-still release release-still abrupt modern; do
+    for version in base current; do
+        "$d/$version-replay" --rows --top-three < "$d/$set.tsv" > "$d/$version-$set.log"
+        grep ' total ' "$d/$version-$set.log"
+    done
+    diff -u "$d/base-$set.log" "$d/current-$set.log" > "$d/$set.diff" || test "$?" = 1
+done
+```
+
+For the public controls, follow the 40–270 ms filter in the timing replay. The development seeds were 6523361 for fast and release, and 652071 for the varying-acceleration generator. Check the actual changed rows as well as totals. A lost intentional swipe could otherwise be hidden by a gain elsewhere.

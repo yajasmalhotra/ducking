@@ -2576,6 +2576,22 @@ do {
     expect(fast(slip,mode:.high),"preserve High sensitivity")
 }
 do {
+    // Same 60 ms contact and endpoints. UIKit omitted idle events.
+    // A late lift from T can travel all the way to O in three samples.
+    func wide(_ xs:[Double], mode:SwipeSensitivity = .balanced) -> Bool {
+        let path = xs.map { Point($0,0.5) }
+        let times = [0.03,0.04,0.05]
+        var motion = SwipeMotion()
+        for i in times.indices { motion.observe(start:path[0],point:path[i+1],at:times[i]) }
+        return mode.accepts(path,duration:0.06,midWord:false,
+                            movingFor:motion.movingTime(until:0.06),times:motion.times)
+    }
+    let slip = [4.5,4.54,5.68,7.04,8.5]
+    expect(!wide(slip),"late movement across four keys stays T")
+    expect(wide([4.5,6.50,7.47,8.15,8.5]),"braking onto O still swipes to")
+    expect(wide(slip,mode:.high),"high sensitivity keeps the wide drag")
+}
+do {
     // Use the same total press duration and geometry for a tap that
     // slipped at lift and a deliberate drag. Only the sample times vary.
     let points = (0...8).map { Point(1.5+Double($0)/8,0.5) }

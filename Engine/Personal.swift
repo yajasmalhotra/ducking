@@ -606,14 +606,18 @@ enum SwipeSensitivity: String, Codable, CaseIterable {
     private static func timedIntent(_ path:[Point], times:[Double], duration:Double, moving:Double) -> Bool? {
         guard let x = SwipeIntent.phases(path,times:times,duration:duration) else { return nil }
         let travel = x[7], width = x[8], finalSpeed = x[12], distance = x[14]
-        // A long gap before the first sample can hide a deliberate start.
-        // For longer, wider strokes require an actual early observation.
-        let span = path[0].distance(path[path.count-1])
-        if moving > 0, moving < 0.055, span < 3,
-           duration <= 0.115 || distance < 1.8 || times[0] <= duration*0.375,
-           abs(x[2])*max(1,span) < 0.04, abs(x[3]) < 0.25,
-           travel < 1.3, width < 0.19, finalSpeed > 0.78,
-           SwipeIntent.phaseScore(x) < -1.5 { return false }
+        if moving > 0, moving < 0.055, travel < 1.3, width < 0.19, finalSpeed > 0.78 {
+            // A long gap before the first sample can hide a deliberate start.
+            let span = path[0].distance(path[path.count-1])
+            let lateStart = span < 3 &&
+                (duration <= 0.115 || distance < 1.8 || times[0] <= duration*0.375) &&
+                abs(x[2])*max(1,span) < 0.04 && abs(x[3]) < 0.25
+            // A slip can cross several keys before lift. For wide, fast
+            // drags require the distance-weighted mean time to fall in
+            // the last quarter before trusting the classifier.
+            let lateTravel = duration <= 0.115 && span >= 1.8 && x[9] > 0.75
+            if (lateStart || lateTravel) && SwipeIntent.phaseScore(x) < -1.5 { return false }
+        }
         guard moving >= 0.018, distance >= 0.46, distance < 1.8, x[3] > 0.28, finalSpeed < 0.67,
               width < 0.26, travel < 1.7,
               distance >= 1.18 || adjacentSweep(path[0],path[path.count-1]),
