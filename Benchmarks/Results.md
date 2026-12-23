@@ -1,5 +1,39 @@
 # Ducking keyboard benchmarks
 
+## Build 20 · Short swipes near a key boundary
+
+A 336-coefficient on-device network checks close readings of nearly straight swipes. It estimates whether the endpoints shifted together or the finger coasted along the path. A separate rule helps a familiar abbreviation at a boundary between adjacent letters, unless the previous word strongly suggests the existing choice. The keyboard still applies personal corrections last. [Reproduce the tests and training](Human/README.md#two-letter-swipes).
+
+### Matched gestures
+
+We picked each target before generating the gesture and applied the same noise to both members of each pair. Each row tests both words after each prefix, including deliberately unlikely combinations. The check set uses different seeds and nonempty prefixes from development. We froze the decoder before comparing check results.
+
+| First choice | Build 19 | Build 20 |
+| --- | ---: | ---: |
+| Development, 4,200 | 3,133 | 3,244 |
+| Check, 4,200 | 3,093 (73.64%) | 3,202 (76.24%) |
+| Check with the same six learned phrases, 4,200 | 3,131 | 3,217 |
+| “ig”, 800 | 485 | 524 |
+| “if”, 800 | 551 | 581 |
+| “ik”, 300 | 175 | 200 |
+| “ok”, 300 | 217 | 218 |
+| “hi”, 300 | 290 | 291 |
+| “idk”, 200 | 194 | 194 |
+
+Without history, 140 check gestures improved and 31 regressed. Top-three coverage rose from 3,878 to 3,892. Ducking picked “if” for “ig” 174 times, down from 192. The reverse mistake rose from 60 to 65. All 80 rejected swipes were for “ik” or “ok”. Both versions used the same Balanced threshold.
+
+### Broader checks
+
+On recorded FUTO gestures the gain was small. First choices rose from 44,980 to 44,990 of 52,565 on development and from 41,255 to 41,263 of 48,401 on the public test split. All eight net gains on test were on two- or three-letter targets (16,036 of 17,401). Top-three coverage stayed at 43,288 and 125 gestures were rejected. This is prompted prose with no personal history. The split has been used in earlier release comparisons.
+
+On the separate generated two-letter benchmark, first choices rose from 1,472 to 1,488 of 1,500. Text messages rose from 1,047 to 1,053 of 1,200, close alternatives from 1,058 to 1,061 of 1,200, and contrast pairs from 1,387 to 1,391 of 1,600. Repeated-letter contexts stayed at 1,487 of 1,600 and specialist terms at 777 of 800. Phrase replay lost one correct word without history and gained one with history, keeping 6,847 of 7,072 words and 2,084 of 2,304 entire phrases. All 64 “subagent” and 50 short “hi” attempts passed.
+
+### Performance and iOS
+
+Across three interleaved runs of each optimized decoder on the same 4,000 development gestures, median p95 time on the Mac moved from 1.73 to 1.77 ms. Median peak process footprint was 18.38 MB before and 18.28 MB after. Retired instructions changed by less than 0.1%. These figures exclude rendering and haptics. Timings from a separate benchmark during simultaneous Xcode builds were much higher.
+
+The iPhone and simulator Release builds passed. On a separate 440 × 956 point simulator, XCUITest typed each prefix, then dragged from (328, 684) to (198, 740) at 540 points per second. The results were “yeah ig”, “what if” and “even if”. Moving the end to 176 or 220 produced “yeah if” and “what ig”, respectively. At 193 the first reading was “yeah if”. After selecting “ig” and restarting the app, the same drag gave “yeah ig” and “what if”. The initial test harness lacked a coordinate for V and crashed. The corrected run passed all nine assertions. No physical iPhone was involved.
+
 ## Build 19 · Short swipes and repeated letters
 
 An additional on-device neural scorer compares how the finger arrives at and leaves the endpoints of up to four plausible swipes. It can promote a different winner while leaving weaker suggestions alone. In early tests, penalizing every lower choice knocked “ig” out of the suggestion bar. A separate set of grammar rules handles spellings that trace the same keys, such as “will they meet” and “have they met”. The model has 20 hidden units and 1,320 coefficients. [Training and evaluation instructions](Human/README.md#endpoint-ranking)

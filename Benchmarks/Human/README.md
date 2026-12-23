@@ -56,6 +56,40 @@ for group in close messages specific; do
 done
 ```
 
+## Two-letter swipes
+
+Compile the short replay from the repository root. Both words in each pair get the same 100 motor seeds for each prefix, including unlikely combinations. This separates changes in how the decoder handles movement from differences in which swipes it saw. Development and check use different seeds and different nonempty prefixes. The typing history, where used, stays fixed across all rows. A rejected gesture is a miss.
+
+```sh
+swiftc -O Engine/*.swift Benchmarks/Human/Short.swift -o "$d/short"
+for split in dev check; do
+    python3 Benchmarks/Human/short.py "$split" > "$d/$split-short.tsv"
+    "$d/short" < "$d/$split-short.tsv" > "$d/$split-fresh"
+    "$d/short" "yeah ig" "what if" "sure ig" "even if" "works ig" "i wonder if" \
+        < "$d/$split-short.tsv" > "$d/$split-habits"
+    for profile in fresh habits; do
+        awk -F '\t' '{split($3,g," "); n++; first+=($1==g[1]); top+=($1==g[1] || $1==g[2] || $1==g[3])}
+            END {print FILENAME,n,first,top}' "$d/$split-$profile"
+    done
+done
+```
+
+Each output row contains the intended word, prefix and actual suggestions. An underscore marks no suggestions. Compare Build 19 by compiling the same runner with the Engine from commit `2c41342` and running it from that checkout. These are generated challenges, separate from the recorded FUTO gestures.
+
+### Train the direct swipe model
+
+Use the prepared public training rows and the CC0 `english.txt` from the word-context instructions. The synthetic training generator uses its own movement and noise model, including shared bias, different release times, bowing, acceleration and braking. Its vocabulary overlaps the evaluation words. It uses neither evaluation gestures nor personal history. Use the same public subset and order to reproduce the weights.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+swiftc -O -D DUCKING_TRAIN_DIRECT Engine/*.swift Training/Traces.swift -o "$d/direct"
+awk -F '\t' 'length($1)<=5' "$d/train.tsv" | "$d/direct" > "$d/public-direct.bin"
+python3 Training/direct.py --prompts "$d/english.txt" | "$d/direct" > "$d/generated-direct.bin"
+python3 Training/direct.py "$d/public-direct.bin" "$d/generated-direct.bin" > "$d/direct.weights"
+```
+
+The extractor runs the existing rankers, then keeps close contests with a two-letter option in the first three and the target among the first four. Build 20 used 4,933 recorded and 13,726 generated examples. Each has one intended word and three competing readings. Paste the twelve rows into `DirectRanker.weights`. Each row has 26 inputs, a bias and an output weight. Use `-D DUCKING_SKIP_DIRECT` to disable just this neural pass. The separate boundary rule still runs.
+
 ## Endpoint ranking
 
 Use `train.tsv` from the public training instructions and the CC0 `english.txt` prepared below. Use the checkout's word lists and earlier models. The feature extractor ranks the candidates with the endpoint model disabled. It includes close calls where the correct spelling is in the first four, before personal preferences or repeated-letter adjustments. Each group has one target and three competing candidates. The training target is never passed into the predictor.

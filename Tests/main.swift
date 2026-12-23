@@ -571,6 +571,22 @@ do {
             return Point(7.5+(end-7.5)*t,0.5+t)
         }
     }
+    // Same motion, different sentence. Both choices stay in reach.
+    for (cue,preferred,other) in [("yeah","ig","if"),("what","if","ig"),("even","if","ig")] {
+        let guesses = expanded.swipe(diagonal(4.5),after:cue,phrasePrefix:[cue])
+        expect(guesses.first == preferred && guesses.contains(other),"boundary after \(cue): \(guesses)")
+    }
+    expect(expanded.swipe(diagonal(5),after:"what",phrasePrefix:["what"]).first == "ig","clean ig beats a conditional cue")
+    expect(expanded.swipe(diagonal(4),after:"yeah",phrasePrefix:["yeah"]).first == "if","clean if beats shorthand")
+    // Different thumb offsets, both ending beyond the intended key.
+    let driftG = [Point(8.02276,0.86366),Point(7.87199,0.94874),Point(7.78724,0.92972),
+                  Point(7.58455,1.04312),Point(6.92305,1.25813),Point(5.83412,1.63987),
+                  Point(5.12904,1.81601),Point(4.86507,1.89960),Point(4.80684,2.01243),Point(4.66695,2.04061)]
+    let driftF = [Point(7.77926,0.72942),Point(7.74389,0.74505),Point(7.68276,0.67750),
+                  Point(7.31292,0.78109),Point(6.36948,0.99922),Point(4.59582,1.33214),
+                  Point(3.58304,1.50809),Point(3.40569,1.56325),Point(3.40657,1.56338)]
+    expect(expanded.swipe(driftG).first == "ig","offset ig over of")
+    expect(expanded.swipe(driftF).first == "if","overshot if over I'd")
     let path = diagonal(4.38)
     let similar = diagonal(4.44)
     let learner = fresh()

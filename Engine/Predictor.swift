@@ -480,7 +480,7 @@ final class Predictor {
         return result
     }
 
-    #if DUCKING_TRAINING || DUCKING_TRAIN_JOINT || DUCKING_TRAIN_LIFT
+    #if DUCKING_TRAINING || DUCKING_TRAIN_JOINT || DUCKING_TRAIN_LIFT || DUCKING_TRAIN_DIRECT
     var trainingRow: ((String,[Double]) -> Void)?
     #endif
     func swipe(_ points: [Point], after previous: String = "", memory:EditMemory? = nil, preferCommon:Bool = true,
@@ -869,6 +869,66 @@ final class Predictor {
             }
             #endif
             #endif
+            #if !DUCKING_TRAINING && !DUCKING_TRAIN_JOINT && !DUCKING_TRAIN_LIFT && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_DIRECT
+            // A shared offset at both ends points to a shifted thumb.
+            // A late lift is more likely along the motion than across it.
+            if preferCommon, points.count >= 6, length < 6.8, deviation < 0.62, best.count >= 4 {
+                let order = best.indices.sorted { ordered(best[$0],best[$1]) }
+                let lead = order[0], floor = best[lead].score
+                if best[order[1]].score-floor < 2.6, best[lead].text.utf8.count <= 4,
+                   order.prefix(3).contains(where:{best[$0].text.utf8.count == 2}),
+                   !order.prefix(4).contains(where:personalMatches.contains) {
+                    func directFeatures(_ i:Int) -> DirectRanker.Input {
+                        let hit = best[i], word = hit.text
+                        let keys = Layout.path(word)
+                        let start = keys[0], end = keys[keys.count-1]
+                        let span = max(0.25,start.distance(end))
+                        let dx = (end.x-start.x)/span, dy = (end.y-start.y)/span
+                        let sx = a.x-start.x, sy = a.y-start.y
+                        let ex = b.x-end.x, ey = b.y-end.y
+                        let along = ex*dx + ey*dy, across = ey*dx - ex*dy
+                        let shift = Point(ex-0.35*sx,ey-0.35*sy)
+                        let forward = shift.x*dx + shift.y*dy
+                        let lateral = shift.y*dx - shift.x*dy
+                        let offset = a.distance(start)
+                        let early = points[points.count/6].distance(start)
+                        let late = points[points.count-1-points.count/6].distance(end)
+                        return DirectRanker.Input(values:[hit.score-floor, fits[i], hit.prior, spoken[word] ?? 0,
+                                context?[word] ?? 0, chat[word] ?? 0,
+                                hidden.flatMap { language?.lift(word,after:$0) } ?? 0,
+                                prev.isEmpty ? 0 : 1, Self.shorthand.contains(word) ? 1 : 0,
+                                Self.frequentMessages.contains(word) ? 1 : 0,
+                                Double(keys.count), Double(word.utf8.count), length, deviation,
+                                offset, b.distance(end), abs(along), abs(across), along,
+                                offset*offset, (forward-0.12)*(forward-0.12), lateral*lateral,
+                                early, late, length-span, directLifts.contains(i) ? 1 : 0],
+                                startError:offset,endError:b.distance(end))
+                    }
+                    #if DUCKING_TRAIN_DIRECT
+                    for i in order.prefix(4) { trainingRow?(best[i].text,directFeatures(i).values) }
+                    #else
+                    // Preserve a well-centered direct stroke and any evidence
+                    // for extra letters, including a repeated terminal key.
+                    let winner = best[lead].text
+                    if winner.utf8.count == 2 || winner.contains("'") {
+                        let base = directFeatures(lead)
+                        let original = winner.contains("'") ? winner.filter(\.isLetter) : winner
+                        if max(base.startError,base.endError) > 0.42 || winner.contains("'") {
+                            let score = DirectRanker.score(base.values)
+                            for i in order.dropFirst().prefix(3) where best[i].text.utf8.count == 2 &&
+                                best[i].score-floor < 1.65 {
+                                guard best[i].text != original else { continue }
+                                let input = directFeatures(i)
+                                guard input.startError < 0.9, input.endError < 1.15 else { continue }
+                                let boost = min(1.65,0.55*(DirectRanker.score(input.values)-score))
+                                if boost > best[i].score-floor { best[i].score -= boost }
+                            }
+                        }
+                    }
+                    #endif
+                }
+            }
+            #endif
         } else if !chat.isEmpty {
             // Distinct spellings like "of" and "off" trace the same keys.
             // Context can break that tie even with an exact gesture.
@@ -878,6 +938,21 @@ final class Predictor {
             }
         }
         best.sort(by:ordered)
+        // Resolve a boundary lift between a word and an everyday
+        // abbreviation. Keep clear hits and explicit phrase cues intact.
+        if preferCommon, !exact, points.count >= 6, straight > 0.5, length < 6,
+           let lead = best.first, lead.text.utf8.count == 2, personal[lead.text] == nil,
+           (chat[lead.text] ?? 0) < 0.6,
+           !(lead.text == "if" && Self.conditionalCues.contains(prev)),
+           let i = best.indices.dropFirst().prefix(2).first(where:{
+               let hit = best[$0]
+               return hit.score-lead.score < 1.2 && personal[hit.text] == nil &&
+                      Self.neighboringShortcut(hit.text,over:lead.text,from:a,to:b)
+           }) {
+            var chosen = best.remove(at:i)
+            chosen.score = lead.score - 0.12
+            best.insert(chosen,at:0)
+        }
         // Repeated letters don't add a turn. Give the grammatical reading
         // a narrow lead, preserving the original as a selectable alternative.
         if preferCommon, let lead = best.first, !prev.isEmpty, personal[lead.text] == nil,
@@ -938,6 +1013,22 @@ final class Predictor {
             personal[$0.text] ?? (known.contains($0.text) || Self.shorthand.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text)
         }
     }
+    private static func neighboringShortcut(_ word:String, over winner:String, from a:Point, to b:Point) -> Bool {
+        guard word.utf8.count == 2, word.first == winner.first,
+              frequentMessages.contains(word), shorthand.contains(word),
+              let start = Layout.centers[winner.first!], let end = Layout.centers[winner.last!],
+              let other = Layout.centers[word.last!], end.y == other.y, abs(other.x-end.x) == 1,
+              a.distance(start) < 0.72, b.distance(end) > 0.38, abs(end.y-b.y) < 0.6 else { return false }
+        // Account for a shared horizontal bias and slight overshoot.
+        let landing = b.x - 0.37*(a.x-start.x) - 0.1*(end.x-start.x)/max(1,end.distance(start))
+        return abs(landing-other.x) < abs(landing-end.x)
+    }
+
+    private static let conditionalCues:Set<String> = [
+        "what","only","even","as","but","wonder","wondering","know","see","ask","asked",
+        "check","tell","sure","especially","better","matter","matters","imagine","idk","lmk"
+    ]
+
     // Only choose between spellings that visit exactly the same keys.
     // Use local tense and particle cues. Abstain when both readings fit.
     private static func repeatedLetterForm(_ word:String, after prev:String, prefix:[String]) -> String? {
@@ -1457,6 +1548,40 @@ private enum GestureRanker {
         }
         values += [fixed/11,flexible/11,nearestKey/11,rhythm/11]
         return values
+    }
+}
+
+private enum DirectRanker {
+    struct Input {
+        let values:[Double]
+        let startError, endError:Double
+    }
+
+    // Generated by Training/direct.py. Each row holds the weights for
+    // one hidden unit followed by its bias and output coefficient.
+    private static let weights: [[Double]] = [
+        [0.4941289,0.2088002,-0.09915216,0.08457965,-0.5891124,-1.837988,-0.3106557,-0.5157159,0.3564377,-0.01166963,0.6831749,0.2161149,0.03955794,2.437594,1.235305,0.0217767,0.658038,0.7446184,-0.5264988,0.9303423,0.852079,2.072144,0.01168513,-0.698843,-0.5834729,1.225359,-4.528136,-0.8312895],
+        [0.1578686,0.04590066,-0.05089481,-0.09051872,-0.2888755,6.352078,-0.03505287,0.4852385,0.1116748,-0.422244,0.3284966,0.5543787,-0.0451014,0.5562036,-0.6795383,0.9085043,-1.745817,-2.294571,0.2584334,0.6456038,-0.3775319,-0.3976693,-0.6283385,1.019362,0.7807248,-0.294259,-1.601859,-0.8367147],
+        [-0.04166707,0.2260408,-0.1249631,-0.08502623,-0.3876749,-1.121217,0.04460849,0.1978022,0.7416124,-2.060314,0.6661577,0.907213,-0.2303826,-3.536238,-0.4951236,0.02534124,-1.029475,-0.3389799,0.1110188,0.06969814,0.8527803,0.403122,1.0711,0.2525662,-0.0563414,0.7604425,-2.386941,-1.193021],
+        [-0.1507928,0.1803099,0.04204345,0.3309751,-0.2384082,-0.4386702,0.0690181,0.7665478,1.123862,1.310747,-0.4652307,-0.7048527,0.06906329,-3.480962,0.4342401,-0.6195715,0.6157995,-0.658494,0.3969067,-0.9296094,0.08963355,-0.6619103,-0.9619248,0.7780696,-0.2745303,-0.08093141,2.69031,0.6037464],
+        [-0.05614015,0.01387408,-0.1223763,0.1670033,0.1510738,2.02277,0.1588924,1.434707,0.2241202,-0.9523881,-0.3044584,-0.7254713,0.2639924,-4.762692,0.1767475,0.009797674,-0.6731401,0.09341828,0.2421918,-1.147444,-0.5533814,-2.041673,0.4843018,-0.02291858,-0.6060612,1.501717,3.237348,0.7923303],
+        [-0.340501,-0.1083678,-0.1789786,-0.304044,0.2654363,-0.1740815,-0.0224165,-0.8946508,0.1083859,-1.681124,0.01991512,-0.3195536,-0.2750232,1.778373,0.3392866,0.2521563,0.1354438,1.616384,-0.09324329,-0.02863248,0.2686266,-0.6859867,-1.278779,-0.6537069,0.0155982,-0.3174992,5.292655,0.6555195],
+        [-0.2127859,-0.2289168,0.01782932,-0.01468771,0.02681993,0.5544533,0.2608968,-0.1394642,0.2978116,-0.09855056,-0.5439278,-0.367368,0.0474996,-0.05811578,-1.044875,0.8295666,0.1126717,-0.1862667,0.1011674,-1.714019,-1.355866,-0.1751702,-0.7400952,-0.8600769,0.5986616,-1.119175,5.498856,0.7251227],
+        [0.108475,0.2352458,-0.2227123,0.07029014,-0.3755619,6.442587,-0.3508044,-1.555981,0.925977,1.111802,0.5268938,-0.0695566,-0.2330317,0.3676922,-0.3141871,0.2858205,-2.222905,-0.1765082,0.5844215,1.026473,0.4622226,0.3555006,-0.8251832,1.839052,0.09258789,-0.8187107,0.8032872,-0.8601569],
+        [-0.2121243,-0.9363579,0.4418012,-0.1410695,0.1515141,3.589005,0.3643472,0.1837309,-1.08243,-0.2588156,0.8204449,1.396295,0.04962371,1.637821,-0.3058456,1.586858,-0.992413,1.560525,-0.511355,0.7504016,0.09798777,-2.104964,0.4251328,-0.8429515,-0.1114291,0.08569474,-7.996172,1.494187],
+        [-0.4843038,-0.2500211,0.124311,-0.06727653,0.10068,-1.507267,0.05420915,0.1578528,-1.413639,2.155162,-0.1415533,-0.4470088,-0.08489239,2.432363,-0.3107661,-0.1220646,-0.8832261,-0.401887,0.009534,-0.447342,-0.3535477,-0.6671063,0.9014827,-0.3144029,-0.03321529,0.1859542,3.412689,0.4789917],
+        [0.3618286,0.8800893,-0.07769223,0.0286667,-0.1087223,0.2054603,-0.1309433,-0.2798018,0.6100073,0.4736482,-1.176779,-1.401146,-0.2763246,-2.643564,-0.1223796,0.681347,-0.30382,1.00223,-0.4020779,-1.279448,-0.3970941,-1.925497,-1.223055e-05,0.1687968,-0.0374782,-0.4351828,7.903232,1.069735],
+        [-0.1364364,-0.8183806,0.05702001,0.1734072,0.2285847,-3.158654,-0.1121982,0.4490353,0.1525069,-1.603393,-0.3773112,-0.2801529,0.4232123,2.204343,0.05079427,0.029781,0.380801,-1.952714,-0.3553494,-0.6391169,-0.5536816,-0.9584954,0.799964,0.6509026,0.1526492,0.5736331,0.6728615,0.5494987],
+    ]
+
+    static func score(_ values:[Double]) -> Double {
+        var result = 0.0
+        for row in weights {
+            var sum = row[26]
+            for i in values.indices { sum += row[i]*values[i] }
+            result += max(0,sum)*row[27]
+        }
+        return result
     }
 }
 
