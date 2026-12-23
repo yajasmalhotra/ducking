@@ -1759,6 +1759,31 @@ expect(SwipeSensitivity.low.accepts(swipe,duration:0.29,midWord:false),"normal s
 expect(!SwipeSensitivity.off.accepts(swipe,duration:0.29,midWord:false),"disable swipe")
 expect(SwipeSensitivity.high.accepts(drift,duration:0.04,midWord:false),"legacy sensitivity")
 do {
+    // Same H and I, same 50 ms contact, different motion at lift.
+    let sweep = [0.0,0.08,0.32,0.68,0.92,1.0].map { Point(6+1.5*$0,1.5-$0) }
+    let slip = [0.0,0.02,0.04,0.10,0.40,1.0].map { Point(6+1.5*$0,1.5-$0) }
+    func fast(_ path:[Point], duration:Double = 0.05, mode:SwipeSensitivity = .balanced,
+              midWord:Bool = false, overlap:Bool = false) -> Bool {
+        var motion = SwipeMotion()
+        for i in 1..<(path.count-1) {
+            motion.observe(start:path[0],point:path[i],at:duration*Double(i)/Double(path.count-1))
+        }
+        return mode.accepts(path,duration:duration,midWord:midWord,rollover:overlap,
+                            movingFor:motion.movingTime(until:duration))
+    }
+    expect(fast(sweep),"braking at I can complete a fast swipe")
+    expect(expanded.swipe(sweep,after:"say",phrasePrefix:["say"]).first == "hi","fast H to I after say")
+    expect(!fast(slip),"release slip from H stays a tap")
+    let late = [Point(6.25,1.37),Point(6.19,1.34),Point(6.27,1.40),Point(6.41,1.31),
+                Point(6.80,1.14),Point(7.30,0.84),Point(7.80,0.39)]
+    expect(!fast(late,duration:0.106),"reject a late accelerating slip even if it crosses a full key")
+    expect(!fast(sweep,midWord:true) && !fast(sweep,overlap:true),"protect typing and overlapping taps")
+    expect(!fast(sweep,duration:0.039),"respect the minimum fast swipe duration")
+    expect(!SwipeSensitivity.balanced.accepts(sweep,duration:0.05,midWord:false),"require observed motion")
+    expect(!fast(sweep,mode:.low) && !fast(sweep,mode:.off),"fast override only in Balanced")
+    expect(fast(slip,mode:.high),"preserve High sensitivity")
+}
+do {
     // Use the same total press duration and geometry for a tap that
     // slipped at lift and a deliberate drag. Only the sample times vary.
     let points = (0...8).map { Point(1.5+Double($0)/8,0.5) }

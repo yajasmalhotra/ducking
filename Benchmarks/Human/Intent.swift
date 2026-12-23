@@ -30,7 +30,14 @@ import Foundation
                 }
                 path.append(point)
             }
-            #if DUCKING_TRAIN_ACTIVATION
+            #if DUCKING_TRAIN_FAST
+            let moving = motion.movingTime(until:duration)
+            if path.count >= 4, duration > 0, moving > 0,
+               let a = path.first, let b = path.last, a.distance(b) >= 0.50 {
+                let values = SwipeIntent.fastFeatures(path,duration:duration,moving:moving)
+                print(kind,values.map { String($0) }.joined(separator:" "))
+            }
+            #elseif DUCKING_TRAIN_ACTIVATION
             let moving = motion.movingTime(until:duration)
             if path.count >= 4, duration >= 0.055, moving >= 0.025,
                let first = path.first, path.allSatisfy({ first.distance($0) < 1.8 }),

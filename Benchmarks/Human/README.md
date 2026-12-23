@@ -848,3 +848,40 @@ done
 The new motion generator fixes 64 phrases across four groups. Each target has 64 attempts per seed. Half add a short pause. Both seeds share prompts. Compare exact lowercase words, keeping rejected strokes as misses. Use the gesture rows for transcription accuracy. Single-letter prompts are separate activation controls. The second pair of public ranges was first used after the fragment check was added. The prior public samples and the first new pair informed development.
 
 For timing, filter `dev-motion.tsv` to the first 4,000 rows with field six equal to `gesture`. Run the same two executables with `--cold` and no `--rows`, from their own resource directories, under `/usr/bin/time -l`. The activation counts for “hi” and “ig” use the same paths filtered by the first field and the `Intent.swift` harness with `--rows`.
+
+## Fast sweeps and slipping taps
+
+Build 39 adds an eight-unit classifier for fast contacts on Balanced. The training generator pairs endpoints and duration, varying speed, sampling, curvature and pauses. It never sees keyboard labels or the evaluation traces. Swift computes the same features as the extension after discarding sub-point movement. From the repo root, use an absolute temporary directory and Python with NumPy.
+
+```sh
+d=$(mktemp -d)
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+swiftc -O -D DUCKING_TRAIN_FAST Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/features"
+python3 Training/fast.py --simulate | "$d/features" | python3 Training/fast.py > "$d/weights.swift"
+grep -A10 'private static let fastBias' Engine/Personal.swift | diff - "$d/weights.swift"
+```
+
+The evaluation generator chooses 16 two-letter words and their contexts before generating motion. Each of 200 attempts per word is paired with a tap that slips to the same endpoint in the same time. The extra `--still` run removes early jitter from the tap. Its positive examples are duplicates. Split each input by endpoint distance in key units to separate long slips. For example, use this before replaying the last seed.
+
+```sh
+mkdir -p "$d/base"
+git archive 241c3a7 Engine | tar -x -C "$d/base"
+swiftc -O "$d"/base/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/prior"
+swiftc -O Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/current"
+python3 Benchmarks/Human/fast.py --seed 805393 > "$d/last.tsv"
+python3 Benchmarks/Human/fast.py --seed 805393 --still > "$d/still.tsv"
+for set in last still; do
+    awk -F '\t' -v d="$d/$set" '{
+        n=split($4,p," ")
+        dist=sqrt((p[1]-p[n-1])^2+(p[2]-p[n])^2)
+        print > (d (dist < 1.8 ? "-near" : "-far") ".tsv")
+    }' "$d/$set.tsv"
+done
+python3 Benchmarks/Human/sequence.py --seed 3098117 > "$d/mixed.tsv"
+for set in last-near last-far still-near still-far mixed; do
+    (cd "$d/base" && "$d/prior" --top-three < "$d/$set.tsv")
+    "$d/current" --top-three < "$d/$set.tsv"
+done
+```
+
+For development use the default fast seed and the two sequence seeds above. For the public comparison use `awk -F '\t' '$3 >= 0.040 && $3 <= 0.115'` on the dev-motion, test-motion, sample and unseen files from the previous section. Run both binaries on each filtered file. With `--rows`, compare target and guess in columns two and four for word gestures. Count accepted releases in column three as errors. For timing, compile both versions with `ActivationTiming.swift` in place of `Intent.swift` and feed each the entire last.tsv file without splitting.

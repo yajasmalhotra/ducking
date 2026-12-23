@@ -1,5 +1,26 @@
 # Ducking keyboard benchmarks
 
+## Build 39 · Fast short swipes
+
+Balanced can recognize an intentional 40–115 ms swipe from motion at takeoff and lift. An eight-unit model scores 15 measurements at lift. Training used 37,002 eligible synthetic contacts. A strong score can recover a swipe that previously fell below the duration cutoff. A low score needs supporting evidence of a late start or abrupt finish to reject a swipe. Uncertain cases follow the previous rules. The override skips overlapping thumbs and in-word gestures. Off, Low and High are unchanged.
+
+[Replay instructions](Human/README.md#fast-sweeps-and-slipping-taps) cover two separate synthetic generators and the public data. We compared the same input against 241c3a7, counting rejected swipes as misses. In the paired test each target and cue is fixed before synthesis. Each slip has the same endpoints and duration as a deliberate swipe. A smaller number of false swipes is better.
+
+| Matched motion | Pairs | First correct, 38 → 39 | Slips treated as swipes, 38 → 39 | Same slips without early jitter, 38 → 39 |
+| --- | ---: | ---: | ---: | ---: |
+| Development, under 1.8 key units | 988 | 472 → 749 | 60 → 39 | 92 → 76 |
+| New seed, under 1.8 key units | 992 | 490 → 771 | 71 → 54 | 95 → 83 |
+| Development, longer | 2,212 | 1,605 → 2,007 | 1,098 → 402 | 1,052 → 727 |
+| New seed, longer | 2,208 | 1,640 → 2,009 | 1,146 → 431 | 1,107 → 756 |
+
+The long slips deliberately cover multiple keys and remain difficult, especially with no events while stationary. The motion distributions are artificial. The new seed changes the gestures but reuses the same 16 prompts. These rates cannot estimate how often a person's taps become swipes.
+
+On the broader fast and hesitant simulation, first choices rose from 3,681 to 3,709 and 3,687 to 3,717 on the two development seeds and from 3,692 to 3,710 on a third seed, each out of 4,096. Across the three, “hi” rose from 169 to 179 of 192 and “ig” from 163 to 169 of 192. “Subagent” and “subagents” each stayed at 192 of 192. On the separate intent check, false releases dropped from 17 to 15 per 1,000.
+
+The change on recorded gestures was smaller. Among 40–115 ms word gestures in the reused public FUTO development and test splits, first choices went from 144 to 145 of 190 and 123 to 126 of 182. All four gains were “as”. No previously correct word was lost. One of 819 single-letter prompts triggered a swipe in each build. The two additional public samples stayed at 10/31 and 18/46. A single-letter prompt does not guarantee tap intent.
+
+Two optimized runs per build on the Mac in 38/39/39/38 order gave median motion decision times of 142 and 151 ns for Build 38 and 252 and 267 ns for 39. This covers motion tracking and activation on all 6,400 unfiltered contacts from the new paired seed. It excludes word decoding, display and haptics. The signed iPhone build, Mac preview, simulator build, regression suite and independent simulator host passed. Physical iPhone input remains untested for this build.
+
 ## Build 38 · Reading key sequences
 
 For a swipe with turns and an uncertain first choice, Ducking now asks which sequence of keys best explains the movement. The new model learns from whole words without a timestamp for each intended key. It trained on 54,170 public and simulated gestures. A second model trained on 20,126 comparisons combines this reading with nearby words and the existing scores. Together the weights add 26,023 bytes. [Training and replay instructions](Human/README.md#reading-key-sequences)
