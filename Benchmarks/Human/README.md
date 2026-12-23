@@ -750,3 +750,33 @@ for set in dev-motion test-motion regions unseen; do
     done
 done
 ```
+
+## Near-edge taps and the following word
+
+Use Python with NumPy, the English CC0 rows from the word-context section and the public motion inputs from the intent section. The recorded inputs supply text only. Each paired trial moves one simulated touch toward a plausible adjacent key. The editor receives the literal key and location. Scoring uses the intended text separately.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1 MACOSX_DEPLOYMENT_TARGET=26.0
+swiftc -O Engine/*.swift Training/TapFeatures.swift -o "$d/tap-features"
+python3 Training/tap_context.py --sentences "$d/english.txt" | "$d/tap-features" > "$d/tap.matrix"
+python3 Training/tap_context.py --features "$d/tap.matrix" --output "$d/check-tap.txt"
+cmp "$d/check-tap.txt" Engine/context.txt
+
+mkdir -p "$d/build36"
+git archive ec01dc4 Engine Shared | tar -x -C "$d/build36"
+swiftc -O "$d"/build36/Engine/*.swift "$d"/build36/Shared/Typing.swift "$d"/build36/Shared/Transfer.swift Benchmarks/Human/TapPairs.swift -o "$d/tap-before"
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/TapPairs.swift -o "$d/tap-current"
+python3 Benchmarks/Human/tap_pairs.py > "$d/tap-picked.tsv"
+for split in dev test; do
+    python3 Benchmarks/Human/mixed.py --recorded "$d/$split-motion.tsv" > "$d/mixed-$split.tsv"
+    python3 Benchmarks/Human/tap_pairs.py --recorded "$d/mixed-$split.tsv" > "$d/tap-$split.tsv"
+done
+for split in picked dev test; do
+    for build in before current; do
+        "$d/tap-$build" < "$d/tap-$split.tsv"
+        "$d/tap-$build" --center < "$d/tap-$split.tsv"
+    done
+done
+```
+
+Run both from the Build 37 root. Build 36 ignores the additional context field. Use `--rows` for literal text and suggestion labels. The last line reports timing and varies by run. “Early” scores the complete second word before Space. “Partial” counts any earlier phrase offer while entering that word. “After” scores the offer following Space. The replay accepts matching offers when the text is still literal and checks the resulting text and availability of Undo. A separate editor test performs Undo.

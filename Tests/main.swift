@@ -15,6 +15,23 @@ for (s,w) in [("teh","the"),("hellp","hello"),("wrold","world"),("thnaks","thank
 check("morning",p.suggest("mor",after:"good"))
 check("you",p.suggest("",after:"thank"))
 precondition(p.swipe([]).isEmpty && p.suggest(String(repeating:"a",count:100)).isEmpty)
+// Compare both cutoffs with full alignment, including repeats and swaps.
+do {
+    var samples = [[Character]()]
+    for length in 1...5 {
+        samples += samples.filter { $0.count == length-1 }.flatMap { letters in
+            Array("abc").map { letters + [$0] }
+        }
+    }
+    for a in samples {
+        for b in samples {
+            let d = Predictor.distance(a,b)
+            for limit in 1...2 {
+                precondition(Predictor.tapDistance(a,b,limit:limit) == min(d,limit+1))
+            }
+        }
+    }
+}
 let start = Date()
 for _ in 0..<100 { _ = p.suggest("hellp") }
 print("Mean ms per suggestion:",-start.timeIntervalSinceNow*10)
@@ -590,6 +607,86 @@ func fresh() -> Typing {
     let until = Date().addingTimeInterval(5)
     while t.options.isEmpty && Date() < until { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
     return t
+}
+// A real word can be a boundary miss. Preserve the literal text until the
+// user accepts a suggestion, and never edit a word supplied by the host.
+do {
+    let editor = fresh()
+    let nearT = Point(3.94,0.5)
+    func start(_ phrase:String = "we are ", edge:Bool = true) {
+        editor.endSession()
+        editor.resetTouchLearning()
+        text = ""
+        editor.refresh(external:true)
+        for c in phrase {
+            let p = c == "r" && edge ? nearT : Layout.centers[c]
+            editor.tap(String(c),at:p,fixedTarget:true)
+        }
+    }
+    func finish(_ suffix:String = "dinner") {
+        for c in suffix { editor.tap(String(c)) }
+    }
+    start()
+    finish()
+    expect(text == "we are dinner" && editor.options.first == "ate dinner","offer a touch-aware phrase")
+    expect(editor.displayedOptions.first == "dinner","preserve literal while offering a phrase")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner " && editor.undoLast() && text == "we are dinner","undo before Space")
+    start()
+    finish("dinner ")
+    expect(!editor.displayedOptions.contains("ate dinner"),"remember a refused tap repair")
+    editor.resetPreferences()
+    start()
+    finish("dinner!")
+    expect(editor.options.first == "ate dinner","offer after punctuation")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner!" && editor.undoLast() && text == "we are dinner!","preserve punctuation")
+    editor.resetPreferences()
+    start(edge:false)
+    finish()
+    expect(!editor.displayedOptions.contains("ate dinner"),"trust a centered R tap")
+    start()
+    finish("ready ")
+    expect(text == "we are ready " && !editor.options.contains("ate ready"),"respect a plausible original")
+    start()
+    editor.swipe(Predictor.sample(Layout.path("dinner")),fallback:"d")
+    expect(text == "we are dinner " && editor.options.first == "ate dinner","resolve taps followed by a swipe")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner " && editor.undoLast() && text == "we are dinner ","undo after swipe")
+    editor.resetPreferences()
+    start()
+    finish()
+    text = "another app"
+    editor.choose("ate dinner")
+    expect(text == "another app","reject stale tap repair")
+    start()
+    editor.endSession()
+    editor.refresh(external:true)
+    finish()
+    expect(!editor.options.contains("ate dinner"),"discard tap evidence between fields")
+    start()
+    editor.canReplace = { false }
+    finish()
+    expect(!editor.options.contains("ate dinner"),"never offer across a selection")
+    editor.canReplace = { true }
+    editor.field = .credential
+    start()
+    finish()
+    expect(!editor.options.contains("ate dinner"),"ignore credential fields")
+    editor.field = .normal
+    var settings = Preferences()
+    settings.add("are")
+    editor.apply(settings)
+    start()
+    finish()
+    expect(!editor.options.contains("ate dinner"),"honor a personal word")
+    editor.apply(Preferences())
+    editor.resetPreferences()
+    for value in ["ARE","ig","idk","finna","API"] {
+        let points = Layout.path(value.lowercased()).map { TouchProfile.Tap(point:Point($0.x+0.47,$0.y),fast:true) }
+        expect(expanded.neighboringTaps(value,left:"",taps:points,profile:TouchProfile()) == nil,
+               "respect intentional spelling "+value)
+    }
 }
 do {
     let editor = fresh()

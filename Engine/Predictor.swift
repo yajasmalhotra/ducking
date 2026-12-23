@@ -121,6 +121,8 @@ final class Predictor {
         let prior: Double
     }
     private var words = [Word]()
+    private var starting = [Character:[Int32]]()
+    private var ending = [Character:[Int32]]()
     private var language: SwipeLanguage?
     // These are intentional spellings, including short informal words.
     // The same policy applies before touch remapping, in phrase search,
@@ -328,6 +330,12 @@ final class Predictor {
         for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
             words.append(Word(text:term,letters:Array(term),prior:log(12.0)))
         }
+        for (i,word) in words.enumerated() {
+            if let first = word.letters.first, let last = word.letters.last {
+                starting[first,default:[]].append(Int32(i))
+                ending[last,default:[]].append(Int32(i))
+            }
+        }
         // Keep general frequency ranks and technical vocabulary strictly
         // in the swipe index. They must not whitelist a tapped misspelling.
         var general = [String:Double]()
@@ -379,13 +387,30 @@ final class Predictor {
             return Point(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
         }
     }
-    private func rank(_ previous: String, _ cost: (Word)->Double?) -> [String] {
+    // Prefix completions and corrections must share at least one endpoint.
+    // Merge in vocabulary order so tied scores keep the same winner.
+    private func tapWords(_ chars:[Character], _ visit:(Word)->Void) {
+        guard let first = chars.first, let last = chars.last else {
+            words.forEach(visit)
+            return
+        }
+        let a = starting[first] ?? [], b = chars.count > 1 ? ending[last] ?? [] : []
+        var i = 0, j = 0
+        while i < a.count || j < b.count {
+            let x = i < a.count ? a[i] : Int32.max
+            let y = j < b.count ? b[j] : Int32.max
+            visit(words[Int(min(x,y))])
+            if x <= y { i += 1 }
+            if y <= x { j += 1 }
+        }
+    }
+    private func rank(_ previous: String, chars:[Character], _ cost: (Word)->Double?) -> [String] {
         let context = pairs[previous.lowercased()]
         var best = [(String,Double)]()
-        for word in words {
-            guard let distance = cost(word) else { continue }
+        tapWords(chars) { word in
+            guard let distance = cost(word) else { return }
             let score = distance - word.prior*0.065 - (context?[word.text] ?? 0)*0.19
-            if best.count == 3 && best[2].1 <= score { continue }
+            if best.count == 3 && best[2].1 <= score { return }
             best.append((word.text,score))
             best.sort { $0.1 < $1.1 }
             if best.count > 3 { best.removeLast() }
@@ -2203,14 +2228,14 @@ final class Predictor {
             return canonical == input ? [input] : [input,canonical]
         }
         let exact = recognizes(s)
-        var suggestions = rank(previous) { word in
+        var suggestions = rank(previous,chars:chars) { word in
             if s.isEmpty { return 0 }
             if word.text == s { return -2 }
             if word.text.hasPrefix(s) { return 0.17*Double(word.letters.count-chars.count) }
             guard chars.count >= 2, abs(chars.count-word.letters.count)<=2 else { return nil }
-            if chars.first != word.letters.first && chars.last != word.letters.last { return nil }
-            let edits = Self.distance(chars,word.letters)
-            guard edits <= (chars.count >= 5 ? 2 : 1) else { return nil }
+            let limit = chars.count >= 5 ? 2 : 1
+            let edits = Self.tapDistance(chars,word.letters,limit:limit)
+            guard edits <= limit else { return nil }
             let nearby = edits == 1 && chars.count == word.letters.count && zip(chars,word.letters).allSatisfy { a,b in
                 guard let x = Layout.centers[a], let y = Layout.centers[b] else { return a == b }
                 return x.distance(y) < 1.3
@@ -2230,6 +2255,25 @@ final class Predictor {
         }
         return Array(suggestions.prefix(3))
     }
+    // Only one or two edits are eligible during typing. Walk matching runs
+    // and branch only at mismatches, without allocating a DP row per letter.
+    static func tapDistance(_ a:[Character], _ b:[Character], limit:Int) -> Int {
+        func search(_ x:Int, _ y:Int, _ left:Int) -> Int {
+            if abs((a.count-x)-(b.count-y)) > left { return left+1 }
+            var i = x, j = y
+            while i < a.count && j < b.count && a[i] == b[j] { i += 1; j += 1 }
+            if i == a.count || j == b.count { return (a.count-i)+(b.count-j) }
+            guard left > 0 else { return 1 }
+            var best = search(i+1,j+1,left-1)
+            if best > 0 && i+1 < a.count && j+1 < b.count && a[i] == b[j+1] && a[i+1] == b[j] {
+                best = min(best,search(i+2,j+2,left-1))
+            }
+            if best > 0 { best = min(best,search(i+1,j,left-1),search(i,j+1,left-1)) }
+            return 1+best
+        }
+        return search(0,0,limit)
+    }
+
     // Optimal string alignment distance, including adjacent transpositions.
     static func distance(_ a: [Character], _ b: [Character]) -> Int {
         var prev = Array(0...b.count), older = prev
@@ -2350,6 +2394,133 @@ extension Predictor {
         if w.count >= 5, w.hasSuffix("in"), recognized[w+"g"] != nil || known.contains(w+"g") { return true }
         return known.contains(w) || recognized[w] != nil || terms[w] != nil
     }
+    // The following word can resolve e.g. "we are dinner" when R was
+    // touched on its T edge. Keep spellings and distances for one word
+    // only. The editor never applies this repair without a selection.
+    struct TapReading {
+        let original, left:String
+        let alternatives:[(word:String, gap:Double)]
+    }
+    private func ordinaryTapWord(_ word:String) -> Bool {
+        guard let term = terms[word] else { return true }
+        return word == term && known.contains(word)
+    }
+
+    func neighboringTaps(_ input:String, left:String, taps:[TouchProfile.Tap],
+                         profile:TouchProfile) -> TapReading? {
+        let word = input.lowercased()
+        guard language?.tapContext != nil, (3...9).contains(taps.count),
+              word.utf8.count == taps.count, recognizes(word), personal[word] == nil,
+              !Self.protectedCase(input), !Self.shorthand.contains(word),
+              input == word || left.isEmpty, ordinaryTapWord(word),
+              word.utf8.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        var chars = Array(word)
+        var alternatives = [(word:String,gap:Double)]()
+        for (i,tap) in taps.enumerated() {
+            let c = chars[i]
+            guard let base = Layout.centers[c], base.distance(tap.point) >= 0.32,
+                  let home = profile.center(c,fast:tap.fast,origin:tap.origin) else { continue }
+            let distance = home.distance(tap.point)
+            for (key,point) in Layout.centers where key != c && base.distance(point) <= 1.13 {
+                guard point.distance(tap.point) <= 0.83,
+                      let other = profile.center(key,fast:tap.fast,origin:tap.origin) else { continue }
+                let gap = other.distance(tap.point)-distance
+                guard gap <= 0.32 else { continue }
+                chars[i] = key
+                let candidate = String(chars)
+                chars[i] = c
+                guard common.contains(candidate), personal[candidate] == nil,
+                      !Self.shorthand.contains(candidate), ordinaryTapWord(candidate),
+                      !Self.deliberateOnly.contains(candidate) else { continue }
+                alternatives.append((candidate,gap))
+            }
+        }
+        guard !alternatives.isEmpty, alternatives.count <= 4 else { return nil }
+        return TapReading(original:input,left:left.lowercased(),alternatives:alternatives)
+    }
+
+    func reconsiderTap(_ reading:TapReading, next:String, partial:Bool) -> String? {
+        let raw = reading.original.lowercased(), right = next.lowercased()
+        guard let network = language?.tapContext, next == right, recognizes(right),
+              ((partial ? 4 : 2)...14).contains(right.utf8.count), personal[right] == nil,
+              !Self.shorthand.contains(right), !Self.protectedCase(next) else { return nil }
+        var choice:String?, best = -Double.infinity, runner = best
+        for (word,gap) in reading.alternatives {
+            let evidence = tapEvidence(raw,alternative:word,left:reading.left,right:right)
+            // Seeing the right neighbor can reverse a very strong prior on
+            // the left, for example after "we are" followed by "dinner".
+            let strong = evidence.middle.proposed > 1.5 && evidence.middle.gain > 4.5 &&
+                         evidence.change.gain > 3.5
+            let suffix = evidence.after.gain >= 1.5 || evidence.change.gain >= 2 ||
+                         (evidence.next.proposed > 0 && evidence.next.gain >= 2)
+            let prefix = evidence.before.gain >= 1.5 || evidence.prior.gain >= 1.5 ||
+                         (evidence.previous.proposed > 0 && evidence.previous.gain >= 1.5)
+            // Avoid flashing a change for a prefix that is itself a word.
+            if partial && !suffix { continue }
+            guard strong || prefix || suffix else { continue }
+            if !strong {
+                if evidence.after.literal > 3 && evidence.next.gain <= 0 { continue }
+                if !prefix && evidence.after.gain <= 0 && evidence.middle.gain < 1.5 { continue }
+            }
+            let score = network.score(evidence.features)
+            let value = max(strong ? 5.0 : -Double.infinity,score)-max(0,gap)*2
+            if value > best {
+                runner = best
+                best = value
+                choice = word
+            } else { runner = max(runner,value) }
+        }
+        guard let choice, best >= (partial ? 3.8 : 3.25), best-runner >= 0.75 else { return nil }
+        return reading.original.first?.isUppercase == true ? choice.capitalized : choice
+    }
+
+    struct TapComparison {
+        struct Pair {
+            let literal, proposed:Double
+            var gain:Double { proposed-literal }
+            init(_ a:Double?,_ b:Double?) {
+                literal = max(-6,min(6,a ?? 0))
+                proposed = max(-6,min(6,b ?? 0))
+            }
+        }
+        let before, after, middle, prior, change, next, previous, frequency:Pair
+        var features:[Double] {
+            [before,after,middle,prior,change,next,previous,frequency].flatMap {
+                [$0.literal,$0.proposed,$0.gain]
+            }
+        }
+    }
+
+    // Compare two existing words after the following word arrives.
+    // Both readings see the same context.
+    func tapEvidence(_ word:String, alternative:String, left:String, right:String) -> TapComparison {
+        let net = language?.bridge
+        let both = net?.context(left:left,right:right)
+        let prior = net?.context(left:left)
+        func middle(_ w:String,_ state:[Float]?) -> Double? {
+            state.flatMap { net?.evidence(w,after:$0) }
+        }
+        let original = middle(word,both), other = middle(alternative,both)
+        let base = middle(word,prior), option = middle(alternative,prior)
+        // The general model covers more vocabulary than the bridge. It
+        // estimates which of the candidate words predicts this completion.
+        func follows(_ w:String) -> Double? {
+            guard let language, let state = language.encode(previous:w,prefix:left.isEmpty ? [w] : [left,w]) else { return nil }
+            return language.evidence(right,after:state)
+        }
+        let previous = language?.encode(previous:left,prefix:[left])
+        return TapComparison(
+            before:.init(pairs[left]?[word],pairs[left]?[alternative]),
+            after:.init(pairs[word]?[right],pairs[alternative]?[right]),
+            middle:.init(original,other),
+            prior:.init(base,option),
+            change:.init(original.map { $0-(base ?? 0) },other.map { $0-(option ?? 0) }),
+            next:.init(follows(word),follows(alternative)),
+            previous:.init(previous.flatMap { language?.evidence(word,after:$0) },
+                           previous.flatMap { language?.evidence(alternative,after:$0) }),
+            frequency:.init(spoken[word],spoken[alternative]))
+    }
+
     func correction(_ input: String, after previous: String, taps: [TouchProfile.Tap], profile: TouchProfile) -> String? {
         let s = input.lowercased(), chars = Array(s)
         guard (3...22).contains(chars.count), !Self.protectedCase(input), !recognizes(s),
@@ -2360,24 +2531,23 @@ extension Predictor {
         }
         let context = pairs[previous.lowercased()] ?? [:]
         var best = -Double.infinity, runner = best, result: String?
-        for word in words where abs(word.letters.count-chars.count) <= 1 {
+        tapWords(chars) { word in
             let w = word.letters
-            guard (chars.first == w.first || chars.last == w.last), known.contains(word.text),
-                  Self.distance(chars,w) == 1, w.count >= 2 else { continue }
+            guard w.count >= 2, Self.tapDistance(chars,w,limit:1) == 1, known.contains(word.text) else { return }
             let pair = context[word.text] ?? 0
             var score = word.prior*0.19 + min(pair,5)*0.44
             if chars.count == w.count {
                 let diff = chars.indices.filter { chars[$0] != w[$0] }
                 if diff.count == 2 { score += 1.55 }
                 else if let i = diff.first, let a = Layout.centers[chars[i]], let b = Layout.centers[w[i]] {
-                    guard a.distance(b) <= 1.35 else { continue }
+                    guard a.distance(b) <= 1.35 else { return }
                     score += 0.82
                     if taps.count == chars.count, let center = profile.center(w[i],fast:taps[i].fast,origin:taps[i].origin) {
                         score += max(-0.6,min(0.9,(0.87-center.distance(taps[i].point))*2))
                     }
-                } else { continue }
+                } else { return }
             } else {
-                guard chars.count >= 4 else { continue }
+                guard chars.count >= 4 else { return }
                 score += 0.55
             }
             if score > best {
@@ -2979,7 +3149,7 @@ private final class SwipeLanguage {
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
         let stroke: StrokeRecognizer.Parameters?
-        let recovery, phrasing, detail, preference, diagonal, initials: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -2991,7 +3161,7 @@ private final class SwipeLanguage {
 
     let bridge: SwipeLanguage?
     let recognizer: StrokeRecognizer?
-    let recovery, phrasing, detail, preference, diagonal, initials: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -3025,6 +3195,7 @@ private final class SwipeLanguage {
         preference = p.preference
         diagonal = p.diagonal
         initials = p.initials
+        tapContext = p.tapContext
         doubles = (p.doubles ?? [:]).filter { key, pair in
             key != pair.other && VisitRanker.path(key) == VisitRanker.path(pair.other)
         }

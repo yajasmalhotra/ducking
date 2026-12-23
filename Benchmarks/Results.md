@@ -1,5 +1,23 @@
 # Ducking keyboard benchmarks
 
+## Build 37 · Near-edge taps and the following word
+
+When an ambiguous tap makes a real word, Ducking can wait for the next word before suggesting a repair. For example, “we are dinner” can get an “ate dinner” suggestion if R landed near T. Acceptance is explicit and undoable. The extension uses the calibrated key centers and compares alternatives with a ten-unit neural model trained on 48,000 mirrored comparisons from Tatoeba CC0 English sentences. The extra context weights add 5,598 bytes. It retains tap alternatives for one word and skips touch calibration on uncertain samples.
+
+The [paired replay](Human/README.md#near-edge-taps-and-the-following-word) chose a phrase and an adjacent valid spelling before simulating taps. A single key landed 36% to 49.5% of the way toward the other key. Each miss has a matching correctly typed control near the same boundary. We used 16 offsets for each of 36 targeted phrases and one per eligible prompt pair from FUTO. All tap locations are synthetic. Both public splits and the targeted set informed development.
+
+| Prompt source | Misses | Intended offer before Space, 36 → 37 | Intended offer after Space, 36 → 37 | Wrong offer after Space on matching controls, 36 → 37 |
+| --- | ---: | ---: | ---: | ---: |
+| Targeted | 576 | 0 → 224 | 128 → 384 | 0 → 0 |
+| Public development | 1,270 | 0 → 152 | 70 → 461 | 3 → 3 |
+| Public test | 1,073 | 0 → 122 | 72 → 392 | 1 → 1 |
+
+Literal output before acceptance matched Build 36 on all 5,838 rows. The four wrong offers on public misses also remained. With centered taps all measured suggestions and text matched the baseline. On 16 targeted controls the new keyboard briefly offered a change while the following word was incomplete. No such preview remained after the word was finished on those controls. These are opportunities to fix errors with a tap. They do not measure how frequently people mistype or accept a suggestion.
+
+Tap search merges vocabulary entries by first and last letter in their original order, then stops alignment beyond the allowed one or two edits. Tests checked both limits against full optimal string alignment for 132,496 pairs over a three-letter alphabet. The optimization preserved every reported offer and text result in the near-edge replay.
+
+On this Mac, two optimized Swift runs per build in 36/37/37/36 order gave median editor tap times of 0.148–0.152 ms → 0.045–0.046 ms and p95 of 0.781–0.797 ms → 0.086–0.087 ms on the targeted set. Peak process footprint stayed between 20.6 and 20.8 MB. This excludes UIKit rendering, haptics and physical device latency. In a separate simulator host app the keyboard left “we are dinner” in the field until the tester tapped “ate dinner” in the suggestion bar.
+
 ## Build 36 · Short sweeps and release slips
 
 Balanced mode uses the timing of the first substantial movement, the distance traveled during the press and the approach to the last key. An eight-unit network compares 13 motion features at lift. It trained on 36,336 ambiguous contacts from 50,000 simulated examples. The keyboard keeps the coefficients locally. The new decision skips overlapping thumbs and unfinished tapped words.

@@ -80,6 +80,15 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(before,"go to far")
         point(216,634).tap() // Highlighted suggestion before Space
         check("go too far")
+        // Tap R near its T edge. "Are" is valid until the next word
+        // supplies evidence. The keyboard must wait for a choice.
+        for (x,y) in [(67.0,684.0),(111,684),(222,852),(46,740),(173,684),(111,684),
+                      (222,852),(133,740),(329,684),(307,797),(307,797),(111,684),(155,684)] {
+            point(x,y).tap()
+        }
+        XCTAssertEqual((field.value as? String ?? "").lowercased(),"we are dinner")
+        point(212,634).tap()
+        check("we ate dinner")
         // P → R runs through O. "Merge the" supplies the missing
         // context, and the inserted initialism must keep its casing.
         for (x,y) in [(350.0,797.0),(111,684),(155,684),(220,740),(111,684),(222,852),

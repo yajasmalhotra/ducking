@@ -86,6 +86,7 @@ final class Typing: ObservableObject {
         var left:String { prefix.last ?? "" }
         let authored:[String]?
     }
+    private var nearbyTap: Predictor.TapReading?
     private var swipeBeforeTaps: PreviousSwipe?
     private var strokeWinner: String?
     private var swipeMemoryKey: String?
@@ -233,6 +234,7 @@ final class Typing: ObservableObject {
         strokeWinner = nil
         swipeMemoryKey = nil
         swipePrefix = nil
+        nearbyTap = nil
         swipeBeforeTaps = nil
         swipeRetry = nil
     }
@@ -393,6 +395,7 @@ final class Typing: ObservableObject {
         var completedTaps = [String]()
         var splitOffer: String?
         var completedSwipe:PreviousSwipe?
+        var priorTap, nextTap:Predictor.TapReading?
         if value.count == 1 && value.first?.isLetter == true {
             if typed.count < 32 {
                 typed += value
@@ -423,8 +426,15 @@ final class Typing: ObservableObject {
                     if key != "\n" { history = recent+[typed] }
                     let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
                     if recognized {
-                        if key != "\n", typed == literalKeys { completedSwipe = swipeBeforeTaps }
-                        learn(typed)
+                        if key != "\n", typed == literalKeys, !field.literal {
+                            completedSwipe = swipeBeforeTaps
+                            priorTap = nearbyTap
+                            if key == " " && !capsLock {
+                                nextTap = model.neighboringTaps(typed,left:recent.last ?? "",taps:taps,profile:profile)
+                            }
+                        }
+                        // An ambiguous boundary hit is a poor calibration label.
+                        if nextTap == nil { learn(typed) }
                         learnRetypedSwipe(typed)
                     }
                     if let next = proposal(typed,previous:previous),
@@ -467,6 +477,12 @@ final class Typing: ObservableObject {
         }
         refresh()
         if !history.isEmpty { suggestPhrase(history,separator:value,split:splitOffer) }
+        if let nextTap, snapshot?.hasSuffix(nextTap.original+" ") == true { nearbyTap = nextTap }
+        if let priorTap, let word = history.last {
+            suggestTapRepair(priorTap,word:word,separator:value)
+        } else if let reading = nearbyTap, typed == literalKeys, !skipCorrection, typed.utf8.count >= 4 {
+            suggestTapRepair(reading,word:typed,separator:"")
+        }
         if let completedSwipe, let word = history.last {
             suggestAfterTaps(completedSwipe,word:word,separator:value)
         } else if let prior = swipeBeforeTaps, typed == literalKeys, !skipCorrection,
@@ -656,6 +672,19 @@ final class Typing: ObservableObject {
         options = [edit.label]+Array(options.prefix(2))
     }
 
+    private func suggestTapRepair(_ reading:Predictor.TapReading, word:String,
+                                  separator:String, swiped:Bool = false) {
+        guard phrase == nil, predictions, !field.literal, !capsLock,
+              let snapshot, canReplace() else { return }
+        let original = reading.original+" "+word
+        guard snapshot.hasSuffix(original+separator),
+              let better = model?.reconsiderTap(reading,next:word,partial:separator.isEmpty) else { return }
+        let label = better+" "+word
+        guard !memory.contains(original,label) else { return }
+        phrase = (label,original,separator,nil)
+        options = [label]+Array(swiped ? options.dropFirst().prefix(2) : options.prefix(2))
+    }
+
     func swipe(_ points: [Point], fallback: String) {
         lastSpace = -.infinity
         let text = context() ?? ""
@@ -665,6 +694,7 @@ final class Typing: ObservableObject {
         let prefix = predictions && !field.literal ? Self.swipeContext(text) : []
         let authored = authoredPrefix(text,context:prefix)
         let prior = previousSwipe(in:text)
+        let tapped = text == snapshot && typed.isEmpty ? nearbyTap : nil
         resetWord()
         let prev = prefix.last ?? ""
         let adjusted = predictions ? profile.normalizeSwipe(points) : points
@@ -707,6 +737,7 @@ final class Typing: ObservableObject {
         }
         options = candidates
         if let phrase { options[0] = phrase.label }
+        if let tapped { suggestTapRepair(tapped,word:candidates[0],separator:" ",swiped:true) }
     }
     // Repeated letters and punctuation can yield identical swipe paths.
     // A correction of an unrelated path should never redirect future swipes.
