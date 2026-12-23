@@ -206,6 +206,9 @@ final class Predictor {
         // Model-only builds lack the ranked resource. Keep the base model usable.
         if recognized.isEmpty { common = known }
         common.formUnion(Self.everyday)
+        // Everyday words omitted by the short subtitle-frequency cutoff.
+        common.formUnion(["oil","fed","ate","pot","tie","pie","pig","shy","spy","fox",
+                          "web","via","bay","aid","led","row","bud","rat","rip","sec"])
         // Supplemental entries can be swiped and suggested, but never
         // become automatic replacements solely because they are listed.
         for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
@@ -356,6 +359,9 @@ final class Predictor {
         turn off my alarm. turn on the tv. switch off your phone. get off the bus
         log in now. log out of the app. sign in with a passkey. sign up for the beta
         a cup of coffee. grab coffee with me. order some coffee. buy a coffee
+        olive oil. cooking oil. oil change. fed up. mountain dew. morning dew
+        apple pie. web browser. first aid. give me a sec. tie my shoes
+        that's odd. seems odd. left ear. right ear. ear buds
         i hope so. i guess so. is it ok. it is what it is. if you want
         idk if i can. ig we could. lmk if you need me. i got you. be right back
         text me when you get home. in a minute. in an hour. on my phone
@@ -592,10 +598,13 @@ final class Predictor {
             for stroke in candidates.prefix(count) {
                 let restricted = preferCommon && stroke.bonus == 0 && (personal.isEmpty || personal[stroke.text] == nil)
                 // Long paths with multiple turns can identify specialist
-                // words. Short gestures keep the conversational filter.
+                // words. A less common short word needs a strong phrase cue
+                // as well as close endpoints, as in “morning dew”.
                 let letters = stroke.text.utf8.count
-                let specific = restricted && letters >= 5 && length > 5 &&
-                    endpoints < (letters >= 7 ? 1.68 : 1.20)
+                let specific = restricted && (
+                    (letters >= 5 && length > 5 && endpoints < (letters >= 7 ? 1.68 : 1.20)) ||
+                    (letters == 3 && endpoints < 0.95 && (chat[stroke.text] ?? 0) >= 0.85)
+                )
                 if restricted {
                     if !hasHistory && !specific { continue }
                     // A rounded path can be much shorter than its template.
@@ -1049,19 +1058,24 @@ final class Predictor {
                 return "off"
             }
             if ["my","your"].contains(before) && ["lights","mic","camera","notifications"].contains(prev) { return "off" }
-        case "meet","met","feel","fell","lose","loose":
+        case "meet","met","feel","fell","lose","loose","feed","fed":
             let subject = ["i","we","you","they","he","she","it"].contains(prev)
             let auxiliary = subject ? before : prev
             if ["can","could","should","will","would","might","may","must","do","does","did",
                 "to","let's","gonna","wanna","don't","didn't","won't","can't"].contains(auxiliary) {
                 if word == "meet" || word == "met" { return "meet" }
                 if word == "feel" || word == "fell" { return "feel" }
+                if word == "feed" || word == "fed" { return "feed" }
                 return "lose"
             }
             if word == "meet" || word == "met" {
                 if ["have","has","had","never","already","just","finally","recently","first",
                     "we've","i've","they've","you've","haven't","hadn't","hasn't"].contains(auxiliary)
                     || (subject && ["where","how","when","time","since","before","after"].contains(before)) { return "met" }
+            } else if word == "feed" || word == "fed" {
+                if ["please","my","your","the","news"].contains(prev) { return "feed" }
+                if ["i'm","he's","she's","we're","are","was","were","am","been","being","had",
+                    "already","haven't","hasn't","i've","we've","they've","you've"].contains(prev) { return "fed" }
             } else if word == "loose" || word == "lose" {
                 if ["came","come","got","get","too","very","pretty","a","is","was","are","were"].contains(prev) { return "loose" }
                 if subject { return "lose" }

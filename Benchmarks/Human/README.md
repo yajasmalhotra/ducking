@@ -83,6 +83,21 @@ Use `--rows` on the binary for individual decisions. For each deliberate swipe t
 
 The synthetic generator draws 100 paths for each of 20 short words, plus 1,000 taps in each of six stress conditions. Slips concentrate motion in the final three samples. Releases spread it over the final 8–60 ms. Other controls simulate steady drift, rocking back onto a key, overlapping thumbs and sliding within an unfinished typed word. These are deliberately difficult movements and do not estimate the frequency of mistakes in everyday typing.
 
+The `turn` set adds 100 trials each of ten short words. It contracts the entire gesture around the midpoint of the first and last samples by a random factor from 0.70 to 1.0. The `phrase` set adds 40 trials each of twelve short phrases, supplying the prefix. These are targeted challenges. They include words used in the implementation and should not be interpreted as general-language performance.
+
+To compare Build 22 against Build 21 and isolate the decision to start a swipe, use the same generated files and the current Intent.swift runner. Build 21 has the movement tracker, so omit `LEGACY_MOTION`. Both versions use the same model resources on disk.
+
+```sh
+mkdir -p "$d/v21"
+git archive db2c7a3 Engine | tar -x -C "$d/v21"
+swiftc -O "$d"/v21/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/v21-replay"
+cp Engine/Personal.swift "$d/v21/Engine/Personal.swift"
+swiftc -O "$d"/v21/Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/motion"
+for decoder in v21-replay motion new; do
+    "$d/$decoder" < "$d/check-simulated.tsv"
+done
+```
+
 ### Independent iOS text field
 
 Use a disposable copy of a configured 440 × 956 point iPhone simulator in portrait with the software keyboard visible and Ducking selected. Install the app and extension first. Keep Balanced sensitivity and clear any personal learning on the test copy. The test opens a separate SwiftUI app with its own bundle ID and no access to Ducking’s model. It uses real key coordinates and timed drags. Check that the test ran without skips.

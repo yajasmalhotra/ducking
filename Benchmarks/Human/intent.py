@@ -6,11 +6,11 @@ import sys
 from contrast import keys, swipe
 
 
-def emit(word, duration, points, kind):
+def emit(word, duration, points, kind, prefix=""):
     n = len(points)
     xy = " ".join(f"{v:.5f}" for pair in points for v in pair)
     times = " ".join(f"{i*duration/(n-1):.5f}" for i in range(n))
-    print(word, "", duration, xy, times, kind, sep="\t")
+    print(word, prefix, duration, xy, times, kind, sep="\t")
 
 
 def controls(rng, kind):
@@ -62,6 +62,28 @@ def main(split):
             vals = list(map(float, line.split()))
             points = list(zip(vals[::2], vals[1::2]))
             emit(word, duration, points, "short")
+
+    # Three-key words with short legs, reversals or a return to the
+    # starting key. Contract the whole shape around its midpoint to model
+    # undershooting the corners as well as the final letter.
+    for index, word in enumerate("was saw red fed dew oil lip pop sad try".split()):
+        for j in range(100):
+            duration, line = swipe(word, seed+5900+index*181+j)
+            vals = list(map(float, line.split()))
+            center = [(vals[k]+vals[-2+k])/2 for k in range(2)]
+            scale = rng.uniform(.70, 1.0)
+            points = [(center[0]+scale*(x-center[0]),center[1]+scale*(y-center[1]))
+                      for x, y in zip(vals[::2], vals[1::2])]
+            emit(word, duration, points, "turn")
+
+    phrases = ["please feed", "can you feed", "i've fed", "already fed", "mountain dew",
+               "morning dew", "a few", "brand new", "cooking oil", "olive oil", "out of", "one of"]
+    for index, phrase in enumerate(phrases):
+        prefix, word = phrase.rsplit(" ",1)
+        for j in range(40):
+            duration, line = swipe(word, seed+8700+index*73+j)
+            vals = list(map(float, line.split()))
+            emit(word, duration, list(zip(vals[::2], vals[1::2])), "phrase", prefix)
 
 
 if __name__ == "__main__":

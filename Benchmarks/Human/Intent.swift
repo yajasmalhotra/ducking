@@ -35,7 +35,7 @@ import Foundation
             let ok = SwipeSensitivity.balanced.accepts(path,duration:duration,midWord:kind == "midword",
                 rollover:kind == "overlap",movingFor:motion.movingTime(until:duration))
             #endif
-            let isSwipe = kind == "gesture" || kind == "short"
+            let isSwipe = kind == "gesture" || kind == "short" || kind == "turn" || kind == "phrase"
             var guess = "_"
             if ok && isSwipe {
                 let prefix = f[1].split(separator:" ").map(String.init)

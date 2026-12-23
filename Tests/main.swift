@@ -243,6 +243,16 @@ expect(expanded.swipe(Layout.path("met"),after:"we",phrasePrefix:["can","we"]).f
 expect(expanded.swipe(Layout.path("meet"),after:"we",phrasePrefix:["when","we"]).first == "met","when we met")
 expect(expanded.swipe(Layout.path("of"),after:"turn").first == "off","turn off with no double trace")
 expect(expanded.swipe(Layout.path("of"),after:"out").first == "of","out of")
+for (phrase,stroke,expected) in [("can you","fed","feed"),("i've","feed","fed"),
+                                   ("please","fed","feed"),("already","feed","fed"),
+                                   ("mountain","dew","dew"),("morning","dew","dew"),
+                                   ("olive","oil","oil"),("out","of","of")] {
+    let cue = phrase.split(separator:" ").map(String.init)
+    let choices = expanded.swipe(Layout.path(stroke),after:cue.last!,phrasePrefix:cue)
+    expect(choices.first == expected,"short turn after \(phrase): \(choices)")
+}
+expect(expanded.swipe(Layout.path("oil")).first == "oil","common word oil")
+expect(!expanded.swipe(Layout.path("dew")).contains("dew"),"reserve uncommon short words for context")
 expect(expanded.swipe(Layout.path("met"),after:"we").contains("met"),"keep close alternative")
 // The finger can follow exactly the same path in each pair.
 for (context,shape,want) in [
@@ -1094,6 +1104,17 @@ do {
     expect(!SwipeSensitivity.balanced.accepts(partial,duration:0.125,midWord:true),"preserve typed prefix")
     let aside = (0...8).map { Point(1.5,0.2+Double($0)*0.08) }
     expect(!timed(aside,0),"small sideways drift on W stays a tap")
+    let turn = [Point(1.55,0.70),Point(1.47,0.75),Point(1.28,0.86),Point(1.06,1.12),
+                Point(0.98,1.21),Point(1.02,1.28),Point(1.25,1.34),Point(1.55,1.36),
+                Point(1.77,1.38),Point(1.85,1.38)]
+    expect(timed(turn,0),"compressed corner can finish near the starting key")
+    let reversal = [9.5,9.47,9.34,9.03,8.75,8.66,8.73,8.96,9.2,9.42,9.49].map { Point($0,0.5) }
+    expect(timed(reversal,0),"out and back P O P")
+    expect(expanded.swipe(reversal).first == "pop","decode a compact reversal")
+    expect(!timed(reversal.map { Point($0.x-5,$0.y) },0),"unrelated rocking stays a tap")
+    expect(!timed(reversal,0.16),"late slip does not become a reversal")
+    expect(!SwipeSensitivity.balanced.accepts(reversal,duration:0.2,midWord:false,rollover:true),
+           "overlap still protects a tap on P")
     let stationary = [Point(1.5,0.5),Point(1.55,0.5),Point(1.62,0.5),Point(2.37,0.5)]
     expect(!timed(stationary,0),"no substantial movement before lift")
     expect(!SwipeSensitivity.balanced.accepts(points,duration:0.2,midWord:false,rollover:true),

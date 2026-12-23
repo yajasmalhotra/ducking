@@ -1,5 +1,27 @@
 # Ducking keyboard benchmarks
 
+## Build 22 · Short turns and reversals
+
+A gesture can finish near its starting point after visiting several keys. Balanced sensitivity checks for a sustained corner and for short out-and-back paths such as “pop” and “lol”. Low, High and Off are unchanged in this build. The vocabulary adds 20 common three-letter words overlooked by the frequency cutoff, including “oil”, “fed” and “web”. A more unusual short word can enter the shortlist with a strong conversational cue and close endpoints. For example, “mountain” can bring in “dew”. The previous words can also distinguish “please feed” from “already fed” along the same key path.
+
+### What changed the result
+
+The middle column pairs the new gesture detector with Build 21’s predictor. The right column adds the vocabulary and context changes. Each column uses identical gestures. The new challenges deliberately cover the changes, so their gains do not estimate overall accuracy. [Replay instructions](Human/README.md#tap-and-swipe-intent)
+
+| Correct first choices on generated check gestures | Build 21 | Motion only | Build 22 |
+| --- | ---: | ---: | ---: |
+| Compact turns and reversals, 1,000 | 471 | 541 | 652 |
+| Short words with supplied prefix, 480 | 209 | 209 | 384 |
+| Earlier short words, 2,000 | 1,788 | 1,788 | 1,788 |
+
+On the compact set “pop” rose from 14 to 58 of 100 and “oil” from 0 to 81. Standalone “dew” still missed all 100 attempts. Supplying “mountain” or “morning” got 35 of 80 correct. None of the six negative control groups increased on check. One extra rocking motion was accepted in development. The broad multiword replay got 6,842 of 7,072 words right and 2,079 of 2,304 phrases, down five of each from Build 20. Short “we” gestures are still sometimes rejected. “Subagent” remained at 64 of 64, “hi” at 50 of 50 and the separate two-letter benchmark at 1,488 of 1,500.
+
+### Public input and integration
+
+With the iOS movement filter and elapsed times, development rose from 44,956 to 44,986 of 52,565. The public test replay went from 41,249 to 41,294 of 48,401. There were 54 gains and nine losses, including six “are” swipes that became “ate”. All four “was” gestures lost in Build 21 recovered. We inspected the earlier failures before adding the corner check, so this comparison is a regression check on a reused test set. Rejections fell from 123 to 116. Single-letter prompts treated as swipes stayed at 17 of 1,199.
+
+The regression suite, signed device and simulator builds, Mac preview verification and all ten independent app text checks passed. The independent app tests cover straight drags and taps. The new multi-leg paths were verified by replay and unit tests. No physical phone was attached.
+
 ## Build 21 · Taps and short swipes
 
 Balanced now uses the time between the first substantial move and lift, the size of the last jump, and ordered movement through the stroke. Short slides during thumb overlap stay taps. Partial strokes can qualify if they point toward a familiar pair such as W → E or O → K. The timing and overlap guards also apply to Low. High and Off retain the previous behavior. [Reproduction and independent app test](Human/README.md#tap-and-swipe-intent)

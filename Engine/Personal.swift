@@ -355,8 +355,10 @@ enum SwipeSensitivity: String, Codable, CaseIterable {
         if !low && !midWord && !rollover && duration >= 0.08 && path.count >= 6 {
             let distance = start.distance(end)
             let minimum = duration < 0.11 ? 0.82 : 0.56
-            // A short word can turn a corner and end near its start,
-            // e.g. W → A → S. Keep the excursion as evidence of intent.
+            // Compact turns can finish close to where they started.
+            // Look for a distinct corner or a return over a second key.
+            if duration >= 0.15, path.count >= 8, distance < 0.82,
+               Self.hasTurn(path,start,end,distance) { return true }
             if distance >= minimum && distance < 1.35 &&
                (distance >= 0.82 || Self.adjacentSweep(start,end) ||
                 (duration >= 0.15 && distance >= 0.65 && moving.contains { start.distance($0) >= 0.82 })) {
@@ -372,6 +374,42 @@ enum SwipeSensitivity: String, Codable, CaseIterable {
               start.distance(end) >= (low ? 0.95 : 0.82) else { return false }
         let halfway = Point((start.x+end.x)/2,(start.y+end.y)/2)
         return path.dropFirst().dropLast().contains { $0.distance(halfway) < 0.36 }
+    }
+
+    private static func hasTurn(_ path:[Point],_ a:Point,_ b:Point,_ distance:Double) -> Bool {
+        let dx = b.x-a.x, dy = b.y-a.y
+        // Ignore lift noise and a single errant sample. The corner should
+        // be away from both ends and well off the line joining them.
+        var support = 0
+        for p in path.dropFirst(2).dropLast(2) {
+            let cross = abs(dx*(p.y-a.y)-dy*(p.x-a.x))
+            if distance >= 0.55 && cross > 0.38*distance &&
+               p.distance(a) >= 0.57 && p.distance(b) >= 0.47 {
+                support += 1
+                if support >= 2 { return true }
+            } else { support = 0 }
+        }
+        // For an out-and-back stroke the chord can vanish entirely.
+        // Only accept a reversal that visits a plausible neighboring key.
+        guard distance < 0.68 else { return false }
+        for (start,turn) in reversals where a.distance(start) < 0.7 && b.distance(start) < 0.7 {
+            // A shifted thumb can miss the middle key on the same side
+            // as both endpoints. Move the expected turn partway with it.
+            let target = Point(turn.x+0.25*(a.x+b.x-2*start.x),turn.y+0.25*(a.y+b.y-2*start.y))
+            var count = 0
+            for p in path.dropFirst(2).dropLast(2) {
+                if target.distance(p) < 0.54 && a.distance(p) > 0.54 && b.distance(p) > 0.5 {
+                    count += 1
+                    if count >= 2 { return true }
+                } else { count = 0 }
+            }
+        }
+        return false
+    }
+
+    private static let reversals: [(Point,Point)] = ["pop","lol","dad"].map { word in
+        let keys = Layout.path(word)
+        return (keys[0],keys[1])
     }
 
     // Only very short drags need a language prior. Longer gestures still
