@@ -1,5 +1,30 @@
 # Ducking keyboard benchmarks
 
+## Build 24 · Learning where you turn
+
+Selecting a two-word swipe repair now teaches the earlier gesture with its original prefix. Undo withdraws the observation. For competing words with matching endpoints, the keyboard measures the part of a rounded path that distinguishes the two spellings. It requires at least two corrections and three confirmations with separated averages before widening the match beyond earlier gesture examples.
+
+### Does it work through the typing code?
+
+The [phrase replay](Human/README.md#learning-from-two-word-repairs-and-contrasting-swipes) taps a prefix, swipes two generated words, then accepts up to three matching meal repairs for each of “we”, “they” and “you”. It follows those attempts with 16 contrasting phrases per prefix. New motions test both readings. Each number below counts **both** words correct on first entry. No subsequent repair contributes to these numbers.
+
+| Generated phrases after feedback | Build 23 | Build 24 |
+| --- | ---: | ---: |
+| Check, 180 meal phrases | 1 | 125 |
+| Check, 180 “are” phrases | 168 | 168 |
+| Development, 180 meal phrases | 7 | 100 |
+| Development, 180 “are” phrases | 157 | 150 |
+
+On check, “we ate dinner” went from 0 to 48 of 60. The other 60 “we ate dinner” gestures in development stayed at 3 correct. The training examples can be too close to distinguish. The development controls also lost seven correct phrases. These are deliberately difficult repeated prompts with synthetic movement, not a forecast for new users. First-use recognition still needs work.
+
+### Other words and false matches
+
+A separate check uses 38 pairs with identical prefixes. Each case gets up to three direct corrections and up to 16 confirmations before freezing the model. Build 23 ignores confirmations. On 2,280 future target gestures, first choices rose from 1,963 to 2,047. On 2,280 gestures for competing words, 1,646 became 1,647. Most of the benefit came from “are” and “ate”. Among the other 32 cases, targets fell from 1,762 to 1,755 and competing words improved from 1,463 to 1,467. With corrections alone and no confirmations, Build 24 got 1,956 targets and 1,650 competing words.
+
+In an interference check, after training on generated “we ate” corrections, the first 16 public “are” gestures were available for confirmation. The remaining 373 used the same supplied “we” prefix. Build 24 retained all 361 correct unassisted guesses, compared with 345 for Build 23. Without the confirmation phase both versions lost 19 previously correct readings across 389 gestures. These strokes come from multiple people. The public inputs measure interference rather than single-user learning.
+
+The broad replay stayed at 6,842 of 7,072 words and 2,079 of 2,304 phrases. Three interleaved runs per build of the full check sequence (468 training and evaluation phrases) on the Mac took median user CPU time from 2.35 to 2.51 seconds. Peak process footprint ranged from 21.6–22.7 MB before and 19.4–20.8 MB after. This includes launch, model loading, input processing and generated taps. It excludes persistent writes and UI rendering. Some runs overlapped other build activity. The regression suite, release builds for device and simulator, preview verification and ten independent-app checks passed. The learning tests run through the typing code and engine. Physical phone latency and real thumb adaptation remain unverified.
+
 ## Build 23 · Context before and after a swipe
 
 Ducking now uses the previous word and the reach of the turn for ambiguous “are” and “ate” gestures. A small on-device network can also rescore the previous swipe after seeing the next one. It compares the evidence with and without that next word. A suggested two-word edit requires a tap, supports Undo and expires if the text changes.

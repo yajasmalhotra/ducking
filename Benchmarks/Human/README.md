@@ -219,6 +219,35 @@ swiftc -O Engine/*.swift Benchmarks/Human/Habits.swift -o "$d/habits"
 
 The replay scores the next word before learning it. Unknown words, tokens over 24 letters and contractions break the learned context. We compare raw word suggestions with the same three slots after promotion. A two-word alternative consumes a slot and is counted separately. Manual phrase completions, capitalization, error correction, emoji, and keyboard rendering are excluded. Timings cover the extra lookup at a word boundary. The one-time dictionary scan is timed separately.
 
+## Learning from two-word repairs and contrasting swipes
+
+Use the same Mac setup as above. The phrase replay enters the prefix with ordinary taps and submits two independent simulated swipes through Typing. For each of “we”, “they” and “you”, it accepts up to three matching meal corrections in 20 attempts, then attempts 16 “are” phrases. Afterward it measures 60 fresh meal and 60 control phrases per prefix. The next-word model can continue confirming the original reading. The two output groups report the case ID, prefix, target, continuation, role, repairs accepted so far, correct first swipe, correct entire phrase, and matching repair available. No repairs are accepted during measurement. Use both seeds because some users may never produce two distinguishable groups.
+
+~~~sh
+swiftc -O Engine/*.swift Shared/Typing.swift Benchmarks/Human/TurnPhrases.swift -o "$d/phrases"
+swiftc -O Engine/*.swift Benchmarks/Human/Adaptation.swift -o "$d/adapt"
+for split in dev check; do
+    python3 Benchmarks/Human/adaptation.py --phrases --"$split" > "$d/$split-phrases.tsv"
+    "$d/phrases" < "$d/$split-phrases.tsv" > "$d/$split-phrases.out"
+    for mode in plain confirm; do
+        python3 Benchmarks/Human/adaptation.py --"$split" --"$mode" > "$d/$split-$mode.tsv"
+        "$d/adapt" < "$d/$split-$mode.tsv" > "$d/$split-$mode.out"
+    done
+done
+~~~
+
+The engine replay tests 38 pairs independently. It corrects at most three mistakes where the intended word is available, optionally confirms up to 16 correct controls, then freezes learning. Each output line contains group ID, prefix, target, role, lessons, unaided first guess and personalized guess. Use the last two columns to count gains and losses independently. These tests cover the decoder and balanced gesture gate without the full UI event path.
+
+For the public interference check, prepend the same 20 generated “we ate” training attempts to every “are” gesture in the public test split, supplying “we” as context. Reserve the first 16 for confirmation. This is a stress test that mixes artificial corrections with different writers' strokes, so it cannot estimate adaptation for a single person.
+
+~~~sh
+head -20 "$d/dev-plain.tsv" > "$d/opposite.tsv"
+awk -F '\t' 'BEGIN{OFS="\t"} $1=="are" {n++; print 0,"we","are",(n<=16?"confirm":"control"),$3,$4}' "$d/test.tsv" >> "$d/opposite.tsv"
+"$d/adapt" < "$d/opposite.tsv" > "$d/opposite.out"
+~~~
+
+To compare Build 23, extract Engine and Shared from 8cdce24 into a temporary directory. Compile the same two drivers with that code and -D LEGACY_ADAPTATION. This flag skips feeding the older engine confirmations. Run from the directory holding its Engine resources.
+
 ## Context on either side of a swipe
 
 The first set tests 12 short prompts with 100 fixed motions apiece. The next two sets supply a left neighbor and decode two consecutive generated gestures. The second gesture sees the first guess even when it was wrong. A recoverable phrase requires the offered first word and the decoded second word to both match. Other offers include cases in which the second word was itself misread. These are engine tests of available edits. They omit user acceptance, the host app and learned preferences.

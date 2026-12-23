@@ -607,6 +607,87 @@ func tapMessage(_ editor:Typing,_ message:String) {
     editor.refresh()
     for key in message { editor.tap(String(key)) }
 }
+// A correction selected after the second swipe must train the first
+// gesture only. An immediate Undo must also roll back that observation.
+do {
+    let editor = fresh()
+    editor.resetPreferences()
+    editor.resetTypingHabits()
+    func offerMeal(_ t:Typing) {
+        tapMessage(t,"we ")
+        t.swipe(clippedTurn,fallback:"a")
+        t.swipe(Layout.path("dinner"),fallback:"d")
+        expect(text == "we are dinner " && t.options.first == "ate dinner","offer meal repair from authored taps")
+    }
+    offerMeal(editor)
+    expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"showing a repair must not train it")
+    editor.choose("ate dinner")
+    let memory = EditMemory(prefs)
+    let trace = Predictor.sample(clippedTurn)
+    expect(memory.matchingSwipes(trace,prefix:["we"])[memory.swipeID("ate")]?.precise == true,
+           "phrase selection remembers original gesture")
+    expect(memory.matchingSwipes(trace,prefix:["how"]).isEmpty,"do not teach another phrase")
+    expect(memory.matchingSwipes(Predictor.sample(Layout.path("dinner")),prefix:["we","are"]).isEmpty,
+           "do not teach the second gesture")
+    let resumed = fresh()
+    tapMessage(resumed,"we ")
+    resumed.swipe(clippedTurn,fallback:"a")
+    expect(text == "we ate ","replay accepted phrase after relaunch")
+    text = "we ate dinner "
+    expect(editor.undoLast() && text == "we are dinner ","undo accepted meal")
+    expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"undo withdraws the lesson")
+    tapMessage(editor,"we ")
+    editor.swipe(clippedTurn,fallback:"a")
+    expect(text == "we are ","undo also rolls back the active swipe model")
+    editor.resetPreferences()
+    var settings = Preferences()
+    settings.learnSwipes = false
+    editor.apply(settings)
+    offerMeal(editor)
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner " && prefs.data(forKey:"ducking.swipeExamples.v1") == nil,
+           "accept phrase with learning off")
+    editor.apply(Preferences())
+    text = "we "
+    editor.refresh(external:true)
+    editor.swipe(clippedTurn,fallback:"a")
+    editor.swipe(Layout.path("dinner"),fallback:"d")
+    editor.choose("ate dinner")
+    expect(text == "we ate dinner " && prefs.data(forKey:"ducking.swipeExamples.v1") == nil,
+           "external text cannot create a phrase lesson")
+    editor.resetTypingHabits()
+}
+
+do {
+    var learned = EditMemory(prefs)
+    learned.clear()
+    let userTurn = Predictor.sample([Point(1.1,1.45),Point(4.22,0.62),Point(2.4,0.57)])
+    let control = Predictor.sample([Point(1,1.5),Point(3.34,0.52),Point(2.5,0.5)])
+    func boundary(_ m:EditMemory) -> Double? {
+        m.turns(rejecting:m.swipeID("are"),prefix:["we"])[m.swipeID("ate")]?.threshold
+    }
+    for _ in 0..<3 { learned.teachSwipe(userTurn,from:"are",to:"ate",prefix:["we"]) }
+    expect(boundary(learned) == nil,"corrections alone cannot move the turn boundary")
+    expect(expanded.confirms("are",over:"ate",previous:"we",next:"ready"),"strong confirming context")
+    expect(!expanded.confirms("are",over:"ate",previous:"we",next:"dinner"),"contradictory continuation")
+    for _ in 0..<4 {
+        learned.confirmSwipe(control,winner:"are",alternatives:["ate"],prefix:["they"]) { _ in true }
+        learned.confirmSwipe(control,winner:"are",alternatives:["ate"],prefix:["we"]) { _ in false }
+    }
+    expect(boundary(learned) == nil,"weak or unrelated context cannot advance calibration")
+    for _ in 0..<4 {
+        learned.confirmSwipe(control,winner:"are",alternatives:["ate"],prefix:["we"]) { _ in true }
+    }
+    let stored = EditMemory(prefs)
+    expect(boundary(stored) != nil,"learn separate turn profiles after confirmation")
+    expect(expanded.swipe(Layout.path("are"),after:"we",memory:stored,phrasePrefix:["we"]).first == "are",
+           "clear original survives gesture calibration")
+    expect(stored.turns(rejecting:stored.swipeID("are"),prefix:["they"]).isEmpty,"turn profile stays scoped")
+    learned.teachSwipe(control,from:"ate",to:"are",prefix:["we"])
+    expect(boundary(learned) == nil,"a reverse correction retires the prior comparison")
+    learned.clear()
+    expect(!EditMemory(prefs).hasTurns,"reset forgets calibrated turns")
+}
 // Same imperfect lift can mean different words in different phrases.
 do {
     func diagonal(_ end:Double) -> [Point] {

@@ -1011,19 +1011,38 @@ final class Predictor {
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.
-        if !learned.isEmpty, !exact, let lead = best.first, let memory {
+        if !exact, let lead = best.first, let memory, !learned.isEmpty || memory.hasTurns {
             let winner = memory.swipeID(lead.text)
+            let turns = memory.turns(rejecting:winner,prefix:phrasePrefix)
             // Prefer the new gesture when it follows the winning word's
             // keys more closely than a coarse match to an old example.
             let template = Self.sample(Layout.path(lead.text))
             let error = zip(template,trail).reduce(0.0) { $0 + $1.0.distance($1.1) }/24
             let uncertainty = min(1,max(0,(error-0.24)/0.26))
             for i in best.indices {
-                guard let signal = match(best[i].text) else { continue }
-                let gap = best[i].score-lead.score
+                let word = best[i].text, gap = best[i].score-lead.score
+                let hit = match(word)
+                // A familiar turn can survive a different start or lift. Only
+                // compare the corrected pair in its original phrase context.
+                if !turns.isEmpty, i > 0, i < 5, gap < 2.8, hit?.precise != true,
+                   personal[lead.text] == nil, personal[word] == nil,
+                   let turn = turns[memory.swipeID(word)],
+                   let position = EditMemory.turnPosition(trail,from:lead.text,to:word) {
+                    if let threshold = turn.threshold, position >= threshold {
+                        best[i].score -= gap+0.22
+                        continue
+                    }
+                    if position < turn.minimum { continue }
+                }
+                guard let signal = hit else { continue }
                 if signal.precise, signal.rejected == winner, i < 3 {
                     best[i].score -= max(signal.boost,gap+0.35)
                 } else if gap < 2.4 {
+                    // A coarse grid hit can also cover a neighboring turn
+                    // the user never rejected (for example, list and lost).
+                    if !signal.precise, let rejected = signal.rejected, rejected != winner,
+                       word.utf8.count == lead.text.utf8.count, word.first == lead.text.first,
+                       word.last == lead.text.last { continue }
                     let weight = signal.precise ? 1.0 : uncertainty
                     best[i].score -= weight*signal.boost
                 }
@@ -1212,6 +1231,19 @@ final class Predictor {
         return beam.filter { $0.edits > 0 }.prefix(3).map {
             ($0.words.joined(separator:" "),$0.score-original.score)
         }
+    }
+
+    // Only use the following swipe as a confirmation when it supplies new
+    // evidence for the original word against a specific learned correction.
+    func confirms(_ word:String, over other:String, previous:String, next:String) -> Bool {
+        guard !previous.isEmpty, let bridge = language?.bridge,
+              let both = bridge.context(left:previous,right:next.lowercased()),
+              let left = bridge.context(left:previous),
+              let original = bridge.evidence(word.lowercased(),after:both),
+              let alternative = bridge.evidence(other.lowercased(),after:both),
+              let a = bridge.evidence(word.lowercased(),after:left),
+              let b = bridge.evidence(other.lowercased(),after:left) else { return false }
+        return original > 1.5 && original-alternative > 4 && original-alternative-(a-b) > 3.5
     }
 
     // Keep both gestures in the decision. A frequent phrase alone cannot

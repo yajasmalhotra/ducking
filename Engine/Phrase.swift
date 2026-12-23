@@ -15,6 +15,8 @@ struct EditMemory {
         let detail: [Data]?
         let rejected: Data?
         let scope: Data?
+        // Quantized position between two competing templates. No coordinates.
+        var turn: Turn?
     }
     struct SwipeMatch {
         let boost: Double
@@ -133,23 +135,156 @@ struct EditMemory {
     func swipeBoost(_ word:String, trail:[Point]) -> Double {
         matchingSwipes(trail,prefix:[])[swipeID(word)]?.boost ?? 0
     }
+    // Project the gesture onto the difference between rounded templates.
+    // Zero means the original shape and one means the corrected shape.
+    // Shared endpoints estimate drift, independent of the disputed turn.
+    static func turnPosition(_ trail:[Point], from:String, to:String) -> Double? {
+        guard trail.count == 24, from.first == to.first, from.last == to.last,
+              (3...10).contains(from.utf8.count), (3...10).contains(to.utf8.count) else { return nil }
+        func rounded(_ word:String) -> [Point] {
+            let keys = Layout.path(word).reduce(into:[Point]()) {
+                if $0.last != $1 { $0.append($1) }
+            }
+            guard keys.count >= 3 else { return [] }
+            var path = keys
+            for i in 1..<(keys.count-1) {
+                let a = keys[i-1], b = keys[i], c = keys[i+1]
+                path[i] = Point(b.x+0.07*(a.x+c.x-2*b.x),b.y+0.07*(a.y+c.y-2*b.y))
+            }
+            return Predictor.sample(path)
+        }
+        let a = rounded(from), b = rounded(to)
+        guard a.count == 24, b.count == 24, a[0] == b[0],
+              trail[0].distance(a[0]) <= 1, trail[23].distance(a[23]) <= 1.3 else { return nil }
+        var dot = 0.0, norm = 0.0, peak = 0.0, error = 0.0
+        for i in 1..<23 {
+            let t = Double(i)/23
+            let dx = b[i].x-a[i].x, dy = b[i].y-a[i].y
+            let x = trail[i].x-a[i].x-0.6*((1-t)*(trail[0].x-a[0].x)+t*(trail[23].x-a[23].x))
+            let y = trail[i].y-a[i].y-0.6*((1-t)*(trail[0].y-a[0].y)+t*(trail[23].y-a[23].y))
+            dot += dx*x+dy*y
+            norm += dx*dx+dy*dy
+            peak = max(peak,dx*dx+dy*dy)
+            error += (x-dx)*(x-dx)+(y-dy)*(y-dy)
+        }
+        guard peak > 0.30, peak < 4.0, norm > 1 else { return nil }
+        let position = dot/norm
+        let residual = error - norm*(1-position)*(1-position)
+        guard position.isFinite, residual < 7 else { return nil }
+        return position
+    }
+
+    // A local two-class model. The means are measured in eighths of
+    // the distance between the templates, with at most eight observations
+    // of weight per side. Only corrections can create a new comparison.
+    struct Turn: Codable {
+        private struct Center: Codable {
+            var total = 0, count = 0
+            var mean:Double { Double(total)/(8*Double(max(count,1))) }
+            mutating func observe(_ position:Double) {
+                if count >= 8 {
+                    total -= Int((mean*8).rounded())
+                    count = 7
+                }
+                total += Int((min(1.5,max(-0.5,position))*8).rounded())
+                count += 1
+            }
+        }
+        private var corrected = Center(), original = Center()
+        mutating func teach(_ position:Double) { corrected.observe(position) }
+        mutating func confirm(_ position:Double) { original.observe(position) }
+        var calibrated:Bool { original.count >= 8 }
+        // A rough grid match is weak evidence on its own. Make sure the
+        // new turn reaches a similar part of the path before using it.
+        var minimum:Double {
+            if original.count >= 3 { return threshold ?? .infinity }
+            return max(0.15,min(0.60,corrected.mean-0.35))
+        }
+        var threshold:Double? {
+            guard corrected.count >= 2, original.count >= 3,
+                  corrected.mean-original.mean >= 0.60 else { return nil }
+            return max(0.64,original.mean+0.54,0.5*(original.mean+corrected.mean)+0.12)
+        }
+    }
+    func turns(rejecting winner:Data, prefix:[String]) -> [Data:Turn] {
+        guard swipes.contains(where:{ $0.turn != nil && $0.rejected == winner }) else { return [:] }
+        let context = scope(prefix)
+        let previous = prefix.count > 1 ? scope(Array(prefix.suffix(1))) : nil
+        var result = [Data:Turn]()
+        for entry in swipes where entry.rejected == winner {
+            guard let turn = entry.turn, let key = entry.scope else { continue }
+            if key == context || (key == previous && result[entry.word] == nil) {
+                result[entry.word] = turn
+            }
+        }
+        return result
+    }
+
+    mutating func confirmSwipe(_ trail:[Point], winner:String, alternatives:[String],
+                               prefix:[String], supports:(String)->Bool) {
+        guard hasTurns, !alternatives.isEmpty else { return }
+        let id = swipeID(winner), context = scope(prefix)
+        guard swipes.contains(where:{ $0.rejected == id && $0.scope == context && $0.turn != nil }) else { return }
+        for other in alternatives {
+            let word = swipeID(other)
+            guard let i = swipes.lastIndex(where:{ $0.rejected == id && $0.scope == context && $0.word == word }),
+                  let turn = swipes[i].turn, !turn.calibrated, supports(other),
+                  let position = Self.turnPosition(trail,from:winner.lowercased(),to:other.lowercased()) else { continue }
+            swipes[i].turn?.confirm(position)
+            saveSwipes()
+            break
+        }
+    }
+
+    var hasTurns:Bool { swipes.contains { $0.turn != nil } }
+
     mutating func teachSwipe(_ trail:[Point], from:String, to:String, prefix:[String]? = []) {
         guard trail.count == 24, from.lowercased() != to.lowercased() else { return }
         let word = swipeID(to), rejected = swipeID(from)
         let shape = cells(trail), context = prefix.map(scope)
         var count = 1
+        var turn: Turn?
+        if let context {
+            // Keep the aggregate on only the newest example for this pair.
+            // Otherwise dropping an example could resurrect stale calibration.
+            for i in swipes.indices where swipes[i].scope == context && swipes[i].turn != nil {
+                if swipes[i].word == word && swipes[i].rejected == rejected {
+                    turn = swipes[i].turn
+                    swipes[i].turn = nil
+                } else if swipes[i].word == rejected && swipes[i].rejected == word {
+                    swipes[i].turn = nil
+                }
+            }
+            if let position = Self.turnPosition(trail,from:from.lowercased(),to:to.lowercased()) {
+                var model = turn ?? Turn()
+                model.teach(position)
+                turn = model
+            }
+        }
         let previous = swipes
         swipes = previous.filter { sample in
             guard sample.word == word || sample.word == rejected,
                   sample.scope == nil || sample.scope == context,
                   similarity(sample.cells,shape) > 0 else { return true }
-            if sample.word == word { count = min(3,sample.count+1) }
+            if sample.word == word {
+                if sample.turn != nil, sample.rejected != rejected { return true }
+                count = min(3,max(1,sample.count)+1)
+            }
             return false
         }
         swipes = Array(swipes.suffix(63)) + [SwipeExample(word:word,cells:shape,count:count,
-            detail:detail(trail),rejected:rejected,scope:context)]
+            detail:detail(trail),rejected:rejected,scope:context,turn:turn)]
         store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
-        if let data = try? JSONEncoder().encode(swipes) { store?.set(data,forKey:Self.examples) }
+        saveSwipes()
+    }
+    private func saveSwipes() {
+        guard let store else { return }
+        if swipes.isEmpty { store.removeObject(forKey:Self.examples) }
+        else if let data = try? JSONEncoder().encode(swipes) { store.set(data,forKey:Self.examples) }
+    }
+    mutating func restoreSwipes(from snapshot:EditMemory) {
+        swipes = snapshot.swipes
+        saveSwipes()
     }
     mutating func clear() {
         store?.removeObject(forKey:Self.examples)
