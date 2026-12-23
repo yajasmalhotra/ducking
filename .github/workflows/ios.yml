@@ -2,15 +2,21 @@ name: iOS release check
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 permissions:
   contents: read
+# Supersede stale pushes without interrupting a manual release check.
+concurrency:
+  group: ios-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   archive:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, supports SHA-256 repositories
         with:
           persist-credentials: false
       - name: Run typing and speech tests
