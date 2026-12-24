@@ -34,6 +34,26 @@ def mutate(s):
 def emit(kind,word,raw):
     left = rng.choice(pairs.get(word,[''])[:6]) if rng.random()<.6 else ''
     print(kind,word,raw,left or '_',sep='\t')
+# Additional stress run uses separate draws and deduplicates mutations per target.
+if "stress" in sys.argv:
+    rng.seed((int(sys.argv[3]) if len(sys.argv)>3 else 98161)+part)
+    for i,w in enumerate(words):
+        if (0 if i%5<3 else i%5-2)!=part: continue
+        seen=set()
+        for _ in range(12):
+            a=mutate(w)
+            b=mutate(a)
+            if a!=w and b!=w and a!=b and b not in seen:
+                seen.add(b)
+                emit('compound',w,b)
+            bounce=a+a[-1]
+            if a!=w and bounce!=w and bounce not in seen:
+                seen.add(bounce)
+                emit('bounce',w,bounce)
+    for w in "deadass finna lowkey highkey shawty yall tryna ion even tho frfr bussin noooo yesss yessir alr bet wassup whatchu gotta gon imma shoulda coulda prolly bruhhh slayyyy bestie delulu rizz simp vibin oomf oomfs finna wya wyd fwiw iirc icymi iykyk smh tbh lmaooo skrrt rn ngl idk ig ongggg finna aight lemme gimme imma dunno wanna kinda hella soooo bae dawg brooo fireee".split():
+        emit("informal",w,w)
+    sys.exit()
+
 for i,w in enumerate(words):
     if (0 if i%5<3 else i%5-2)!=part: continue
     for _ in range(4 if not part else 1):

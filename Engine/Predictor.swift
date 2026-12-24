@@ -4349,6 +4349,24 @@ extension Predictor {
         return rows
     }
 
+    // Explain an entire token with two motor errors. No arbitrary substitutions.
+    // Equal letters can still represent an extra tap at the start of a run.
+    private static func compoundFit(_ raw:String,_ word:String) -> Bool {
+        let a = Array(raw.utf8), b = Array(word.utf8)
+        guard a.first == b.first, a.last == b.last else { return false }
+        func match(_ i:Int,_ j:Int,_ remaining:Int) -> Bool {
+            if abs((a.count-i)-(b.count-j)) > remaining { return false }
+            if i == a.count && j == b.count { return remaining == 0 }
+            if i < a.count && j < b.count && a[i] == b[j] && match(i+1,j+1,remaining) { return true }
+            guard remaining > 0 else { return false }
+            if i > 0 && i < a.count && a[i] == a[i-1] && match(i+1,j,remaining-1) { return true }
+            if j > 0 && j < b.count && match(i,j+1,remaining-1) { return true }
+            return i+1 < a.count && j+1 < b.count && a[i] == b[j+1] && a[i+1] == b[j] &&
+                a[i] != a[i+1] && match(i+2,j+2,remaining-1)
+        }
+        return match(1,1,2)
+    }
+
     func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,
                     memory:EditMemory? = nil, next:String = "") -> String? {
         let s = input.lowercased()
@@ -4361,7 +4379,8 @@ extension Predictor {
         let chars = Array(s)
         for i in 2..<chars.count where chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
         var best = -Double.infinity, runner = best, winner:String?
-        for (word,x) in tapCandidates(s,previous:previous,taps:taps,profile:profile) {
+        let candidates = tapCandidates(s,previous:previous,taps:taps,profile:profile)
+        for (word,x) in candidates {
             guard x[4] <= 2.45, x[5] + x[6] >= 2, !Self.deliberateOnly.contains(word) else { continue }
             var score = model.score(x)
             if !next.isEmpty, recognizes(next) {
@@ -4372,7 +4391,33 @@ extension Predictor {
             if score > best { runner = best; best = score; winner = word }
             else { runner = max(runner,score) }
         }
-        guard best >= 6, best-runner >= 1.5 else { return nil }
+        guard let winner, best-runner >= 1.5 else { return nil }
+        if best >= 6 { return winner }
+        // Require agreement between the neural winner, the first suggestion,
+        // and a unique structural explanation among the proposed alternatives.
+        guard best >= 2, let first = candidates.first, first.0 == winner,
+              first.1[0] == 0, first.1[3] == 2, Self.compoundFit(s,winner),
+              !candidates.dropFirst().contains(where:{ $0.1[3] < 2 || Self.compoundFit(s,$0.0) })
+        else { return nil }
+        guard chars.count >= 7 else { return nil }
+        let bounce = chars.last == chars[chars.count-2]
+        let stem = bounce ? Array(chars.dropLast()) : chars
+        let limit = bounce ? 1 : 2
+        if bounce {
+            let trimmed = String(stem)
+            guard !recognizes(trimmed), !Self.shorthand.contains(trimmed), personal[trimmed] == nil,
+                  Self.tapDistance(stem,Array(winner),limit:1) == 1 else { return nil }
+        } else if best < 4.5 { return nil }
+        // Check outside the truncated suggestion strip too. After a final
+        // repeated tap compare the stem against every one-edit competitor.
+        var ambiguous = false
+        tapWords(stem) { other in
+            guard !ambiguous, other.text != winner, abs(other.letters.count-stem.count) <= limit,
+                  bounce || (other.letters.first == stem.first && other.letters.last == stem.last)
+            else { return }
+            if Self.tapDistance(stem,other.letters,limit:limit) <= limit { ambiguous = true }
+        }
+        if ambiguous { return nil }
         return winner
     }
 

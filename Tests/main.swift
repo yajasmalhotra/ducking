@@ -178,6 +178,12 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    expect(typeLine("samrtlly ") == "smartly ","transposition plus repeated tap")
+    expect(typeLine("flwoedd ") == "flowed ","final bounce after transposition")
+    expect(typing.undoLast(),"undo compound correction")
+    expect(typeLine("flwoedd ") == "flwoedd ","honor rejected compound correction")
+    expect(typeLine("stpoipng ") == "stpoipng ","ambiguous two-edit neighbor")
+    expect(typeLine("flwoeddd ") == "flwoeddd ","preserve expressive repeats")
     expect(typeLine("detreminaiton ") == "determination ","recover compound typo")
     expect(typing.undoLast(),"undo neural correction")
     expect(typeLine("detreminaiton ") == "detreminaiton ","honor rejection")

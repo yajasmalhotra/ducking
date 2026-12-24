@@ -1,5 +1,22 @@
 # Ducking keyboard benchmarks
 
+## Compound correction after Build 72
+
+Compared with 91d48bf on identical TSV inputs. The scorer weights are unchanged. When the model abstains, the new path looks for two omissions, extra repeated taps, adjacent swaps or combinations. It requires agreement with the top suggestion and checks for competing dictionary entries. No probe-specific spellings or replacements were added.
+
+| Set | Cases | Correct before | Correct after | Wrong edits before / after |
+|---|---:|---:|---:|---:|
+| Original compound | 1,432 | 223 | 321 | 19 / 19 |
+| Original single | 1,491 | 837 | 837 | 17 / 17 |
+| Original preservation controls | 3,342 | 3,342 | 3,342 | 0 / 0 |
+| Hand-written compound | 10 | 0 | 5 | 0 / 0 |
+| Stress, random pair | 16,518 | 2,569 | 3,756 | 185 / 185 |
+| Stress, error plus repeated last letter | 14,337 | 390 | 4,633 | 21 / 21 |
+| Fresh draw, random pair | 16,461 | 2,587 | 3,696 | 185 / 185 |
+| Fresh draw, error plus repeated last letter | 14,212 | 356 | 4,574 | 24 / 24 |
+
+An earlier version added one wrong edit in the stress run. That run became a regression check after expanding the competing-word check on the shortened stem. Generate the last two rows with `python3 Training/autocorrect.py test stress 723701` and omit the seed for the first stress run. Both use the same target vocabulary and can overlap. All 64 informal control rows in each remained unchanged. No previously correct answers were lost. The fresh draw gained 5,327 correct responses, primarily on repeated final letters. Mac p95 went from 234 to 246 microseconds on that draw. The original benchmark protocol and limitations below still apply.
+
 ## Build 72 · English tap autocorrect
 
 The held-out run compared Build 71 (e868b26) with the new scorer at a threshold of 6 and a winning margin of 1.5, chosen on development data. The new pass runs only after the existing corrector abstains.
