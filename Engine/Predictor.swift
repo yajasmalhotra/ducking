@@ -3060,6 +3060,48 @@ final class Predictor {
             }
             #endif
         }
+        // Keep one endpoint anchored. Let neural context break a close
+        // shape tie when the other end of a short stroke drifts.
+        // The allowed offset shrinks as more trajectory evidence arrives.
+        if preferCommon, !exact, !recovered, learned.isEmpty, length < 9,
+           let lead = best.first, (2...4).contains(lead.text.utf8.count),
+           personal[lead.text] == nil, habits?.frequent(lead.text) != true,
+           !Self.shorthand.contains(lead.text), terms[lead.text] == nil,
+           (spoken[lead.text] ?? 0) < 4, !Self.frequentMessages.contains(lead.text),
+           (chat[lead.text] ?? 0) == 0, (context?[lead.text] ?? 0) == 0,
+           let language, let state = swipeContext {
+            let prior = language.evidence(lead.text,after:state) ?? 0
+            let slack = 1.15 - 0.06*length
+            let original = Self.flexibleFit(trail,keys:Layout.path(lead.text))
+            var choice:Int?, gain = 0.0
+            for i in 1..<min(5,best.count) {
+                let w = best[i].text
+                guard w.first == lead.text.first || w.last == lead.text.last,
+                      w.utf8.count <= 3, (spoken[w] ?? 0) >= 4,
+                      !Self.shorthand.contains(w), personal[w] == nil,
+                      let cue = language.evidence(w,after:state) else { continue }
+                let pair = (context?[w] ?? 0)-(context?[lead.text] ?? 0)
+                let phrase = (chat[w] ?? 0)-(chat[lead.text] ?? 0)
+                let association = language.classLift(w,after:prev)-language.classLift(lead.text,after:prev)
+                let lift = cue-prior + 0.45*pair + 0.85*phrase + 0.7*association
+                guard lift > 1.15, cue > 0 || pair > 2 || phrase > 0.75 || association > 1 else { continue }
+                let keys = Layout.path(w)
+                guard let first = keys.first, let last = keys.last,
+                      first.distance(a) < 1.22, last.distance(b) < 1.22,
+                      VisitRanker.path(w) != VisitRanker.path(lead.text) else { continue }
+                let fit = Self.flexibleFit(trail,keys:keys)
+                let cost = max(0,best[i].score-lead.score)
+                let advantage = slack*min(4,lift)-0.25*cost-1.5*max(0,fit-original)
+                if advantage > gain, fit-original < slack {
+                    choice = i
+                    gain = advantage
+                }
+            }
+            if let choice {
+                let hit = best.remove(at:choice)
+                best.insert((hit.text,lead.score-0.01,hit.prior),at:0)
+            }
+        }
         // Apply feedback after ordinary ranking. A near replay of a
         // corrected choice can reverse that exact decision. Keep a clean
         // swipe for the original word, and never promote distant paths.

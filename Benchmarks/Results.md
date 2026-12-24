@@ -1,5 +1,11 @@
 # Ducking keyboard benchmarks
 
+## Swipe specificity
+
+Run `swiftc -O Engine/*.swift Benchmarks/{ThumbReplay,Specificity}.swift -o /tmp/specificity` from the project root with MACOSX_DEPLOYMENT_TARGET=26.0. Pass seeds 7393 and 58217 separately. Each group has 24 traces per phrase per seed. The synthetic offset is shared across each stroke. Compare the first comma-delimited output with the target ignoring case. Blank guesses count as misses. Add --motion to emit timestamps for Human/Intent.swift instead.
+
+Against 13ad05c with the same harness, short words improved from 1,459 to 1,461 of 1,536. Medium words stayed at 562/576 and longer specific words at 547/576. Recent terms went from 236 to 473 of 480, mainly through vocabulary coverage. The offset replay uses untimed activation. A separate paired check on 17,448 existing synthetic short and neighboring gestures gained two first choices with no previously correct answers lost. These are development checks, not estimates of accuracy on new users.
+
 ## Compound correction after Build 72
 
 Compared with 91d48bf on identical TSV inputs. The scorer weights are unchanged. When the model abstains, the new path looks for two omissions, extra repeated taps, adjacent swaps or combinations. It requires agreement with the top suggestion and checks for competing dictionary entries. No probe-specific spellings or replacements were added.

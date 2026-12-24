@@ -458,6 +458,12 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+for term in ["Moltbook","Clawdbot","Moltbot","NanoClaw","Chinamaxxing"] {
+    let raw = term.lowercased()
+    expect(expanded.recognizes(raw),"recognize "+term)
+    expect(expanded.correction(raw,after:"",taps:[],profile:TouchProfile()) == nil,"preserve "+term)
+    expect(expanded.swipe(Layout.path(raw)).first?.lowercased() == raw,"swipe "+term)
+}
 // Synthetic rows from the named benchmark sets, after the same
 // sub-point motion filter as Preference.swift. No personal traces.
 do {

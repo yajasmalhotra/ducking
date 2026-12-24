@@ -208,6 +208,7 @@ checkpointing
 cheers
 chile
 chillin
+Chinamaxxing
 chopped
 choremancing
 CIA
@@ -216,6 +217,7 @@ CISO
 clanker
 clankers
 Claude
+Clawdbot
 CLI
 clickbait
 clickbaity
@@ -842,6 +844,8 @@ mogger
 moggers
 mogging
 mogs
+Moltbook
+Moltbot
 monorepo
 moodboard
 moodboards
@@ -869,6 +873,7 @@ nahh
 nahi
 nahin
 namaste
+NanoClaw
 NASA
 NASDAQ
 NATO
