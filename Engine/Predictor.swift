@@ -594,8 +594,34 @@ final class Predictor {
             let spelling, token:String
             let keys:[Point]
             let correction:(rejected:String,sample:[Point])?
+            var inferred = false
         }
         private var examples = [Example]()
+        // Keep only process-local fingerprints for first occurrences.
+        // Never index arbitrary text read from the host.
+        private var pending = [Int]()
+        mutating func discardPending() { pending.removeAll() }
+
+        mutating func observe(_ spelling:String, before:Substring) {
+            guard Self.eligible(spelling), spelling.utf8.count >= 6,
+                  !contains(spelling), spelling.contains(where: { $0.isLowercase }) else { return }
+            let id = spelling.hashValue
+            guard pending.contains(id) else {
+                if pending.count == 8 { pending.removeFirst() }
+                pending.append(id)
+                return
+            }
+            // Require both unchanged occurrences in the same recent draft.
+            // If iOS truncated the earlier word, wait for a later example.
+            guard before.suffix(256).split(whereSeparator:{ $0.isWhitespace }).contains(Substring(spelling)) else { return }
+            pending.removeAll { $0 == id }
+            if examples.count == 6 {
+                guard let i = examples.firstIndex(where:{ $0.inferred }) else { return }
+                examples.remove(at:i)
+            }
+            let token = spelling.lowercased()
+            examples.append(Example(spelling:spelling,token:token,keys:Layout.path(token),correction:nil,inferred:true))
+        }
         var isEmpty:Bool { examples.isEmpty }
 
         func contains(_ word:String) -> Bool {
@@ -617,7 +643,10 @@ final class Predictor {
                 Set(spelling.lowercased()).count >= 4
         }
 
-        mutating func clearTyped() { examples.removeAll { $0.correction == nil } }
+        mutating func clearTyped() {
+            discardPending()
+            examples.removeAll { $0.correction == nil }
+        }
 
         // A quoted spelling can supply a key sequence before its first
         // swipe. Never manufacture a gesture or overwrite a real example.
@@ -625,7 +654,8 @@ final class Predictor {
         mutating func confirm(_ spelling:String) -> Bool {
             guard Self.eligible(spelling), !contains(spelling) else { return false }
             if examples.count == 6 {
-                guard let index = examples.firstIndex(where:{ $0.correction == nil }) else { return false }
+                guard let index = examples.firstIndex(where:{ $0.inferred }) ??
+                    examples.firstIndex(where:{ $0.correction == nil }) else { return false }
                 examples.remove(at:index)
             }
             let token = spelling.lowercased()
@@ -642,7 +672,8 @@ final class Predictor {
                   Predictor.flexibleFit(trail,keys:keys) < 4.1 else { return false }
             forget(token)
             if examples.count == 6 {
-                examples.remove(at:examples.firstIndex(where:{ $0.correction == nil }) ?? 0)
+                examples.remove(at:examples.firstIndex(where:{ $0.inferred }) ??
+                    examples.firstIndex(where:{ $0.correction == nil }) ?? 0)
             }
             examples.append(Example(spelling:spelling,token:token,keys:keys,correction:(rejected.lowercased(),trail)))
             return true
@@ -671,7 +702,7 @@ final class Predictor {
                                       0.967850, 1.078587, -0.039883, -0.910792, -1.272007]
         private enum Decision { case insert, offer, skip }
         private static func typedDecision(_ name:String, _ word:String, fit:Double, other:Double,
-                                          points:[Point], model:Predictor) -> Decision {
+                                          points:[Point], model:Predictor, inferred:Bool) -> Decision {
             if name == word { return .insert }
             if word.isEmpty { return fit < 3.1 ? .insert : .skip }
             let a = visits(name), b = visits(word)
@@ -689,6 +720,12 @@ final class Predictor {
             #endif
             let score = zip(weights.dropFirst(),x).reduce(weights[0]) { $0+$1.0*$1.1 }
             // Do not let a poor reference path overrule both readers.
+            if inferred {
+                // The competing decoder results may all be weak. Relative
+                // odds alone are insufficient when the trace misses corners.
+                guard fit < 2.2, fit + 0.15 < other else { return score < -2.5 ? .skip : .offer }
+                if fit < 0.8, fit + 0.75 < other { return .insert }
+            }
             if score > 5.5 && shape+timing > -12 { return .insert }
             return score < -2.5 ? .skip : .offer
         }
@@ -724,9 +761,23 @@ final class Predictor {
                 }
             } else {
                 if !winner.isEmpty && winner.utf8.count <= 3 { return choices }
-                let decision = Self.typedDecision(item.token,winner,fit:best.fit,other:other,points:points,model:model)
+                let decision = Self.typedDecision(item.token,winner,fit:best.fit,other:other,points:points,model:model,inferred:item.inferred)
                 if decision == .skip { return choices }
                 lead = decision == .insert
+                // Repetition is weaker evidence than an explicit choice.
+                // Protect nearby familiar spellings until the user selects.
+                if item.inferred, !winner.isEmpty, winner != item.token {
+                    let keys = Self.visits(item.token)
+                    if Predictor.distance(keys,Self.visits(winner)) <= 1 { lead = false }
+                    // An identical route to a familiar spelling is ambiguous
+                    // even when that spelling didn't win the original swipe.
+                    if choices.dropFirst().contains(where:{ $0.lowercased() != item.token &&
+                        Self.visits($0.lowercased()) == keys }) { lead = false }
+                    if choices.count == 3, !lead, !choices.contains(where:{ $0.lowercased() == item.token }),
+                       Predictor.distance(keys,Self.visits(choices[2].lowercased())) <= 1 {
+                        return choices
+                    }
+                }
             }
             guard lead || (best.fit < 3.5 && best.fit <= other+1.15) else { return choices }
             var result = choices.filter { $0.lowercased() != item.token }

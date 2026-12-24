@@ -1,5 +1,20 @@
 # Ducking keyboard benchmarks
 
+## Repeated names in the same draft
+
+[Editor replay](Human/README.md#repeated-names-in-the-same-draft) against c6668cd. The keyboard received two manually tapped copies with a space after each, then a swipe. Neither spelling was selected. Each trial used a clean field.
+
+| Target | Trials | First before → after | In suggestions before → after |
+|---|---:|---:|---:|
+| Invented names | 768 | 0 → 596 | 0 → 766 |
+| Same names, second motion seed | 768 | 0 → 568 | 0 → 763 |
+| Near-spelling names | 1,024 | 5 → 389 | 20 → 820 |
+| Similar familiar words | 2,560 | 2,139 → 2,139 | 2,339 → 2,339 |
+| Short words | 2,304 | 2,070 → 2,070 | 2,223 → 2,223 |
+| Recorded public swipes after a synthetic distractor | 5,929 | 4,999 → 4,999 | 5,249 → 5,249 |
+
+No previously correct first choice or correct suggestion was lost. Some already incorrect guesses changed, including five in the recorded set. All 2,688 one-use controls on the first motion seed matched exactly. Early rules stole familiar words, so the first seed, near-spelling set and first block of recordings were used for development. New motion seeds reuse the same words. The recorded gestures test interference only. We have no real-user name accuracy measurement.
+
 ## Build 74 · Later sentence context
 
 The [paired sentence replay](Human/README.md#later-sentence-context) compares the two-word lookahead from 18eb8f3 with one additional suggestion opportunity after a third following word. A 5-position, 48-hidden-unit model scores the actual swipe alternatives with and without the newest word. A phrase appears only for a strong new reading. Acceptance is manual.

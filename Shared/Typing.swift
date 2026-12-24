@@ -651,6 +651,7 @@ final class Typing: ObservableObject {
         var history = [String]()
         var completedTaps = [String]()
         var newSpelling:(String,SwipeRetry)?
+        var observed:String?
         var splitOffer: String?
         var completedSwipe:PreviousSwipe?
         var priorTap, nextTap:Predictor.TapReading?
@@ -681,6 +682,10 @@ final class Typing: ObservableObject {
                     completedTaps = tappedPrefix+[typed]
                 }
                 if key == " ", clean, partial == typed, let retry = draftRetry(for:typed) { newSpelling = (typed,retry) }
+                if key == " ", field == .normal, typed == tappedRun, typed.count >= 6,
+                   !protectsSpelling(typed), canConfirmSpelling(typed,in:before) {
+                    observed = typed
+                }
                 if clean && partial == typed && !Predictor.protectedCase(typed) {
                     if key != "\n" { history = recent+[typed] }
                     let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
@@ -730,6 +735,9 @@ final class Typing: ObservableObject {
         if key == " " || key == "\n" { symbols = false }
         if let (token,retry) = newSpelling, context()?.hasSuffix(retry.prefix+token+" ") == true {
             draft.teach(token,rejected:retry.rejected,trail:retry.path)
+        }
+        if let observed, let current = context(), current.hasSuffix(observed+" ") {
+            draft.observe(observed,before:current.dropLast(observed.count+1))
         }
         if !completedTaps.isEmpty, let current = context(),
            current.hasSuffix(completedTaps.joined(separator:" ")+value) {
@@ -841,6 +849,7 @@ final class Typing: ObservableObject {
                                                   continuing:Bool, feedback:Bool) -> Bool {
         guard count > 0, count <= before.count else { return false }
         lastSpace = -.infinity
+        draft.discardPending()
         let removed = String(before.suffix(count))
         let expected = String(before.dropLast(count))
         let prior = continuing && before == snapshot && undo?.replacement == "" ? undo?.original ?? "" : ""

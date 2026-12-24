@@ -1699,3 +1699,33 @@ done
 ```
 
 Capture simulates an offset thumb swipe on the target at a word boundary, retains only close calls from reviewChoices and keeps the neighbors fixed. It does not insert the target into the alternatives. Columns are target, left context, right context, close candidates, previous review and additional review. An underscore means no offer. The original reviewer uses the two nearest following words. The new reviewer can suggest one only when no prior three-word suggestion cleared its threshold. The production UI adds field, text, existing suggestion and personalization checks. These are proposal counts with fixed continuations, not automatic edits or end-to-end typing rates. Fresh repeats the same text with different strokes.
+
+## Repeated names in the same draft
+
+Compile the same harness from this checkout against both sets of sources. Set `base` to a checkout of c6668cd and `d` to a working directory containing the four-column FUTO test file from the preparation step. The recorded input uses evenly spaced samples. Keep the input order. The generator creates a competing spelling for each usable recording.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+h="$PWD/Benchmarks/Human/Repeated.swift"
+for tag in before after; do
+    root=$PWD
+    if [ "$tag" = before ]; then root=$base; fi
+    (cd "$root" && swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift "$h" -o "$d/$tag")
+done
+python3 Benchmarks/Human/draft.py --seed 723985 > "$d/repeat.draft"
+python3 Benchmarks/Human/draft.py --seed 480251 > "$d/repeat.new"
+python3 Benchmarks/Human/quoted.py --seed 723985 > "$d/repeat.quoted"
+awk -F '\t' 'length($1)>=5 && length($1)<=13 && ++n<=3200' "$d/test.tsv" > "$d/first"
+awk -F '\t' 'length($1)>=5 && length($1)<=13 && ++n>3200 && n<=6400' "$d/test.tsv" > "$d/second"
+python3 Benchmarks/Human/quoted.py --seed 923811 --recorded "$d/first" > "$d/repeat.long"
+python3 Benchmarks/Human/quoted.py --seed 982437 --recorded "$d/second" > "$d/repeat.more"
+for tag in before after; do
+    for group in draft new quoted long more; do
+        "$d/$tag" < "$d/repeat.$group" > "$d/$group.$tag"
+    done
+    "$d/$tag" --once < "$d/repeat.draft" | cut -f1-6 > "$d/once.$tag"
+done
+cmp "$d/once.before" "$d/once.after"
+```
+
+The first row of each trial supplies the spelling to tap. The editor gets no target word as a hint during the swipe. Compare TSV columns 1–4 for equality across builds (group, tapped token, intended swipe, literal prefix preserved). Count column 5 equal to column 3 for first-choice hits and column 3 in the comma-separated column 6 for suggestion hits. Retain rejected gestures and changed prefixes. Column 7 measures the editor's swipe call in nanoseconds.

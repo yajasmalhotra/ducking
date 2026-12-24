@@ -6,6 +6,8 @@ The extension uses UIKit’s keyboard-style input view for its backdrop, translu
 
 Type **PatchPilot** and tap the quoted spelling. You can now swipe it in the same draft or type **pat** to see a completion. For an uncertain gesture the name can appear alongside the ordinary word. Choosing it teaches Ducking your motion. This requires both learning switches in **Personalize keyboard → Swipe predictions**.
 
+You can also type a new name like **PatchPilot** twice with Space in the same draft. Both learning switches must be on. Ducking checks for the same capitalization, 6–24 English letters, at least four distinct letters, and at least one lowercase letter. Both copies must still be visible in the recent text supplied by the app. The name can then appear as a completion or a swipe suggestion. A familiar spelling can stay in first place when the gesture is ambiguous. The first use leaves only a temporary fingerprint. Neither the name nor the fingerprint goes into saved typing habits.
+
 Ducking can also learn a new name after a failed swipe. Delete the whole result, type the spelling and confirm it with Space or the quoted button. Up to six names stay in memory until the field is cleared, the session ends or the text changes externally. Use the personal dictionary to keep one across drafts.
 
 For a short swipe that ends between keys, Ducking uses an on-device neural network to read the full path. A second model checks that reading against the touch geometry, nearby words and the original prediction. A close alternative can appear in the bar. Your saved words and corrections still take priority. [See the replay results](Benchmarks/Results.md).

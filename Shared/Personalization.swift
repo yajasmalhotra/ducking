@@ -166,7 +166,7 @@ struct Personalization: View {
                 } header: {
                     Text("Swipe predictions").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("The limit favors everyday words, slang and your dictionary. Repeated typing helps Ducking predict swipes and suggest familiar phrases after Space. Correct a swipe by picking a word or phrase, or by retyping. With both learning options on, tap a quoted new name to swipe it again in this draft. Hold 123 to reset either history.").foregroundStyle(Color.duckingDetail)
+                    Text("The limit favors everyday words, slang and your dictionary. Repeated typing helps Ducking predict swipes and suggest familiar phrases after Space. Correct a swipe by picking a word or phrase, or by retyping. With both learning options on, tap a quoted name or type a longer name twice to swipe it again in this draft. Hold 123 to reset either history.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Button { calibrating = true } label: {
