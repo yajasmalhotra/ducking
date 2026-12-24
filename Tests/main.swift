@@ -3431,6 +3431,26 @@ expect(SuggestionBar.widths(available:300,ideal:[140,66,34]) == [159,85,56],
        "reserve the smallest tap target before sharing the remaining space")
 expect(SuggestionBar.widths(available:390,ideal:[42,142]) == [145,245],"size a pair by its rendered widths")
 expect(SuggestionBar.widths(available:250,ideal:[180,110,30]) == [180,110,56],"allow full labels to scroll")
+do {
+    // At 360 points, the former all-or-nothing right slot disappeared
+    // between a 119 and 121 point literal next to a 120 point completion.
+    for width in [240.0, 320, 360, 396, 712] {
+        var lastCenter:Double?
+        for literal in 20...250 {
+            let labels = [Double(literal),120]
+            let pair = SuggestionBar.columnWidths(available:width,ideal:labels)
+            let center = pair[0]+pair[1]/2
+            let required = SuggestionBar.requiredWidth(ideal:labels)
+            expect(pair.count == 2 && pair[0] >= max(56,labels[0]) && pair[1] >= labels[1] &&
+                   pair[0]+pair[1] <= max(width,required)+0.001,"keep both labels and touch targets")
+            if let lastCenter { expect(abs(center-lastCenter) <= 1.001,"no abrupt jump at the two-word cutoff") }
+            if width >= required + max(56,labels[0]) + 30 {
+                expect(abs(center-width/2) < 0.001,"center the winner when both side slots fit")
+            }
+            lastCenter = center
+        }
+    }
+}
 for width in [240.0,313.0,393.0,852.0] {
     for ideal in [[],[400.0,300,42],[80.0,180,25],[280.0,270,260],[200.0],[50.0,220],[25.0,35,196],[20.0,23,30]] {
         let columns = SuggestionBar.widths(available:width,ideal:ideal)

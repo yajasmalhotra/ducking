@@ -320,6 +320,17 @@ enum SuggestionBar {
         ideal.reduce(0) { $0 + max(minimumWidth,$1) }
     }
 
+    // Keep a pair's winner centered while the labels fit. As they grow,
+    // give back the trailing space continuously, keeping up to 9 extra
+    // points per button before reserving a blank third column.
+    static func columnWidths(available:Double, ideal:[Double]) -> [Double] {
+        guard ideal.count == 2 else { return widths(available:available,ideal:ideal) }
+        let centered = widths(available:available,ideal:ideal+[ideal[0]])
+        let spare = max(0,available-requiredWidth(ideal:ideal)-18)
+        if centered[0] <= spare { return [centered[0],centered[1]] }
+        return widths(available:available-spare,ideal:ideal)
+    }
+
     static func widths(available:Double, ideal:[Double]) -> [Double] {
         // Equal extra space around every label puts the divider halfway
         // between its neighbors. A very short word can hit the touch

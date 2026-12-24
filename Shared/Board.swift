@@ -35,6 +35,9 @@ extension KeyboardColors {
 struct SuggestionHighlight: View {
     let colors: KeyboardColors
     let leadingEdge: Bool
+    var animateEntry = false
+    @State private var settled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -42,6 +45,7 @@ struct SuggestionHighlight: View {
     var body:some View {
         let shape = RoundedRectangle(cornerRadius:13,style:.continuous)
         let dark = scheme == .dark
+        let entering = animateEntry && !reduceMotion && !settled
         let tint = colors.highlight.opacity(dark ? 0.19 : 0.12)
         Group {
             if opaque || contrast == .increased {
@@ -52,9 +56,31 @@ struct SuggestionHighlight: View {
             }
         }
         .frame(height:30)
+        // Only the glass settles. Reuse it across changes to the winner
+        // so typing doesn't pulse the highlight or animate stale text.
+        .opacity(entering ? 0.5 : 1)
+        .scaleEffect(x:entering ? 0.94 : 1,y:entering ? 0.96 : 1)
+        .onAppear {
+            if entering { withAnimation(.easeOut(duration:0.085)) { settled = true } }
+            else { settled = true }
+        }
         .padding(.leading,leadingEdge ? 13 : 5)
         .padding(.trailing,5)
         .allowsHitTesting(false)
+    }
+}
+
+private struct SuggestionPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .animation(pressed || reduceMotion ? nil : .easeOut(duration:0.085)) { label in
+                label.opacity(pressed ? 0.62 : 1)
+                    .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
+            }
+            .contentShape(Rectangle())
     }
 }
 
@@ -568,6 +594,7 @@ struct Board: View {
     }
     private func suggestionButtons(_ words:[String],atEdge:Bool) -> some View {
         let offer = typing.systemOffer ?? typing.systemCompletion
+        let literal = typing.literal
         let highlighted = typing.highlightedOption
         return ForEach(Array(words.enumerated()),id:\.offset) { i,word in
             let best = word == highlighted
@@ -576,19 +603,19 @@ struct Board: View {
                 if let offer, word == offer.trigger || word == offer.output { typing.chooseSystem(offer,keepLiteral:word == offer.trigger) }
                 else { typing.choose(word) }
             } label: {
-                Text(word == typing.literal ? "“"+word+"”" : word)
+                Text(word == literal ? "“"+word+"”" : word)
                     .font(.system(size:18,weight:best ? .medium : .regular))
                     .foregroundStyle(ink.opacity(best ? 1 : (dark ? 0.75 : 0.88)))
                     .lineLimit(1).fixedSize(horizontal:true,vertical:false)
                     .padding(.leading,edge ? 17 : 9).padding(.trailing,9)
                     .frame(minWidth:0,maxWidth:.infinity,maxHeight:.infinity)
-                    .contentShape(Rectangle())
+                    .background {
+                        if best {
+                            SuggestionHighlight(colors:colors,leadingEdge:edge,animateEntry:literal != nil)
+                        }
+                    }
             }
-            .background {
-                if best {
-                    SuggestionHighlight(colors:colors,leadingEdge:edge)
-                }
-            }
+            .buttonStyle(SuggestionPress())
             .accessibilityAddTraits(best ? .isSelected : [])
             .overlay(alignment:.leading) {
                 if i > 0 {
@@ -674,9 +701,9 @@ struct Board: View {
                 if let action {
                     shortcutButton(action)
                 }
-                if typing.displayedOptions.isEmpty { Color.clear }
+                let words = typing.displayedOptions
+                if words.isEmpty { Color.clear }
                 else {
-                    let words = typing.displayedOptions
                     ViewThatFits(in:.horizontal) {
                         SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
                         ScrollView(.horizontal,showsIndicators:false) {
@@ -1302,10 +1329,7 @@ private struct SuggestionColumns: SwiftUI.Layout {
 
     func placeSubviews(in bounds:CGRect, proposal:ProposedViewSize, subviews:Subviews, cache:inout ()) {
         let ideal = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
-        // With two choices, reserve a matching empty right slot if the
-        // labels fit. Keep the literal and winner tappable on narrow screens.
-        let pair = ideal.count == 2 && SuggestionBar.requiredWidth(ideal:ideal+[ideal[0]]) <= bounds.width
-        let widths = SuggestionBar.widths(available:bounds.width,ideal:pair ? ideal+[ideal[0]] : ideal)
+        let widths = SuggestionBar.columnWidths(available:bounds.width,ideal:ideal)
         var x = bounds.minX
         for (view,width) in zip(subviews,widths) {
             view.place(at:CGPoint(x:x,y:bounds.midY),anchor:.leading,

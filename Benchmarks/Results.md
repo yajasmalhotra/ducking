@@ -1,5 +1,13 @@
 # Ducking keyboard benchmarks
 
+## Build 93 · Suggestion bar
+
+Two choices used to lose their entire empty right column when the labels crossed a width threshold. In a 360 point suggestion area with a 120 point completion, increasing the first measured label from 120 to 121 points moved the completion center from 180 to 270.25. The revised layout moves it from 193.5 to 194.5, giving up the empty space gradually. These numbers come from the layout math. The regression suite sweeps 231 label widths at each of five available widths, checking adjacent steps, centering with room to spare, label fit and minimum touch targets.
+
+The 85 ms entry effect applies to the glass behind a newly mounted correction. The word and its touch target update immediately. In a light-mode recording the highlight behind “Really” expanded over multiple frames with the text stationary. This checks visual continuity on a simulator, not hardware frame timing. Reduce Motion skips the entry effect and button scaling.
+
+On a disposable 440 × 956 point iPhone simulator, `KeyboardUITests/testSuggestionTransitions` typed `reciever` and `enviornment` and selected the center item after each. The installed Release extension inserted “Receiver” and “Environment” with a trailing space in light mode and in dark mode with larger system text. Separate tests passed for a competing completion, a contraction and its undo, swipe insertion and the system shortcut. The full regression suite, both Release builds and the iPhone code signature check passed.
+
 ## Build 92 · Key preview animation
 
 The [installed keyboard and burst tests](Human/README.md#key-previews) cover tap feedback, held alternatives, rapid rollover and cancellation. Build 91 removed its preview after a 62 ms pause. Build 92 displays the letter immediately, lifts it from the key over 65 ms and fades it out over 55 ms after 25 ms of release time. Reduce Motion skips the lift. A new press replaces the old preview immediately, including two consecutive presses of the same key. Each release can dismiss only its own preview.
