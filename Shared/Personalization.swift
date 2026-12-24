@@ -65,6 +65,7 @@ struct Personalization: View {
                     Toggle("Double-space period",isOn:binding(\.doubleSpace))
                     #if os(iOS)
                     Toggle("Haptic feedback",isOn:binding(\.haptics))
+                    if settings.haptics { KeyIntensity(percent:binding(\.hapticStrength)) }
                     #endif
                 } footer: {
                     #if os(iOS)
@@ -156,7 +157,7 @@ struct Personalization: View {
                 } header: {
                     Text("Gestures").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("Choose Low if taps turn into swipes. Delete removes one character immediately. The delay sets when it starts repeating. Keep holding to erase one word at a time, then two. Reopen the keyboard to use changes.").foregroundStyle(Color.duckingDetail)
+                    Text("Choose Low if taps turn into swipes. Delete removes a fresh swipe or reverses the latest autocorrection. Otherwise it erases one character. The delay sets when it starts repeating. Keep holding to erase one word at a time, then two. Reopen the keyboard to use changes.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Toggle("Limit swipes to common words",isOn:binding(\.preferCommon))
@@ -752,3 +753,36 @@ private struct AppleImportView: View {
         }
     }
 }
+
+#if os(iOS)
+private struct KeyIntensity: View {
+    @Binding var percent: Int
+    @State private var drag: Double?
+    @State private var preview = 0
+
+    var body: some View {
+        VStack(spacing:4) {
+            HStack {
+                Text("Key intensity")
+                Spacer()
+                Text("\(Int(drag ?? Double(percent)))%").monospacedDigit().foregroundStyle(.secondary)
+                Button("Test") { preview += 1 }
+                    .buttonStyle(.borderless).accessibilityLabel("Test key vibration")
+            }
+            Slider(value:Binding(get:{ drag ?? Double(percent) },set:{ value in
+                if drag != nil { drag = value }
+                else { percent = Int(value); preview += 1 }
+            }),in:5...100,step:5) { Text("Key intensity") } onEditingChanged: { editing in
+                if editing { drag = Double(percent) }
+                else if let value = drag {
+                    drag = nil
+                    percent = Int(value)
+                    preview += 1
+                }
+            }
+            .accessibilityValue("\(Int(drag ?? Double(percent))) percent")
+        }
+        .sensoryFeedback(.impact(weight:.light,intensity:Double(percent)/100),trigger:preview)
+    }
+}
+#endif

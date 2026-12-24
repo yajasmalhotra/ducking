@@ -146,6 +146,12 @@ struct Preferences: Codable {
 
     var words: [String] = []
     var haptics = true
+    private var impactPercent: Int?
+    var hapticStrength: Int {
+        get { min(100,max(5,impactPercent ?? 65)) }
+        set { impactPercent = min(100,max(5,newValue)) }
+    }
+    var keyImpact: CGFloat? { haptics ? CGFloat(hapticStrength)/100 : nil }
     var previews = true
     var doubleSpace = true
     var calibration: TouchProfile?
@@ -181,7 +187,7 @@ struct Preferences: Codable {
     }
     static let delayRange = 100...600
     var deleteDelay: Int {
-        get { min(Self.delayRange.upperBound,max(Self.delayRange.lowerBound,repeatDelayMS ?? 200)) }
+        get { min(Self.delayRange.upperBound,max(Self.delayRange.lowerBound,repeatDelayMS ?? 575)) }
         set { repeatDelayMS = newValue }
     }
     var swipeSensitivity: SwipeSensitivity {
@@ -297,8 +303,14 @@ enum SuggestionBar {
     // starts another four points below the first row's hit area.
     static let height = 44.0
     static let portraitReserve = height + 4
-    static func keyboardHeight(compact:Bool) -> Double {
-        compact ? height + 4*41.5 : portraitReserve + 4*56
+    // The system owns the bottom 75 pt on the 402 pt portrait phone.
+    // Its 328 pt keyboard leaves 253 pt for the extension. Keep the
+    // three letter rows at the native pitch and shorten the bottom inset.
+    static let regularPitch = 54.0
+    static let regularHeight = portraitReserve + 3*regularPitch + 43
+    static func keyboardHeight(compact:Bool, width:Double) -> Double {
+        if compact { return height + 4*41.5 }
+        return width < 420 ? regularHeight : portraitReserve + 4*56
     }
     static let minimumWidth = 56.0
 

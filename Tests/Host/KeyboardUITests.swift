@@ -48,9 +48,8 @@ final class KeyboardUITests: XCTestCase {
         shot.name = "New verb offer"
         shot.lifetime = .keepAlways
         add(shot)
-        // This point used to select the second word in a fixed third.
-        // It now belongs to the longer phrase on the left.
-        tap(150,634)
+        // The best phrase occupies the middle slot.
+        tap(198,634)
         XCTAssertEqual((field.value as? String)?.lowercased(),"we'll decide ")
     }
 
@@ -71,8 +70,10 @@ final class KeyboardUITests: XCTestCase {
         shot.name = "Contraction offer"
         shot.lifetime = .keepAlways
         add(shot)
-        tap(90,634)
+        tap(198,634)
         XCTAssertEqual((field.value as? String)?.lowercased(),"we're ready ")
+        tap(408,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"were ready ")
     }
 
     func testConfirmNewName() throws {
@@ -230,6 +231,11 @@ final class KeyboardUITests: XCTestCase {
         let personalize = keyboard.buttons["Personalize keyboard"]
         XCTAssertTrue(personalize.waitForExistence(timeout:8))
         personalize.tap()
+        let strength = keyboard.sliders["Key intensity"]
+        XCTAssertTrue(strength.waitForExistence(timeout:5))
+        let testImpact = keyboard.buttons["Test key vibration"]
+        XCTAssertTrue(testImpact.exists)
+        testImpact.tap()
         let colors = keyboard.buttons["Keyboard colors"]
         XCTAssertTrue(colors.waitForExistence(timeout:5))
         colors.tap()
@@ -350,7 +356,7 @@ final class KeyboardUITests: XCTestCase {
         // Accept the first completion after one letter. K is itself
         // a protected shortcut and must still be a usable prefix.
         for (keys,expected,choiceX) in [
-            ([(394.0,740.0),(111,684),(198,684),(222,852),(350,797),(111,684),(222,852),(350,740)],"let me know",307.0),
+            ([(394.0,740.0),(111,684),(198,684),(222,852),(350,797),(111,684),(222,852),(350,740)],"let me know",198.0),
             ([(223.0,797.0),(328,684),(263,797),(111,684),(222,852),(176,797)],"vibe coding",220.0)
         ] {
             for (x,y) in keys { point(x,y).tap() }
@@ -408,7 +414,14 @@ final class KeyboardUITests: XCTestCase {
             point(x,y).tap()
         }
         drag(198,684,373,684,780)
-        check("want to")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"want to")
+        let winner = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        winner.name = "Centered swipe"
+        winner.lifetime = .keepAlways
+        add(winner)
+        point(408,797).tap()
+        XCTAssertEqual((field.value as? String)?.lowercased(),"want ")
+        check("want")
         // The O has no loop. Only the continuation distinguishes "too".
         point(220,740).tap() // G
         point(373,684).tap() // O
@@ -465,7 +478,7 @@ final class KeyboardUITests: XCTestCase {
         delayed.name = "Revisiting a swipe after two tapped words"
         delayed.lifetime = .keepAlways
         add(delayed)
-        point(110,634).tap()
+        point(198,634).tap()
         check("go too far away")
 
         // The bare grid now occupies the former wand position. Exercise it
@@ -484,8 +497,9 @@ final class KeyboardUITests: XCTestCase {
         // the first swipe with the quoted spelling, then repeat the drag.
         drag(67,684,242,684,700)
         let first = (field.value as? String ?? "")
-        XCTAssertTrue(first.hasSuffix(" ") && first.lowercased() != "werty ")
-        for _ in first { point(408,797).tap() }
+        XCTAssertTrue(!first.isEmpty && !first.hasSuffix(" ") && first.lowercased() != "werty")
+        point(408,797).tap()
+        XCTAssertTrue(["",field.placeholderValue ?? ""].contains(field.value as? String ?? ""))
         for x in [67.0,111,155,198,242] { point(x,684).tap() }
         XCTAssertEqual((field.value as? String ?? "").lowercased(),"werty")
         point(67,634).tap()
@@ -497,6 +511,6 @@ final class KeyboardUITests: XCTestCase {
         add(learned)
         check("werty werty")
         drag(67,684,242,684,700)
-        XCTAssertNotEqual((field.value as? String ?? "").lowercased(),"werty ")
+        XCTAssertNotEqual((field.value as? String ?? "").lowercased(),"werty")
     }
 }

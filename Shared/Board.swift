@@ -114,7 +114,7 @@ struct Board: View {
     @State private var anchor = 0.0
     @State private var offset = 0
     @State private var repeating: Task<Void,Never>?
-    @GestureState private var spaceDown = false
+    @State private var spaceDown = false
     @GestureState private var deleteDown = false
     private struct Bubble {
         let label: String
@@ -145,7 +145,7 @@ struct Board: View {
             return reduceTransparency || contrast == .increased ? base : base.opacity(0.91)
         }
         if reduceTransparency { return key }
-        if dark && systemBackdrop { return .white.opacity(0.20) }
+        if dark && systemBackdrop { return .white.opacity(0.16) }
         return key.opacity(dark ? 0.85 : 0.88)
     }
     private var rows: [String] {
@@ -384,7 +384,7 @@ struct Board: View {
         }
         #if os(iOS)
         .overlay {
-            ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating && typing.preferences.haptics,
+            ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating ? typing.preferences.keyImpact : nil,
                            origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
                            highlightMargins:systemBackdrop && marginGuideVisible,
                            ink:calibrating || typing.symbols || typing.field.literal || !choices.isEmpty ||
@@ -445,26 +445,37 @@ struct Board: View {
             .accessibilityLabel("Space").accessibilityAddTraits(.isButton)
             .accessibilityAction { typing.tap(" ") }
             .accessibilityAdjustableAction { typing.moveCursor($0 == .increment ? 1 : -1) }
-            .gesture(DragGesture(minimumDistance:0).updating($spaceDown) { _,down,_ in down = true }
-                .onChanged { value in
-                    if spaceTimer == nil {
-                        spaceTimer = Task { @MainActor in
-                            try? await Task.sleep(for:.milliseconds(320))
-                            guard !Task.isCancelled else { return }
-                            trackpad = true
-                            selectionFeedback()
-                        }
-                    }
-                    if !trackpad { anchor = value.translation.width; return }
-                    let steps = Editing.cursorSteps(value.translation.width-anchor)
-                    if steps != offset { typing.moveCursor(steps-offset); offset = steps }
-                }.onEnded { _ in
-                    if !trackpad { typing.tap(" ") }
-                    stopSpace()
-                })
-            .onChange(of:spaceDown) { _,down in if !down { stopSpace() } }
+            #if os(iOS)
+            .overlay {
+                SpaceContact(change:spaceChanged,end:spaceEnded)
+                    .accessibilityHidden(true)
+            }
+            #else
+            .gesture(DragGesture(minimumDistance:0)
+                .onChanged { spaceChanged($0.translation.width) }
+                .onEnded { _ in spaceEnded(false,ProcessInfo.processInfo.systemUptime) })
+            #endif
+    }
+    private func spaceChanged(_ translation:CGFloat) {
+        if spaceTimer == nil {
+            spaceDown = true
+            spaceTimer = Task { @MainActor in
+                try? await Task.sleep(for:.milliseconds(320))
+                guard !Task.isCancelled else { return }
+                trackpad = true
+                selectionFeedback()
+            }
+        }
+        if !trackpad { anchor = translation; return }
+        let steps = Editing.cursorSteps(translation-anchor)
+        if steps != offset { typing.moveCursor(steps-offset); offset = steps }
+    }
+    private func spaceEnded(_ cancelled:Bool,_ timestamp:Double) {
+        if !cancelled && !trackpad && spaceDown { typing.tap(" ",now:timestamp) }
+        stopSpace()
     }
     private func stopSpace() {
+        spaceDown = false
         spaceTimer?.cancel()
         spaceTimer = nil
         trackpad = false
@@ -587,6 +598,7 @@ struct Board: View {
                             SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
                         }
                         .scrollEdgeEffectHidden()
+                        .defaultScrollAnchor(.center)
                         .id(words)
                     }
                 }
@@ -807,7 +819,9 @@ struct Board: View {
         GeometryReader { bounds in
             let w = max(1,(bounds.size.width-2*outerInset)/10)
             let reserve = portraitExtension ? SuggestionBar.portraitReserve : stripHeight
-            let h = max(1,(bounds.size.height-reserve)/4)
+            let regular = portraitExtension && abs(bounds.size.height-SuggestionBar.regularHeight) < 0.5
+                && !typing.field.numeric && !(emoji && !typing.field.literal)
+            let h = regular ? SuggestionBar.regularPitch : max(1,(bounds.size.height-reserve)/4)
             VStack(spacing:0) {
                 if typing.field.numeric {
                     HStack {
@@ -841,7 +855,10 @@ struct Board: View {
                             }
                         }.frame(height:h*3)
                     } else { grid(w,h) }
-                    bottom(w,h)
+                    // Reclaim the unused padding beneath the spacebar.
+                    // The host owns everything below the extension edge.
+                    bottom(w,regular ? h-4 : h)
+                        .padding(.bottom,regular ? -7 : 0)
                 }
             }
         }
@@ -881,6 +898,37 @@ struct Board: View {
 #if os(iOS)
 import UIKit
 
+// Preserve individual lifts and their hardware timestamps even when
+// two Space taps land in the same SwiftUI update.
+private struct SpaceContact: UIViewRepresentable {
+    let change:(CGFloat)->Void
+    let end:(Bool,Double)->Void
+    func makeUIView(context:Context) -> Surface { Surface() }
+    func updateUIView(_ view:Surface, context:Context) {
+        view.change = change
+        view.end = end
+    }
+    final class Surface: UIView {
+        var change:((CGFloat)->Void)?
+        var end:((Bool,Double)->Void)?
+        private var start = CGFloat.zero
+        override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
+            guard let touch = touches.first else { return }
+            start = touch.location(in:self).x
+            change?(0)
+        }
+        override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?) {
+            if let touch = touches.first { change?(touch.location(in:self).x-start) }
+        }
+        override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
+            if let touch = touches.first { end?(false,touch.timestamp) }
+        }
+        override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent?) {
+            end?(true,0)
+        }
+    }
+}
+
 // A second thumb often lands before the first lifts. Commit the older
 // contact first, then start a new path instead of merging the two strokes.
 @MainActor protocol GridTouchFiltering {
@@ -890,7 +938,7 @@ import UIKit
 
 private struct ContactSurface: UIViewRepresentable {
     let isCalibration: Bool
-    let calibrationFeedback: Bool
+    let calibrationFeedback: CGFloat?
     let origin: CGPoint
     let grid: TapGrid
     let register: (UIView) -> Void
@@ -996,7 +1044,9 @@ private struct ContactSurface: UIViewRepresentable {
         private func makePad() -> GridPad {
             let pad = GridPad()
             pad.isAccessibilityElement = false
-            pad.backgroundColor = UIColor.label.withAlphaComponent(0.02)
+            // The backdrop supplies continuous coverage for remote hits.
+            // Painting the overlapping controls leaves seams between keys.
+            pad.backgroundColor = .clear
             pad.isMultipleTouchEnabled = true
             addSubview(pad)
             return pad
@@ -1029,7 +1079,7 @@ private struct ContactSurface: UIViewRepresentable {
                 let height = row == 0 ? origin.y+grid.height+shift : grid.height
                 pad.frame = CGRect(x:x,y:y,width:margin.active,height:height)
                 pad.backgroundColor = highlight ? UIColor.systemBlue.withAlphaComponent(0.45)
-                                               : UIColor.label.withAlphaComponent(0.02)
+                                               : .clear
             }
         }
         var grid: TapGrid?
@@ -1044,7 +1094,7 @@ private struct ContactSurface: UIViewRepresentable {
             return CGPoint(x:p.x-origin.x,y:p.y-origin.y)
         }
         var isCalibration = false
-        var calibrationFeedback = false
+        var calibrationFeedback: CGFloat?
         private lazy var generator = UIImpactFeedbackGenerator(style:.light,view:self)
         var show: (([CGPoint]) -> Void)?
         var commit: (([CGPoint],Double,Double,Bool,SwipeMotion) -> Void)?
@@ -1081,8 +1131,8 @@ private struct ContactSurface: UIViewRepresentable {
                 let letter:Bool
                 if case .key(let key) = hit { letter = key.isLetter } else { letter = false }
                 guard !roll.contains(id) else { continue }
-                if calibrationFeedback {
-                    generator.impactOccurred(intensity:0.65)
+                if let calibrationFeedback {
+                    generator.impactOccurred(intensity:calibrationFeedback,at:touch.location(in:self))
                     generator.prepare()
                 }
                 let rolling = active != nil
@@ -1168,7 +1218,10 @@ private struct SuggestionColumns: SwiftUI.Layout {
 
     func placeSubviews(in bounds:CGRect, proposal:ProposedViewSize, subviews:Subviews, cache:inout ()) {
         let ideal = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
-        let widths = SuggestionBar.widths(available:bounds.width,ideal:ideal)
+        // With two choices, reserve a matching empty right slot if the
+        // labels fit. Keep the literal and winner tappable on narrow screens.
+        let pair = ideal.count == 2 && SuggestionBar.requiredWidth(ideal:ideal+[ideal[0]]) <= bounds.width
+        let widths = SuggestionBar.widths(available:bounds.width,ideal:pair ? ideal+[ideal[0]] : ideal)
         var x = bounds.minX
         for (view,width) in zip(subviews,widths) {
             view.place(at:CGPoint(x:x,y:bounds.midY),anchor:.leading,

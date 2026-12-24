@@ -53,8 +53,9 @@ typing.choose("Hello")
 precondition(text == "Hello ")
 typing.swipe(Layout.path("world"),fallback:"w")
 precondition(text == "Hello world ")
+precondition(typing.displayedOptions[1] == typing.options.first && typing.highlightedOption == typing.options.first)
 typing.beginDelete()
-precondition(text == "Hello world")
+precondition(text == "Hello ")
 typing.dragDelete(steps:1)
 typing.endDelete()
 precondition(text == "Hello ")
@@ -1102,7 +1103,7 @@ do {
     typing.swipe(rare,fallback:"h")
     expect(text == "hi " && typing.emojiSuggestion?.emoji == "👋","commit hi and offer wave")
     typing.backspace()
-    expect(text == "hi","first delete removes only the swipe space")
+    expect(text.isEmpty && typing.undoLast() && text == "hi ","remove and restore swipe with its space")
 }
 // Uneven corner cutting on a phone can shift a whole later segment.
 for (word,j) in [("coffee",4),("early",13),("water",14),("parking",20),("camera",46)] {
@@ -1442,7 +1443,8 @@ prefs.removePersistentDomain(forName:suite)
 
 for (input,target) in [("onbmybway","on my way"),("youbsoon","you soon"),("iloveyou","i love you"),("letmeknow","let me know")] {
     expect(typeLine(input+" ") == target+" ","multiword "+input)
-    expect(typing.undoLast() && text == input,"multiword undo "+input)
+    typing.backspace()
+    expect(text == input,"Delete restores unsplit input "+input)
     expect(typeLine(input+" ") == input+" ","remember refused split "+input)
 }
 for (input,target) in [("i lobe you","i love you"),("i eamt ti gi hone","i want to go home"),("ill be there in 5","I'll be there in 5"),("cant wait","can't wait")] {
@@ -1450,7 +1452,9 @@ for (input,target) in [("i lobe you","i love you"),("i eamt ti gi hone","i want 
     expect(typing.displayedOptions.contains(target),"offer "+target)
     typing.choose(target)
     expect(text == target+" ","accept "+target)
-    expect(typing.undoLast() && text == input+" ","undo "+target)
+    typing.beginDelete()
+    typing.endDelete()
+    expect(text == input+" ","Delete restores the original phrase "+target)
     _ = typeLine(input+" ")
     expect(!typing.displayedOptions.contains(target),"phrase rejection "+target)
 }
@@ -1546,7 +1550,8 @@ expect(text == "food ","precise different gesture stays food")
 replay.resetPreferences()
 let retype = fresh()
 retype.swipe(ambiguous,fallback:"f")
-for _ in "food " { retype.backspace() }
+retype.backspace()
+expect(text.isEmpty,"one Delete clears a rejected swipe")
 for c in "good " { retype.tap(String(c)) }
 let corrected = fresh()
 corrected.swipe(nearbyPath,fallback:"f")
@@ -2193,7 +2198,8 @@ do {
     reloaded.resetPreferences()
     tapMessage(reloaded,"yeah ")
     reloaded.swipe(path,fallback:"i")
-    for _ in "if " { reloaded.backspace() }
+    reloaded.backspace()
+    expect(text == "yeah ","one Delete preserves the swipe cue")
     for c in "ig " { reloaded.tap(String(c)) }
     let afterRetype = EditMemory(prefs)
     expect(afterRetype.matchingSwipes(trail,prefix:["yeah"])[afterRetype.swipeID("ig")] != nil,"retype keeps the original cue")
@@ -2450,9 +2456,9 @@ do {
         elapsed += editor.repeatDelete() ?? 0
         expect(contents == original.dropLast(i+2) && pulses == i+1,"single repeat \(i)")
     }
-    expect(elapsed == 1500,"word acceleration delay")
+    expect(elapsed == 1875,"word acceleration delay")
     for _ in 0..<7 { elapsed += editor.repeatDelete() ?? 0 }
-    expect(contents == "one two three four five " && elapsed == 4020 && pulses == 19,"one word per tick")
+    expect(contents == "one two three four five " && elapsed == 4395 && pulses == 19,"one word per tick")
     expect(editor.repeatDelete() == 360 && contents == "one two three " && pulses == 20,"two words per tick")
     editor.endDelete()
     expect(editor.repeatDelete() == nil && pulses == 20,"lift stops repeat")
@@ -2486,10 +2492,45 @@ do {
     expect(Editing.repeatCount(String(repeating:"a",count:80),words:2) == 24,"bound a batch")
     expect(Editing.deleteRepeat(50,literal:true).words == 0,"numeric fields stay precise")
 }
+do {
+    _ = typeLine("",prefix:"hello ")
+    typing.swipe(Layout.path("world"),fallback:"w")
+    let swipe = text
+    typing.beginDelete()
+    expect(text == "hello ","remove only the latest swipe")
+    _ = typing.repeatDelete()
+    typing.endDelete()
+    expect(text == "hello" && typing.undoLast() && text == swipe,"hold continues by character and Undo restores both steps")
+    typing.backspace()
+    expect(text == "hello world","Undo does not rearm swipe removal")
+    _ = typeLine("",prefix:"hello ")
+    typing.swipe(Layout.path("world"),fallback:"w")
+    text += "!"
+    typing.backspace()
+    expect(text == swipe,"external text cancels whole-swipe deletion")
+    _ = typeLine("",prefix:"hello ")
+    typing.afterCursor = { " today" }
+    typing.swipe(Layout.path("world"),fallback:"w")
+    expect(text == "hello world","swipe before existing separator")
+    typing.backspace()
+    expect(text == "hello ","remove only the inserted swipe")
+    typing.afterCursor = { "" }
+    for input in ["","good ","vibe cdoi","let me k","were ready "] {
+        _ = typeLine(input)
+        let words = typing.displayedOptions
+        if let best = typing.highlightedOption, words.count > 1 {
+            expect(words[1] == best,"center highest suggestion for "+input)
+        }
+    }
+}
 _ = typeLine("thnaks ")
 typing.beginDelete()
 typing.endDelete()
-expect(text == "thanks","Delete after autocorrect removes exactly one character")
+expect(text == "thnaks","Delete reverts the last autocorrection")
+typing.tap(" ")
+expect(text == "thnaks ","Space leaves the rejected spelling alone")
+typing.backspace()
+expect(text == "thnaks","plain typed word loses just its space")
 var delta = 0
 typing.move = { delta += $0 }
 _ = typeLine("teh ")
@@ -2522,8 +2563,38 @@ expect(grid.resolve(Point(0.01,1.4)) == .key("a") && grid.resolve(Point(9.99,1.9
 expect(grid.resolve(Point(1.4,2.25)) == .key("z") && grid.resolve(Point(8.59,2.85)) == .key("m"),"wider Z and M targets")
 expect(grid.resolve(Point(1.25,2.3)) == .shift && grid.resolve(Point(8.75,2.4)) == .delete,"retain shift and delete")
 expect(SuggestionBar.height == 44 && SuggestionBar.portraitReserve == 48 &&
-       SuggestionBar.keyboardHeight(compact:false) == 272 &&
-       SuggestionBar.keyboardHeight(compact:true) == 210, "reserve a full prediction strip and four 56 pt key rows")
+       SuggestionBar.keyboardHeight(compact:false,width:440) == 272 &&
+       SuggestionBar.keyboardHeight(compact:true,width:874) == 210, "reserve a full prediction strip and four 56 pt key rows")
+do {
+    typing.deferSwipeSpace = true
+    func to() { typing.swipe(Layout.path("to"),fallback:"t") }
+    _ = typeLine("")
+    to()
+    expect(text == "to","no trailing space after QuickPath")
+    typing.tap(" ")
+    expect(text == "to ","explicit Space after a swipe adds one separator")
+    _ = typeLine("")
+    to()
+    to()
+    expect(text == "to to","automatic separator between swipes")
+    typing.backspace()
+    expect(text == "to ","remove one complete swipe and preserve the preceding delimiter")
+    _ = typeLine("")
+    to()
+    typing.tap(".")
+    expect(text == "to.","place punctuation against a swipe")
+    _ = typeLine("go ")
+    to()
+    for c in "far" { typing.tap(String(c)) }
+    expect(text == "go to far" && typing.highlightedOption == "too far","deferred spacing preserves mixed repairs")
+    typing.deferSwipeSpace = false
+}
+let portraitTop = 874 - 75 - SuggestionBar.keyboardHeight(compact:false,width:402)
+expect(portraitTop == 546,"match native Notes keyboard edge on a 402 pt phone")
+for (row,y) in [1794,1956,2118,2280].enumerated() {
+    let top = portraitTop + SuggestionBar.portraitReserve + Double(row)*SuggestionBar.regularPitch + TapGrid.vertical
+    expect(Int((top*3).rounded()) == y,"match native keycap top in row "+String(row))
+}
 expect(abs(SuggestionBar.portraitReserve+TapGrid.vertical-52) < 0.2,"native top edge to first keycap")
 func visibleShortcut(_ choice:SuggestionBar.Shortcut, paste:Bool = false, snippets:Bool = false,
                      undo:Bool = false) -> SuggestionBar.Action? {
@@ -2815,10 +2886,25 @@ do {
     expect(SwipeSensitivity.balanced.accepts(swipe,duration:0.2,midWord:false,rollover:true,movingFor:0.14),
            "long overlapping swipe")
 }
+do {
+    var h = Preferences()
+    expect(h.keyImpact == 0.65,"default impact")
+    h.hapticStrength = 150
+    expect(h.keyImpact == 1,"cap key strength")
+    h.hapticStrength = -5
+    expect(h.keyImpact == 0.05,"minimum key strength")
+    h.hapticStrength = 35
+    h.haptics = false
+    expect(h.keyImpact == nil,"mute independent of strength")
+    let data = try JSONEncoder().encode(h)
+    var restored = try JSONDecoder().decode(Preferences.self,from:data)
+    restored.haptics = true
+    expect(restored.keyImpact == 0.35,"remember key strength across mute and relaunch")
+}
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
 expect(legacy.learnFromTyping && legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
 expect(legacy.tapAreas == TapAreas(),"older settings get full margin coverage")
-expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 200 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
+expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 575 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
 var settings = Preferences()
 settings.deleteDelay = 0
 expect(settings.deleteDelay == 100,"bound minimum repeat delay")

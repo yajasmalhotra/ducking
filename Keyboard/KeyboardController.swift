@@ -38,7 +38,8 @@ private final class KeyboardInputView: UIInputView {
 // Observe touch-down without claiming the gesture or waiting for SwiftUI to
 // render a changed key. This also covers two-thumb rollover and control keys.
 private final class KeyPressObserver: UIGestureRecognizer {
-    var haptics = true
+    var intensity: CGFloat?
+    private var lastPosition: CGPoint?
     private var impact: UIImpactFeedbackGenerator?
     private var selection: UISelectionFeedbackGenerator?
 
@@ -53,17 +54,19 @@ private final class KeyPressObserver: UIGestureRecognizer {
     }
 
     func prepare() {
-        if haptics { impact?.prepare() }
+        lastPosition = nil
+        if intensity != nil { impact?.prepare(); selection?.prepare() }
     }
 
     func pulse() {
-        guard haptics else { return }
-        impact?.impactOccurred(intensity:0.65)
+        guard let intensity else { return }
+        if let lastPosition { impact?.impactOccurred(intensity:intensity,at:lastPosition) }
+        else { impact?.impactOccurred(intensity:intensity) }
         impact?.prepare()
     }
 
     func select() {
-        guard haptics else { return }
+        guard intensity != nil else { return }
         selection?.selectionChanged()
         selection?.prepare()
     }
@@ -79,8 +82,15 @@ private final class KeyPressObserver: UIGestureRecognizer {
            }).min(by:{ $0.timestamp < $1.timestamp }) {
             grid.finish(at:next.timestamp,rollover:true)
         }
-        guard haptics, touches.contains(where: { ($0.view as? GridTouchFiltering)?.accepts($0) ?? true }) else { return }
-        pulse()
+        guard intensity != nil, let view else { return }
+        for touch in touches {
+            // A letter's UIControl forwards to the same grid that decides
+            // whether a contact at the edge counts as a key.
+            let grid = (touch.view as? GridTouchFiltering) ?? (touch.view?.superview as? GridTouchFiltering)
+            guard grid?.accepts(touch) != false else { continue }
+            lastPosition = touch.location(in:view)
+            pulse()
+        }
     }
     override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
         if numberOfTouches <= touches.count { state = .failed }
@@ -105,13 +115,14 @@ final class KeyboardController: UIInputViewController {
         [.left,.right]
     }
     private var keyboardHeight: CGFloat {
-        SuggestionBar.keyboardHeight(compact:traitCollection.verticalSizeClass == .compact)
+        SuggestionBar.keyboardHeight(compact:traitCollection.verticalSizeClass == .compact, width:view.bounds.width)
     }
     override func viewDidLoad() {
         super.viewDidLoad()
         // UIKit owns the mic below the keyboard on supported devices.
         // Advertising a custom dictation key would suppress that control.
         hasDictationKey = false
+        typing.deferSwipeSpace = true
         typing.context = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return nil }
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""
@@ -165,7 +176,7 @@ final class KeyboardController: UIInputViewController {
             let vocabulary = await Task.detached(priority:.utility) { SystemVocabulary(entries) }.value
             if !Task.isCancelled { self?.typing.systemVocabulary = vocabulary }
         } : nil
-        presses.haptics = typing.preferences.haptics
+        presses.intensity = typing.preferences.keyImpact
         presses.prepare()
         host?.rootView = Board(typing:typing,
             switcher:needsInputModeSwitchKey ? AnyView(Globe(controller:self)) : nil,

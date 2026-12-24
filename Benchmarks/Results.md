@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 70 · iPhone keyboard behavior
+
+The [paired UI replay](KeyboardParity.swift) drives the same independent text field on a disposable iPhone 18 Pro simulator, using the same tap coordinates and drag velocities for Apple English and Ducking. It reads the exact field contents, including trailing spaces. These are individual observations. Repeat thresholds vary with simulator load.
+
+| Gesture | Apple | Ducking |
+| --- | --- | --- |
+| Double-tap Space after Hi | `Hi. ` | `Hi. ` |
+| Tap Delete after that period | `Hi.` | `Hi.` |
+| Swipe T to O | `To` | `To` |
+| Tap H then I after that swipe | `To hi` | `To hi` |
+| Press Space instead | `To ` | `To ` |
+| Swipe twice and tap Delete | `To ` | `To ` |
+| Swipe then type a period | `To.` | `To.` |
+| Type Hi, period, Space, A | `Hi. A` | `Hi. A` |
+| Hold Delete on `Hello ` for 400 or 550 ms | `Hello` | `Hello` |
+| Hold for 600 ms | `Hell` | `Hell` |
+| Hold for 900 ms | `H` | `H` |
+
+Ducking intentionally restores the pre-correction spelling on the first Delete. On first exposure to “Teh ” both corrected to “The ”. Apple's Delete gave “The” and Ducking restored “Teh”. Ducking also remembers the rejected correction. The later symbol-layer probe depends on locale and layout. Both keyboards stayed on symbols after a period followed by clearing the text field.
+
+The 1206 × 2622 phone reference and the new simulator keyboard begin at y = 1638. The four keycap tops match at 1794, 1956, 2118 and 2280 pixels. Horizontal bounds matched on all four rows. The iOS host clips the extension at 2397 px, 12 px above the bottom of Apple’s last keycaps. Ducking keeps those corners within the available area. The earlier overlap between translucent hit surfaces was removed.
+
+Ducking requests a light UIKit impact at touch-down and one per repeat or drag deletion step. The user-selected percentage sets the intensity parameter. The extension passes touch coordinates to UIKit. Holding Space and choosing accented characters use UIKit selection feedback. Simulator tests check settings and repeat requests. They cannot measure actuator output or establish Apple’s private intensity values.
+
 ## Build 69 · Off-center short swipes
 
 The same imprecise swipe can now give “bread and” or “ask anne”. Ducking compares up to two nearby common words with the original leader. The model measures how closely the shape matches after subtracting the average offset. It also checks the unadjusted path, motion, word frequency and preceding phrase. A strongly conflicting motion keeps the challenger out of first place. The original leader stays on the bar when the new model promotes an alternative.

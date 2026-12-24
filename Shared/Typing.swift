@@ -173,7 +173,13 @@ final class Typing: ObservableObject {
             if let best = primaryAlongside(match) { return [match.trigger,best,match.output] }
             return [match.trigger,match.output]
         }
-        guard let literal else { return options }
+        guard let literal else {
+            // Keep ranking order intact for corrections and gesture learning.
+            guard options.count > 1 else { return options }
+            var displayed = options
+            displayed.swapAt(0,1)
+            return displayed
+        }
         return Array(([literal]+options.filter { $0 != literal }).prefix(3))
     }
     private func primaryAlongside(_ match:SystemOffer) -> String? {
@@ -184,7 +190,7 @@ final class Typing: ObservableObject {
     var highlightedOption: String? {
         if let offer = systemOffer { return offer.output }
         if let match = systemCompletion { return primaryAlongside(match) ?? match.output }
-        guard hasInput, let first = options.first else { return nil }
+        guard let first = options.first else { return nil }
         // Keep the quoted input available even when it is itself a word.
         // Highlight a matching continuation, never an unrelated rewrite.
         guard first == literal else { return first }
@@ -200,6 +206,16 @@ final class Typing: ObservableObject {
     // word. Never use these rows for learning or store them in preferences.
     private var reviewRows = [[String]]()
     private var committed = false
+    private var justSwiped = false
+    // iOS keeps the caret against the swipe until another word starts.
+    // Desktop clients may still request an immediate separator.
+    var deferSwipeSpace = false
+    private func startFollowingWord() {
+        guard deferredSpace, context() == snapshot, canReplace() else { return }
+        insert(" ")
+        replacing += " "
+        snapshot = context()
+    }
 
     @Published var capsLock = false
     private var shiftTime = -Double.infinity
@@ -392,6 +408,7 @@ final class Typing: ObservableObject {
         resetWord()
         lastPath = []
         committed = false
+        justSwiped = false
         replacing = ""
     }
     private func resetWord() {
@@ -443,6 +460,7 @@ final class Typing: ObservableObject {
         phrase = nil
         snapshot = current
         committed = false
+        justSwiped = false
         lastPath.removeAll()
         // A selection hides the editable prefix. Only a real empty string
         // means the caret is at the beginning of an empty paragraph.
@@ -560,10 +578,7 @@ final class Typing: ObservableObject {
         lastSpace = raw == " " ? now : -.infinity
         // The space or punctuation to the right belongs to the host.
         // Add an internal separator only if the user starts another word.
-        if deferredSpace, raw.first?.isLetter == true, context() == snapshot, canReplace() {
-            insert(" ")
-            refresh()
-        }
+        if raw.first?.isLetter == true || raw.first?.isNumber == true { startFollowingWord() }
         let aligned = context() == snapshot
         var continued = aligned && predictions && !field.literal ? reviewRows : []
         if !aligned {
@@ -741,10 +756,8 @@ final class Typing: ObservableObject {
     // step gets one impact, even when it needs several proxy calls.
     func beginDelete() {
         endDelete()
-        guard let before = context(), !before.isEmpty else { backspace(); return }
-        let remainder = Editing.deletionCount(before)-1
-        if removeSuffix(1,from:before,continuing:false,feedback:false) {
-            deletePress = DeletePress(firstRemainder:remainder)
+        if let remaining = initialDelete() {
+            deletePress = DeletePress(firstRemainder:remaining)
         }
     }
 
@@ -785,15 +798,31 @@ final class Typing: ObservableObject {
 
     func backspace() {
         endDelete()
+        _ = initialDelete()
+    }
+
+    // One semantic edit per press. A drag counts an entire swipe or
+    // correction as its first step. Repeat ticks always erase normally.
+    private func initialDelete() -> Int? {
         guard let before = context(), !before.isEmpty else {
             // A selection hides the prefix. Let the host delete it atomically.
             lastSpace = -.infinity
             resetWord()
             erase()
             refresh()
-            return
+            return nil
         }
-        removeSuffix(1,from:before,continuing:false,feedback:false)
+        var count = 1
+        if before == snapshot, !field.literal {
+            // Only spelling and phrase corrections carry a rejection pair.
+            // Paste, emoji, punctuation and previous deletions also use Undo.
+            if let change = undo, !change.from.isEmpty, undoLast() { return 0 }
+            if justSwiped, committed, !replacing.isEmpty, before.hasSuffix(replacing), canReplace() {
+                count = replacing.count
+            }
+        }
+        let remainder = max(0,Editing.deletionCount(before)-count)
+        return removeSuffix(count,from:before,continuing:false,feedback:false) ? remainder : nil
     }
 
     @discardableResult private func removeSuffix(_ count:Int, from before:String,
@@ -986,6 +1015,7 @@ final class Typing: ObservableObject {
     private var deferredSpace: Bool { committed && !replacing.isEmpty && replacing.last != " " }
 
     func swipe(_ points: [Point], fallback: String) {
+        if deferSwipeSpace { startFollowingWord() }
         lastSpace = -.infinity
         let current = context()
         let text = current ?? ""
@@ -1051,8 +1081,9 @@ final class Typing: ObservableObject {
             swipePrefix = nil
         }
         guard let first = candidates.first else { tap(fallback); return }
+        let separator = deferSwipeSpace || separated ? "" : " "
         if let prior, !hasDraftChoice {
-            if let edit = repair(prior,next:candidates[0],separator:" ") {
+            if let edit = repair(prior,next:candidates[0],separator:separator) {
                 if !memory.contains(edit.original,edit.label) { phrase = edit }
             } else if learnsSwipes, useHabits,
                let prefix = prior.authored, prefix.last == prior.left {
@@ -1062,7 +1093,8 @@ final class Typing: ObservableObject {
             }
         }
         if text.last?.isLetter == true { insert(" ") }
-        commit(first,space:!separated)
+        commit(first,space:!separator.isEmpty)
+        justSwiped = true
         if hasDraftChoice || separated {
             reviewRows.removeAll()
             recentSwipes.removeAll()
@@ -1084,7 +1116,7 @@ final class Typing: ObservableObject {
         }
         options = candidates
         if let phrase { options[0] = phrase.label }
-        if let tapped { suggestTapRepair(tapped,word:candidates[0],separator:" ",swiped:true) }
+        if let tapped { suggestTapRepair(tapped,word:candidates[0],separator:separator,swiped:true) }
         suggestLaterSwipe(swiped:true)
     }
     // Repeated letters and punctuation can yield identical swipe paths.
@@ -1218,11 +1250,13 @@ final class Typing: ObservableObject {
             options = []
             return
         }
+        let swipeAlternative = justSwiped
         let addSpace = !deferredSpace
         resetWord()
         for _ in suffix { erase() }
         lastPath = []
         commit(word,space:addSpace)
+        justSwiped = swipeAlternative
         options = []
     }
 
@@ -1245,13 +1279,14 @@ final class Typing: ObservableObject {
               let snapshot, let model, snapshot == context() else { return }
         let tail = Array(reviewRows.suffix(3))
         let original = tail.map { $0[0] }.joined(separator:" ")
-        guard original.count <= 32, snapshot.hasSuffix(original+" ") else { return }
-        let before = String(snapshot.suffix(96).dropLast(original.count+1))
+        let separator = swiped && deferredSpace ? "" : " "
+        guard original.count <= 32, snapshot.hasSuffix(original+separator) else { return }
+        let before = String(snapshot.suffix(96).dropLast(original.count+separator.count))
         let choices = [tail[0],[tail[1][0]],[tail[2][0]]]
         guard let best = model.readings(choices,prefix:Self.swipeContext(before)).first,
               best.gain > 0.75, !memory.contains(original,best.text),
               let label = SentenceReview.checked(best.text,source:original,dictionary:Set(personal.keys)) else { return }
-        phrase = (label,original," ",nil)
+        phrase = (label,original,separator,nil)
         options = [label]+Array(swiped ? options.dropFirst().prefix(2) : options.prefix(2))
     }
 
