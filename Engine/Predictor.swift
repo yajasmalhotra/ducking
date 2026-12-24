@@ -175,8 +175,29 @@ final class Predictor {
         let text: String
         let letters: [Character]
         let prior: Double
+        let mask: UInt32
+
+        init(text:String,prior:Double) {
+            self.text = text
+            self.prior = prior
+            letters = Array(text)
+            mask = Self.letterMask(letters)
+        }
+
+        // Each edit can add or remove at most one distinct letter.
+        // Ignore non-ASCII graphemes to keep this a lower bound.
+        static func letterMask(_ chars:[Character]) -> UInt32 {
+            var mask:UInt32 = 0
+            for c in chars {
+                if let byte = c.asciiValue, (97...122).contains(byte) {
+                    mask |= 1 << (byte-97)
+                }
+            }
+            return mask
+        }
     }
     private var words = [Word]()
+    private var openingWords = [Word]()
     private var starting = [Character:[Int32]]()
     private var ending = [Character:[Int32]]()
     private var language: SwipeLanguage?
@@ -497,7 +518,7 @@ final class Predictor {
                 pairs[w,default:[:]][String(decoding:rest[..<second],as:UTF8.self)] = log1p(n)
             } else {
                 known.insert(w)
-                words.append(Word(text:w,letters:Array(w),prior:log1p(n)))
+                words.append(Word(text:w,prior:log1p(n)))
             }
         }
         // Subtitle spellings often omit the apostrophe. Use only contractions
@@ -532,7 +553,7 @@ final class Predictor {
         // Supplemental entries can be swiped and suggested, but never
         // become automatic replacements solely because they are listed.
         for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
-            words.append(Word(text:term,letters:Array(term),prior:log(12.0)))
+            words.append(Word(text:term,prior:log(12.0)))
         }
         for (i,word) in words.enumerated() {
             if let first = word.letters.first, let last = word.letters.last {
@@ -540,6 +561,9 @@ final class Predictor {
                 ending[last,default:[]].append(Int32(i))
             }
         }
+        // The empty field and sentence boundaries share a context-free
+        // shortlist. Build it once on the model loader, before publication.
+        openingWords = rank("",chars:[]) { _ in 0 }
         // At sentence start, allow a much more frequent contracted form
         // to lead. Keep real words intact when committing with Space.
         for (letters,form) in optionalContractions {
@@ -4410,19 +4434,34 @@ final class Predictor {
         let exact = recognizes(s)
         let shortcut = Self.shorthand.contains(s)
         let term = known.contains(s) ? nil : terms[s]
-        let baseline = shortcut || term != nil ? [] : rank(previous,chars:chars) { word in
-            if s.isEmpty { return 0 }
-            if word.text == s { return -2 }
-            if word.text.hasPrefix(s) { return 0.17*Double(word.letters.count-chars.count) }
-            guard chars.count >= 2, abs(chars.count-word.letters.count)<=2 else { return nil }
-            let limit = chars.count >= 5 ? 2 : 1
-            let edits = Self.tapDistance(chars,word.letters,limit:limit)
-            guard edits <= limit else { return nil }
-            let nearby = edits == 1 && chars.count == word.letters.count && zip(chars,word.letters).allSatisfy { a,b in
-                guard let x = Layout.centers[a], let y = Layout.centers[b] else { return a == b }
-                return x.distance(y) < 1.3
+        let mask = Word.letterMask(chars)
+        let limit = chars.count >= 5 ? 2 : 1
+        let baseline:[Word]
+        if shortcut || term != nil {
+            baseline = []
+        } else if chars.isEmpty && previous.isEmpty {
+            baseline = openingWords
+        } else {
+            baseline = rank(previous,chars:chars) { word in
+                if chars.isEmpty { return 0 }
+                let missing = mask & ~word.mask
+                guard missing.nonzeroBitCount <= limit else { return nil }
+                // A completion may add arbitrarily many distinct letters.
+                // Test it before bounding the reverse direction.
+                if missing == 0 && word.letters.starts(with:chars) {
+                    if word.letters.count == chars.count { return -2 }
+                    return 0.17*Double(word.letters.count-chars.count)
+                }
+                guard chars.count >= 2, abs(chars.count-word.letters.count) <= limit,
+                      (word.mask & ~mask).nonzeroBitCount <= limit else { return nil }
+                let edits = Self.tapDistance(chars,word.letters,limit:limit)
+                guard edits <= limit else { return nil }
+                let nearby = edits == 1 && chars.count == word.letters.count && zip(chars,word.letters).allSatisfy { a,b in
+                    guard let x = Layout.centers[a], let y = Layout.centers[b] else { return a == b }
+                    return x.distance(y) < 1.3
+                }
+                return Double(edits) - (nearby ? 0.28 : 0) + (exact ? 0.45 : 0)
             }
-            return Double(edits) - (nearby ? 0.28 : 0) + (exact ? 0.45 : 0)
         }
         let matches = language.map {
             partialWords(s,after:previous.lowercased(),prefix:phrasePrefix,language:$0,repairs:baseline,exact:exact)

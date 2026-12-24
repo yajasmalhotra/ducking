@@ -204,6 +204,19 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    expect(typeLine("hellp") == "hellp" && typing.highlightedOption == "hello","pending repair")
+    // Change once during eligibility checking. The subsequent phrase
+    // suggestion also asks for eligibility after the separator is inserted.
+    var moved = false
+    typing.canReplace = {
+        if !moved { moved = true; text = "cursor moved" }
+        return true
+    }
+    typing.tap(" ")
+    typing.canReplace = { true }
+    expect(text == "cursor moved ","recheck the document after replacement eligibility changes")
+}
+do {
     for raw in ["Oct","oct","aps","neatest","IDK","ig","realllly","TONIGJT","toNigjt"] {
         expect(typeLine(raw+" ") == raw+" ","preserve an intentional spelling "+raw)
     }
@@ -1099,6 +1112,17 @@ for term in ["clanker","glazing","larping","mewing","ragebaiting","doomscrolled"
 expect(Typing.swipeContext("he said I’m on ") == ["i'm","on"],"normalize contractions")
 expect(Typing.swipeContext("please turn. ") == [],"swipe context stops at a sentence boundary")
 expect(Typing.swipeContext("take off\nTurn ") == ["turn"],"new line resets swipe context")
+for document in ["", "two  words    ", "he said I’m on ", "abc.  it's  déjà vu", "hi 👋🏽 hello\nTry me",
+                 "e\u{301}lan, 中文 now ", String(repeating:"one two  three ",count:9),String(repeating:"x",count:105)] {
+    for count in 0...document.count {
+        let prefix = document.suffix(96).dropLast(count)
+        let adjacent = prefix.reversed().prefix { $0.isLetter || $0 == " " || $0 == "'" || $0 == "’" }
+        let expected = String(adjacent.reversed()).split(separator:" ").suffix(2).map {
+            String($0).lowercased().replacingOccurrences(of:"’",with:"'")
+        }
+        expect(Typing.swipeContext(document,dropping:count) == expected,"bounded two-word context at \(count)")
+    }
+}
 expect(expanded.swipe(Layout.path("met"),after:"we",phrasePrefix:["we"]).first == "met","sentence opening we met")
 expect(expanded.swipe(Layout.path("met"),after:"we",phrasePrefix:["can","we"]).first == "meet","can we meet")
 expect(expanded.swipe(Layout.path("meet"),after:"we",phrasePrefix:["when","we"]).first == "met","when we met")

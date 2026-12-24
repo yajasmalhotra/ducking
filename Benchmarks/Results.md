@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 90 · Sustained typing
+
+[Per-tap simulator replay](Human/README.md#sustained-typing) against 3b48335 on iOS 27.3. Each column is the median of six runs of the same 300 sentences. Each group of four used builds 89, 90, 90, 89. Every run started a fresh process and waited for prediction loading before timing.
+
+| Work across 17,092 taps | Build 89 | Build 90 |
+|---|---:|---:|
+| Median letter | 92.48 µs | 62.60 µs |
+| Letter p95 | 176.21 µs | 123.88 µs |
+| Letter p99 | 218.46 µs | 180.98 µs |
+| Median separator | 269.83 µs | 250.67 µs |
+| Separator p95 | 346.31 µs | 320.21 µs |
+| Separator p99 | 414.10 µs | 379.98 µs |
+| Total measured editor time | 2,238.47 ms | 1,711.69 ms |
+| Observable change notifications | 36,998 | 17,497 |
+| Context reads | 40,153 | 34,185 |
+| Replacement eligibility checks | 6,075 | 6,075 |
+
+The editor spent 23.5% less time handling taps and reading suggestion state. It skips impossible edit distances using a distinct-letter mask, preserves longer prefix completions, precomputes the opening shortlist and scans only the last two context words. It also reuses a verified post-insertion snapshot and avoids redundant Shift publications. The editor still checks the document before erasing an autocorrected token.
+
+The 17,092 sentence taps and 34,833 additional taps from mobile and single-slip fixtures produced byte-identical traces across builds. They cover text, Shift, undo availability, literal, highlight and displayed options. This checks behavior against the previous build, including its remaining mistakes. The simulated editor uses UIKit spelling and an in-memory host. The measurements exclude proxy latency, drawing and presentation. A change notification does not necessarily cause a separate frame.
+
+In a separate [startup check](Human/README.md#fresh-process-prediction-startup) with ten new processes per build, median first suggestions took 55.38 ms on Build 89 and 55.83 ms on Build 90. Process CPU time was 71.75 and 72.50 ms respectively. Peak resident memory was 69.72 and 69.54 MiB. These small differences fall within the spread of the runs. Both Release builds and the iPhone signature verification passed. The full regression suite and installed simulator tests for adaptive boundaries, compound typing and typed repairs passed.
+
 ## Build 89 · Faster prediction startup
 
 [Fresh-process editor benchmark](Human/README.md#fresh-process-prediction-startup) against debfa27 in the iOS 27.3 simulator. Each column reports the median of ten new processes. Runs alternated in groups of four, first 88, then 89 twice, then 88 again.

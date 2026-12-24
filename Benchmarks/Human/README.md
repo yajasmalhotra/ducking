@@ -2132,3 +2132,45 @@ PY
 ```
 
 The four numeric columns measure synchronous editor setup in milliseconds, elapsed milliseconds from construction to the first nonempty suggestion publication, process CPU milliseconds across all threads, and peak process resident memory in MiB at that point. Every row comes from a new process. System file caches can stay warm. The measurement excludes the host proxy, drawing, system keyboard transitions, and any delay before the benchmark starts. Simulator process memory includes shared frameworks and differs from the device extension's memory footprint.
+
+## Sustained typing
+
+Use the English sentences and contextual mobile input from [neighboring keys on first use](#neighboring-keys-on-first-use), an absolute scratch directory `d` and a disposable booted English simulator `id`. Use only public fixtures. Trace mode writes the full host text at every tap.
+
+```sh
+mkdir -p "$d/89"
+git archive 3b48335 Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/89" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$d/89"/Engine/*.swift "$d/89"/Shared/*.swift Benchmarks/Human/Sustained.swift -o "$d/tap89"
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Sustained.swift -o "$d/tap90"
+python3 - "$d/english.txt" <<'PY' > "$d/sample"
+import random, re, sys
+data = [l.strip().lower() for l in open(sys.argv[1]) if re.fullmatch("[a-zA-Z .!?,']{30,140}", l.strip())]
+print(*random.Random(90231).sample(data, 300), sep='\n')
+PY
+python3 - "$d/contextual" "$d/slip.883721" <<'PY' > "$d/errors"
+import random, re, sys
+rng = random.Random(90750)
+for name in sys.argv[1:]:
+    rows = [l.split('\t') for l in open(name)]
+    pairs = [(r[3].strip().lower(), r[2].lower()) for r in rows]
+    for prev, word in rng.sample([p for p in pairs if re.fullmatch("[a-z'_]+", p[0]+p[1])], 1250):
+        print(('' if prev == '_' else prev+' ')+word+' ')
+PY
+for f in sample errors; do
+    for tag in 89 90; do
+        xcrun simctl spawn "$id" "$d/tap$tag" "$PWD/Engine/model.tsv" "$d/$f" --trace > "$d/$f.$tag.trace"
+    done
+    cmp "$d/$f.89.trace" "$d/$f.90.trace" || exit 1
+done
+for trial in 1 2 3; do
+    for tag in 89 90 90 89; do
+        echo "$tag"
+        xcrun simctl spawn "$id" "$d/tap$tag" "$PWD/Engine/model.tsv" "$d/sample"
+    done
+done > "$d/timing"
+```
+
+Each run uses a fresh editor and waits for the first suggestions. Each line starts a new field. Letters use key centers, with 85 ms between simulated timestamps and no wall-clock sleep. The editor uses UIKit spelling and reads the last 96 characters of a local string. The trace records text, Shift, undo availability, literal, highlight and displayed choices. The error replay uses only the raw spellings and preceding words from the source rows, discarding target labels and motion coordinates.
+
+The timed run measures the tap handler and reading its suggestion state. Each group reports count, p50, p95 and p99 in microseconds and total milliseconds. Add both groups' totals within each run before taking the median across runs. The final line counts change notifications, host context reads and replacement eligibility checks. Notifications can be coalesced. These numbers exclude rendering, proxy round trips and keyboard presentation.

@@ -299,7 +299,9 @@ final class Typing: ObservableObject {
         }
     }
     private static func normalized(_ word:String) -> String {
-        word.lowercased().replacingOccurrences(of:"’",with:"'")
+        let lower = word.lowercased()
+        // U+2019 starts with 0xE2. Skip Foundation replacement on ordinary ASCII.
+        return lower.utf8.contains(0xe2) ? lower.replacingOccurrences(of:"’",with:"'") : lower
     }
     func apply(_ settings:Preferences) {
         if let id = settings.calibrationID, defaults?.string(forKey:storageKey+".seed") != id.uuidString {
@@ -436,8 +438,9 @@ final class Typing: ObservableObject {
     }
     private func tokens(_ text: String) -> (String,String) {
         let suffix = text.reversed().prefix { $0.isLetter || $0 == "'" }
-        let previous = text.dropLast(suffix.count).split { !$0.isLetter && $0 != "'" }.last
-        return (String(previous ?? ""),String(suffix.reversed()))
+        let previous = text.reversed().dropFirst(suffix.count)
+            .drop { !$0.isLetter && $0 != "'" }.prefix { $0.isLetter || $0 == "'" }
+        return (String(previous.reversed()),String(suffix.reversed()))
     }
     // Only the preceding word entered with this keyboard can scope a
     // short spelling preference. Do not use text supplied by the host.
@@ -456,7 +459,9 @@ final class Typing: ObservableObject {
         return word
     }
     func refresh(external: Bool = false) {
-        let current = context()
+        refresh(context(),external:external)
+    }
+    private func refresh(_ current:String?, external:Bool = false) {
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
         if external || !learnsSwipes || current?.isEmpty != false { draft = .init() }
         lastPredictions = predictions
@@ -478,15 +483,21 @@ final class Typing: ObservableObject {
             return
         }
         if external { shiftTime = -.infinity }
-        let trimmed = text.trimmingCharacters(in:.whitespaces)
-        shift = capsLock || capitalize && (trimmed.isEmpty || text.last == "\n" ||
-            (text.last == " " && ".!?".contains(trimmed.last ?? " ")))
+        let nextShift:Bool
+        if capsLock || !capitalize || text.last?.isLetter == true {
+            nextShift = capsLock
+        } else {
+            let trimmed = text.trimmingCharacters(in:.whitespaces)
+            nextShift = trimmed.isEmpty || text.last == "\n" ||
+                (text.last == " " && ".!?".contains(trimmed.last ?? " "))
+        }
+        if shift != nextShift { shift = nextShift }
         let partial = String(text.reversed().prefix { $0.isLetter || $0 == "'" }.reversed())
         replacing = partial
         guard predictions else { options = []; return }
         // Keep the same sentence-local cues before and after the first
         // letter, including when a swipe supplied the preceding word.
-        let prefix = Self.swipeContext(String(text.suffix(96).dropLast(partial.count)))
+        let prefix = Self.swipeContext(text,dropping:partial.count)
         let cue = prefix.last ?? ""
         if !personal.isEmpty {
             let token = String(text.reversed().prefix { $0.isLetter || $0.isNumber || "'’".contains($0) }.reversed())
@@ -798,7 +809,7 @@ final class Typing: ObservableObject {
             }
             if [" ",".",",","!","?",";",":","\n"].contains(key),
                predictions, !skipCorrection, !typed.isEmpty, let model,
-               let before = context(), before == snapshot, canReplace() {
+               aligned, let before = snapshot, canReplace() {
                 let (previous,partial) = tokens(before)
                 let prefix = before.dropLast(partial.count)
                 let clean = prefix.last.map { $0.isWhitespace || $0 == "(" } ?? true
@@ -859,19 +870,22 @@ final class Typing: ObservableObject {
             }
             resetWord()
         }
-        if committed && context() == snapshot && snapshot?.last == " " &&
-            [".",",","?","!",";",":","\n"].contains(key) { erase() }
+        if committed && snapshot?.last == " " && [".",",","?","!",";",":","\n"].contains(key) &&
+            context() == snapshot { erase() }
         tappedRun = run
         automaticInitial = initial
         insert(value)
-        if key == " " || key == "\n" { symbols = false }
-        if let (token,retry) = newSpelling, context()?.hasSuffix(retry.prefix+token+" ") == true {
+        if symbols && (key == " " || key == "\n") { symbols = false }
+        // Confirm learning and refresh the bar from the same post-insert
+        // document. Destructive corrections still recheck before erasing.
+        let current = context()
+        if let (token,retry) = newSpelling, current?.hasSuffix(retry.prefix+token+" ") == true {
             draft.teach(token,rejected:retry.rejected,trail:retry.path)
         }
-        if let observed, let current = context(), current.hasSuffix(observed+" ") {
+        if let observed, let current, current.hasSuffix(observed+" ") {
             draft.observe(observed,before:current.dropLast(observed.count+1))
         }
-        if !completedTaps.isEmpty, let current = context(),
+        if !completedTaps.isEmpty, let current,
            current.hasSuffix(completedTaps.joined(separator:" ")+value) {
             if value == " " {
                 tappedPrefix = Array(completedTaps.suffix(2))
@@ -879,7 +893,7 @@ final class Typing: ObservableObject {
             }
             habits.record(completedTaps)
         }
-        refresh()
+        refresh(current)
         if !continued.isEmpty, snapshot?.hasSuffix(value) == true {
             reviewRows = Array(continued.suffix(6))
         }
@@ -1071,13 +1085,28 @@ final class Typing: ObservableObject {
     }
     // Use the same boundary for the one- and two-word language models.
     // A previous sentence must not bias the first stroke of the next one.
-    static func swipeContext(_ text:String) -> [String] {
-        let adjacent = text.suffix(96).reversed().prefix {
-            $0.isLetter || $0 == " " || $0 == "'" || $0 == "’"
+    // Read at most two words, counting the active partial against the
+    // same 96-character document window. Punctuation ends the phrase.
+    static func swipeContext(_ text:String, dropping:Int = 0) -> [String] {
+        guard (0..<96).contains(dropping),
+              var end = text.index(text.endIndex,offsetBy:-dropping,limitedBy:text.startIndex) else { return [] }
+        var start = end
+        var words = [String]()
+        for _ in dropping..<96 {
+            guard start > text.startIndex else { break }
+            let prior = text.index(before:start)
+            let c = text[prior]
+            if c == " " {
+                if start < end {
+                    words.append(normalized(String(text[start..<end])))
+                    if words.count == 2 { return words.reversed() }
+                }
+                end = prior
+            } else if !c.isLetter && c != "'" && c != "’" { break }
+            start = prior
         }
-        return String(adjacent.reversed()).split(separator:" ").suffix(2).map {
-            normalized(String($0))
-        }
+        if start < end { words.append(normalized(String(text[start..<end]))) }
+        return words.reversed()
     }
 
     // A second comma can end a parenthetical after a plural subject.
