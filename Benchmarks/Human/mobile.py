@@ -10,6 +10,7 @@ parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
 parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--openings", action="store_true", help="Score title-cased first words through Space.swift --sentence")
 mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
 mode.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
 args = parser.parse_args()
@@ -28,6 +29,10 @@ with args.data.open() as source:
         for typed, target, alternatives in zip(row["typed_words"], row["gold_words"],
                                                row["gold_alts"], strict=True):
             gold = frozenset(w.lower() for w in [target] + alternatives)
+            if args.openings:
+                if typed.isascii() and typed.isalpha() and typed.istitle() and len(typed) >= 2:
+                    queries[typed.lower(), left][split, gold] += row["count"]
+                break
             if args.prefixes:
                 if typed.isalpha() and typed.lower() in gold:
                     completion = frozenset([typed.lower()])
@@ -47,7 +52,12 @@ for file in args.runs:
     answers = {}
     with file.open() as source:
         for line, key in zip(source, queries, strict=True):
-            tag, blank, raw, previous, answer, ns = line.rstrip().split("\t")
+            fields = line.rstrip().split("\t")
+            if args.openings:
+                tag, blank, raw, previous, answer, preview, reversible = fields
+                assert reversible == "true"
+            else:
+                tag, blank, raw, previous, answer, ns = fields
             assert tag == "mobile" and blank == "_" and (raw, previous) == key
             answers[key] = answer.lower()
     runs.append(answers)
@@ -88,5 +98,7 @@ for key, stats in sorted(totals.items()):
     print(*key, dict(stats))
 if args.prefixes:
     assert totals["all", 0]["words"] == 4459062
+elif args.openings:
+    assert (totals["all", 0]["words"], totals["all", 0]["typos"]) == (143425, 4352)
 else:
     assert (totals["all", 0]["words"], totals["all", 0]["typos"]) == (1505530, 39643)

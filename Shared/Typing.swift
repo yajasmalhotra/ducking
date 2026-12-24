@@ -518,7 +518,10 @@ final class Typing: ObservableObject {
             return
         }
         let contacts = typed == partial && typed == literalKeys && !skipCorrection ? (taps,profile) : nil
-        options = model?.suggest(partial,after:cue,phrasePrefix:prefix,contacts:contacts).map {
+        // Automatic Shift is presentation, not an explicit spelling choice.
+        // Keep manual capitals and the actual document text intact.
+        let query = automaticOpening(partial) ? partial.lowercased() : partial
+        options = model?.suggest(query,after:cue,phrasePrefix:prefix,contacts:contacts).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
         if typed == partial, let key = shortChoiceKey, let model,
@@ -594,6 +597,12 @@ final class Typing: ObservableObject {
         phrase = (candidate.replacement,candidate.original,separator,nil)
         options = candidate.replacement.count > 12 ? [candidate.replacement] : [candidate.replacement]+Array(options.prefix(2))
     }
+    private func automaticOpening(_ word:String) -> Bool {
+        automaticInitial && field == .normal && !capsLock && !skipCorrection &&
+        (6...14).contains(word.utf8.count) && taps.count == word.utf8.count &&
+        word == typed && typed == tappedRun && typed == literalKeys &&
+        word.first?.isUppercase == true && word.dropFirst().allSatisfy { $0.isLowercase && $0.isASCII }
+    }
     private func proposal(_ word:String, previous:String) -> String? {
         guard !protectsSpelling(word), systemOffer == nil,
               let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
@@ -604,7 +613,10 @@ final class Typing: ObservableObject {
            !Predictor.protectedCase(literalKeys) { return literalKeys }
         if let repair = model.apostropheRepair(word) { return repair }
         if let split = model.splitRun(word) { return split }
-        return model.correction(word,after:previous,taps:taps,profile:profile,memory:useHabits ? memory:nil)
+        let opening = automaticOpening(word)
+        return model.correction(word,after:opening ? "" : previous,taps:taps,profile:profile,
+                                memory:useHabits ? memory:nil,
+                                openingPreview:opening ? highlightedOption : nil)
     }
     // Reuse the completions already on screen. No dictionary scan or model
     // inference runs at touch-down. A repeated phrase is a stronger cue.

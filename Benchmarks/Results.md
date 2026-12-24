@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 83 · Autocorrect at the start of a sentence
+
+[Editor replays](Human/README.md#automatic-sentence-capitalization) against c62106c. Build 82 skipped the extended search when automatic Shift capitalized the first letter. Ducking now checks whether it supplied that capital for a complete tapped word. A second pass on unknown words of 6–14 letters requires an unusual spelling sequence, agreement with the highlighted suggestion and a check for competing spellings, including words with a different first letter. The search reuses the existing vocabulary and models.
+
+| Automatically capitalized first words | Fixed, 82 → 83 | Wrong replacements, 82 → 83 |
+|---|---:|---:|
+| 1,491 one-error simulations | 369 → 443 | 11 → 11 |
+| 1,432 compound simulations | 6 → 169 | 13 → 13 |
+| 15,829 mixed-error simulations, seed 823079 | 52 → 563 | 73 → 73 |
+| 15,797 mixed-error simulations, seed 831239 | 67 → 576 | 110 → 110 |
+| 15,794 fresh mixed-error simulations, seed 835891 | 54 → 553 | 90 → 90 |
+| 4,352 opening-word typos in [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) | 843 → 848 | 53 → 53 |
+
+The standard simulations replayed the same letters without any preceding text. All 237 new fixes matched the center suggestion, immediate Delete restored the typed capital and spelling, and the next Space kept them. Both builds preserved 1,506 clean words, 255 informal spellings and 1,062 lowercase terms. Outputs matched byte for byte on all 5,746 manual Shift trials. Outputs also matched byte for byte on the 1,432 lowercase compound inputs with their original contexts.
+
+The first two mixed draws informed development. The second exposed a competing spelling when the intended first letter was missing. The final check looks up alternatives using three-letter prefixes that could result from a first-key error. This can veto a replacement without introducing a new candidate. The last draw was generated after freezing the code. Its 499 additional repairs all preserved the first and last letters of the intended word. No previous fixes were lost. All new fixes matched the preview and undid correctly. Both versions fixed just 14 of the 6,452 inputs with a changed endpoint.
+
+The added path requires an unseen four-letter window. Among dictionary entries meeting that prerequisite, both versions kept all 1,301 capitalized entries intact. Both made four false edits across 10,746 ordinary words tapped at key centers and five across the same words with simulated movement. None of the 22,793 committed results changed.
+
+The mobile subset replays title-cased ASCII first words with simulated centered taps and weights them by frequency. Neither version changed any of the 139,073 correct openings. The substantially larger gains on generated errors do not predict an individual user’s results.
+
+The full regression suite and both Release builds passed. On a local iOS simulator, the installed keyboard corrected “Confidebxe” at the start of a field and “new tehcnolpgy” mid-sentence. Delete and a second Space kept each original. The tests use distinct words because the first test's rejection is remembered across host launches. Physical-device latency and accuracy were not measured.
+
 ## Build 82 · Compound typing errors
 
 [Replay instructions](Human/README.md#two-errors-in-one-word) for comparison with db6121a. The new search runs when simpler repairs fail. It tests combinations of two tap errors, including swaps, nearby substitutions, missed letters and duplicate taps. It checks competing spellings and inflections outside the suggestion bar before allowing a replacement. No new word lists, typo mappings or model weights shipped.

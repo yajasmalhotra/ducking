@@ -2190,6 +2190,51 @@ do {
 }
 do {
     let editor = fresh()
+    editor.capitalize = true
+    func opening(_ raw:String, prefix:String = "", manual:Bool = false) {
+        editor.endSession()
+        text = prefix
+        editor.refresh()
+        if manual { editor.toggleShift() }
+        for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
+    }
+    for prefix in ["","Next. ","A new line\n"] {
+        opening("tehcnolpgy",prefix:prefix)
+        expect(editor.highlightedOption == "Technology" && editor.literal == "Tehcnolpgy",
+               "preview a sentence-initial repair beside the actual spelling")
+        editor.tap(" ")
+        expect(text == prefix+"Technology ","automatic Shift permits a sentence-opening repair")
+        editor.backspace()
+        expect(text == prefix+"Tehcnolpgy","restore exact initial capitalization")
+        editor.tap(" ")
+        expect(text == prefix+"Tehcnolpgy ","keep the declined opening after Space")
+        editor.resetPreferences()
+    }
+    editor.capitalize = false
+    opening("tehcnolpgy",manual:true)
+    editor.tap(" ")
+    expect(text == "Tehcnolpgy ","manual Shift does not authorize the opening repair")
+    editor.capitalize = true
+    for raw in ["colymbus","dotless","onservqtion","artjsst","exlpodes","grudyge","idk","tehcNolpgy","TEHCNOLPGY"] {
+        opening(raw)
+        editor.tap(" ")
+        expect(text == raw.prefix(1).uppercased()+raw.dropFirst()+" ","leave an uncertain opening intact "+raw)
+    }
+    editor.systemRecognizes = { $0.lowercased() == "tehcnolpgy" }
+    opening("tehcnolpgy")
+    editor.tap(" ")
+    expect(text == "Tehcnolpgy ","system names veto sentence-opening repairs")
+    editor.systemRecognizes = { _ in false }
+    var settings = Preferences()
+    settings.words = ["Tehcnolpgy"]
+    editor.apply(settings)
+    opening("tehcnolpgy")
+    editor.tap(" ")
+    expect(text == "Tehcnolpgy ","user spellings veto sentence-opening repairs")
+    prefs.removePersistentDomain(forName:suite)
+}
+do {
+    let editor = fresh()
     func center(_ raw:String) {
         editor.endSession()
         text = ""

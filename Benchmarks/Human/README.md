@@ -1891,6 +1891,39 @@ The generator samples two positions in a six to thirteen letter target before ap
 
 Space.swift checks the editor's center suggestion, automatic replacement and immediate Delete followed by Space. Results append the committed word, center preview and a Boolean for restoring and keeping the original. Each row resets touch learning and preferences. This replay uses lowercase input, simulated taps and no system vocabulary. KeyboardUITests/testCompoundTyping exercises the installed keyboard in a separate simulator app.
 
+### Automatic sentence capitalization
+
+Compare Build 83 with c62106c. Compile both editors with the current Space.swift using the [two-error instructions](#two-errors-in-one-word). Use the same test.tsv, English dictionary inputs and motion files from [compound taps](#compound-taps-and-mobile-typing). Set `mobile` to the pinned Typing37k-clean JSONL and prepare the CC0 English sentences as above.
+
+```sh
+LC_ALL=C awk -F '\t' 'BEGIN{OFS="\t"} $3~/^[a-z]+$/ {print $1,$2,$3,"_"}' "$d/test.tsv" > "$d/start"
+python3 Benchmarks/Human/mobile.py --openings "$mobile" > "$d/mobile.start"
+for seed in 823079 831239 835891; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" |
+        awk -F '\t' 'BEGIN{OFS="\t"} $1!="clean" {print $1,$2,$3,"_"}' > "$d/start.$seed"
+done
+{
+    LC_ALL=C awk '/^[A-Z][a-z]+$/ && length($0)>=6 && length($0)<=14 {print "name\t"tolower($0)"\t"tolower($0)"\t_"}' /usr/share/dict/words
+    cat "$d/english.tsv"
+    sed 's/^word/motion/' "$d/english.motion"
+} | python3 Benchmarks/Human/openings.py --controls > "$d/controls"
+for editor in oldEditor newEditor; do
+    "$d/$editor" --manual < "$d/start" > "$d/manual.$editor"
+    for f in start mobile.start start.823079 start.831239 start.835891 controls; do
+        "$d/$editor" --sentence < "$d/$f" > "$d/$f.$editor"
+    done
+done
+cmp "$d/manual.oldEditor" "$d/manual.newEditor"
+for f in start start.823079 start.831239 start.835891 controls; do
+    python3 Benchmarks/Human/openings.py "$d/$f.oldEditor" "$d/$f.newEditor"
+done
+python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/mobile.start.oldEditor" "$d/mobile.start.newEditor"
+```
+
+Every row starts with an empty document. The editor gets lowercase taps. In sentence mode the editor raises Shift, while manual mode explicitly taps Shift with automatic capitalization disabled. Spelling accuracy ignores case. The comparator separately checks capitalization, the exact center preview of changed repairs and undo followed by Space. Mobile rows use only the first word of each retained prompt when the typed word has an initial capital followed by lowercase ASCII letters. Counts are weighted by prompt frequency. Original touch coordinates and the way each participant activated Shift are unknown.
+
+The control filter uses the existing four-letter window table, independent of either editor's output. It selects all words with at least one unobserved sequence, a prerequisite for the added correction path. The name group uses capitalized dictionary entries and includes words other than personal names. The first two draws and spelling controls informed safeguards. Seed 835891 was replayed after freezing the candidate. All three use simulated taps. KeyboardUITests/testAutomaticInitial also checks the installed keyboard with actual capitalization in a separate app.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run

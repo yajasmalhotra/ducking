@@ -5040,7 +5040,7 @@ extension Predictor {
     }
 
     func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,
-                    memory:EditMemory? = nil, next:String = "") -> String? {
+                    memory:EditMemory? = nil, next:String = "", openingPreview:String? = nil) -> String? {
         let s = input.lowercased()
         guard !Self.shorthand.contains(s), personal[s] == nil, !supplementalSpelling(s) else { return nil }
         if let repair = contractionsByLetters[s], !Self.protectedCase(input) { return repair }
@@ -5050,10 +5050,79 @@ extension Predictor {
         }
         // The neural pass can abstain. Never widen silent edits to proper
         // names, deliberate case, existing words or expressive repeats.
-        guard let model = language?.typingChoice, input == s, s.utf8.count >= 5,
+        guard let model = language?.typingChoice, s.utf8.count >= 5,
               !recognizes(s), !Self.protectedCase(s), !Self.clippedNegatives.contains(s) else { return nil }
         let chars = Array(s)
+        guard chars.count >= 2 else { return nil }
         for i in 2..<chars.count where chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
+        if input != s {
+            // Only an editor-verified automatic initial gets a second pass.
+            // Require visible agreement and independent spelling evidence.
+            guard let preview = openingPreview?.lowercased(), previous.isEmpty, preview != s,
+                  (6...14).contains(s.utf8.count), !preview.hasPrefix(s),
+                  let unusual = language?.spelling?.unusual(Array(s.utf8)),
+                  detailIndex?.contains(Array(s.utf8)) == false,
+                  ordinaryTapWord(preview), personal[preview] == nil,
+                  !Self.shorthand.contains(preview), !Self.deliberateOnly.contains(preview),
+                  !Self.fragments.contains(preview),
+                  let repair = extendedCorrection(s,chars:chars,previous:previous,taps:taps,
+                                                  profile:profile,memory:memory,next:next,model:model),
+                  repair == preview, reliableOpening(s,repair,unusual:unusual.count) else { return nil }
+            return repair
+        }
+        return extendedCorrection(s,chars:chars,previous:previous,taps:taps,profile:profile,
+                                  memory:memory,next:next,model:model)
+    }
+
+    // There is no preceding word to disambiguate the start of a sentence.
+    // Check words with the same endpoints as well as alternate endings.
+    private func reliableOpening(_ raw:String,_ repair:String,unusual:Int) -> Bool {
+        let a = Array(raw.utf8), b = Array(repair.utf8)
+        guard a.first == b.first, a.last == b.last, b.allSatisfy({ (97...122).contains($0) }),
+              let key = Self.prefixBucket(repair,3) else { return false }
+        // A swap or a bounced key is stronger evidence than changing
+        // one letter of a potentially unfamiliar name.
+        let single = Self.nearbyEdits(a,b,mode:.automatic,budget:1)
+        if single && a.count == b.count && zip(a,b).filter({ $0 != $1 }).count == 1 {
+            guard unusual >= 2, known.contains(repair) || (recognized[repair] ?? .max) < 6000 else { return false }
+        }
+        // With one unusual sequence, require evidence of a swap or
+        // repeated key. Missing letters alone could extend a valid root.
+        if unusual == 1 && b.count-a.count == (single ? 1 : 2) { return false }
+        if unusual < 3 && !single && !Self.compoundFit(raw,repair) { return false }
+        func rival(_ word:String) -> Bool {
+            word != repair && abs(word.utf8.count-a.count) <= 2 &&
+            Self.nearbyEdits(a,Array(word.utf8),mode:.any)
+        }
+        let bucket = Int(a[0]-97)*26 + Int(a[a.count-1]-97)
+        guard !strokes[bucket].contains(where:{ rival($0.text) }) else { return false }
+        func competingPrefix(_ prefix:Int) -> Bool {
+            for item in completionsByStart[prefix] where Int(item.bucket) != bucket {
+                if rival(strokes[Int(item.bucket)][Int(item.index)].text) { return true }
+            }
+            return false
+        }
+        guard !competingPrefix(key) else { return false }
+        if single { return true }
+        // The other reading could have lost its first letter, followed by
+        // another typo later in the word. Probe the affected three-letter
+        // prefixes, rather than scanning every word with the same ending.
+        let prefix = a
+        func competes(_ x:UInt8,_ y:UInt8,_ z:UInt8) -> Bool {
+            let code = ((Int(x)-96)*26 + Int(y)-96)*26 + Int(z)-97
+            return code != key && competingPrefix(code)
+        }
+        if competes(prefix[0],prefix[1],prefix[2]) || competes(prefix[1],prefix[2],prefix[3]) ||
+           competes(prefix[1],prefix[0],prefix[2]) { return false }
+        for letter in UInt8(97)...122 where letter != prefix[0] {
+            if competes(letter,prefix[0],prefix[1]) || competes(letter,prefix[1],prefix[2]) { return false }
+        }
+        return true
+    }
+
+    private func extendedCorrection(_ s:String, chars:[Character], previous:String,
+                                    taps:[TouchProfile.Tap], profile:TouchProfile, memory:EditMemory?,
+                                    next:String, model:SwipeDecision) -> String? {
         if let result = rankedCorrection(s,chars:chars,previous:previous,taps:taps,profile:profile,
                                          memory:memory,next:next,model:model) {
             return supportedInflection(s) ? nil : result

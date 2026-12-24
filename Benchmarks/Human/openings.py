@@ -1,0 +1,60 @@
+"""Filter spelling controls or compare paired Space.swift sentence replays."""
+import argparse
+from base64 import b64decode
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import sys
+
+
+def controls():
+    # Exercise all controls with at least one unseen window, a necessary
+    # condition for the added pass. Keep both centered and jittered samples.
+    windows = b64decode(json.loads(Path("Engine/context.txt").read_text())["spelling"]["windows"])
+    for line in sys.stdin:
+        word = line.split("\t")[2]
+        assert word.isascii() and word.isalpha() and word.islower()
+        code = 0
+        for i, digit in enumerate([ord(c)-96 for c in word]+[0]):
+            code = (code % 27**3)*27 + digit
+            if i >= 2 and not windows[code//8] & (1 << (code%8)):
+                print(line, end="")
+                break
+
+
+def compare(before, after):
+    groups = defaultdict(Counter)
+    with before.open() as a, after.open() as b:
+        for left, right in zip(a, b, strict=True):
+            x, y = (line.rstrip("\n").split("\t") for line in (left, right))
+            assert len(x) in (7, 8) and x[:-3] == y[:-3]
+            kind, target, raw, prefix = x[:4]
+            assert prefix == "_" and raw.islower()
+            old, new = x[-3].lower(), y[-3].lower()
+            c = groups[kind]
+            c["inputs"] += 1
+            c["correct before"] += old == target
+            c["correct after"] += new == target
+            c["lost"] += old == target and new != target
+            c["wrong before"] += old not in (target, raw)
+            c["wrong after"] += new not in (target, raw)
+            c["added wrong"] += new not in (target, raw, old)
+            c["changed"] += x[-3] != y[-3]
+            c["new preview mismatch"] += new != old and new != raw and y[-3] != y[-2]
+            c["failed undo"] += y[-1] != "true"
+            c["lost initial capital"] += not y[-3][0].isupper()
+    for kind, stats in groups.items():
+        print(kind, dict(stats))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--controls", action="store_true")
+    parser.add_argument("runs", type=Path, nargs="*")
+    args = parser.parse_args()
+    if args.controls and not args.runs:
+        controls()
+    elif not args.controls and len(args.runs) == 2:
+        compare(*args.runs)
+    else:
+        parser.error("Specify --controls or provide two Space.swift runs")

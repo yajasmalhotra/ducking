@@ -164,6 +164,21 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"if theu ")
     }
 
+    func testAutomaticInitial() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        // Undo persists a case-insensitive veto across host launches.
+        // Use a different spelling from the mid-sentence typing test.
+        enter("confidebxe")
+        XCTAssertEqual(field.value as? String,"Confidebxe")
+        enter(" ")
+        XCTAssertEqual(field.value as? String,"Confidence ")
+        tap(408,797)
+        XCTAssertEqual(field.value as? String,"Confidebxe")
+        enter(" ")
+        XCTAssertEqual(field.value as? String,"Confidebxe ")
+    }
+
     func testCompoundTyping() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

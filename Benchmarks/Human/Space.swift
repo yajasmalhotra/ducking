@@ -11,7 +11,10 @@ import Foundation
         editor.context = { text }
         editor.insert = { text += $0 }
         editor.erase = { text.removeLast() }
-        editor.capitalize = false
+        let sentence = CommandLine.arguments.contains("--sentence")
+        let manual = CommandLine.arguments.contains("--manual")
+        precondition(!sentence || !manual)
+        editor.capitalize = sentence
         var settings = Preferences()
         settings.learnFromTyping = false
         editor.apply(settings)
@@ -25,12 +28,15 @@ import Foundation
         while let line = readLine() {
             let f = line.split(separator:"\t").map(String.init)
             let raw = f[2], prefix = f[3] == "_" ? "" : f[3]+" "
+            if sentence || manual { precondition(prefix.isEmpty) }
             let letters = Array(raw)
             precondition(letters.allSatisfy { Layout.centers[$0] != nil })
             editor.endSession()
             editor.resetTouchLearning()
             text = prefix
             editor.resetPreferences()
+            if manual { editor.toggleShift(now:clock) }
+            precondition(editor.shift == (sentence || manual))
             let points = f.count == 5 ? f[4].split(separator:",").map { Double($0)! } : []
             precondition(points.isEmpty || points.count == letters.count*2)
             for (i,c) in letters.enumerated() {
