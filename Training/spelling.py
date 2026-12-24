@@ -25,9 +25,13 @@ def compile_spelling(source):
     # Four-letter windows, including start and end. Store a single bit
     # of evidence per window. No list of example typos is required.
     windows = bytearray((27**4 + 7)//8)
-    vocab = set(ranked[:300000])
-    vocab.update((ENGINE/"recognized.txt").read_text().splitlines())
-    vocab.update(line.split("\t")[0] for line in (ENGINE/"model.tsv").read_text().splitlines())
+    known = set((ENGINE/"recognized.txt").read_text().splitlines())
+    known.update(line.split("\t")[0] for line in (ENGINE/"model.tsv").read_text().splitlines())
+    vocab = set(ranked[:300000]) | known
+    known.update((ENGINE/"terms.txt").read_text().lower().split())
+    # Preserve independent evidence of short spellings absent from the
+    # tap vocabulary. Never add these to the replacement candidates.
+    extra = sorted(w for w in set(ranked[:50000])-known if re.fullmatch("[a-z]{4,5}", w))
     for word in vocab:
         if not re.fullmatch("[a-z]{2,}", word):
             continue
@@ -37,7 +41,7 @@ def compile_spelling(source):
             code = (code % 27**3)*27 + digit
             if i >= 2:
                 windows[code//8] |= 1 << (code%8)
-    return {"short": b64encode(short).decode(), "windows": b64encode(windows).decode()}
+    return {"short": b64encode(short).decode(), "windows": b64encode(windows).decode(), "extra": extra}
 
 
 if __name__ == "__main__":

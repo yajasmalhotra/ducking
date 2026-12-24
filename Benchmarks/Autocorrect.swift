@@ -8,13 +8,6 @@ import Foundation
         while let row=readLine() {
             let f=row.split(separator:"\t").map(String.init)
             let raw=f[2], left=f[3]=="_" ? "" : f[3]
-            if suggestions {
-                let start = DispatchTime.now().uptimeNanoseconds
-                let choices = p.suggest(raw,after:left,phrasePrefix:left.isEmpty ? [] : [left])
-                let shown = choices.filter { $0 != raw }.prefix(2).joined(separator:"|")
-                print(row,shown,DispatchTime.now().uptimeNanoseconds-start,separator:"\t")
-                continue
-            }
             let letters = Array(raw.lowercased())
             var points = letters.compactMap { Layout.centers[$0] }
             if f.count == 5 {
@@ -24,6 +17,14 @@ import Foundation
             }
             let taps = points.indices.map { i in
                 TouchProfile.Tap(point:points[i],fast:true,origin:i == 0 ? nil : points[i-1])
+            }
+            if suggestions {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let choices = p.suggest(raw,after:left,phrasePrefix:left.isEmpty ? [] : [left],
+                                        contacts:(taps,profile))
+                let shown = choices.filter { $0 != raw }.prefix(2).joined(separator:"|")
+                print(row,shown,DispatchTime.now().uptimeNanoseconds-start,separator:"\t")
+                continue
             }
             #if EXPORT_TYPING
             for (word,x) in p.tapCandidates(raw,previous:left,taps:taps,profile:profile) {

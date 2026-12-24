@@ -1,5 +1,54 @@
 # Ducking keyboard benchmarks
 
+## Build 80 · Short tapped words and adaptive key boundaries
+
+[Paired replays](Human/README.md#short-tapped-words) against d3631ae. For an unfamiliar three to five letter input, a small on-device model compares single edits using tap positions, learned key centers, spelling frequency, the preceding word and the gap to other candidates. New automatic replacements require independent language evidence. Evidence of a less common spelling can veto an edit. The bundled context file grew by 21,707 bytes. Rebuilding the new scorer and spelling tables reproduced the checked-in bytes.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) | Build 79 | Build 80 |
+|---|---:|---:|
+| Automatic repairs out of 39,643 typos | 7,785 | 7,858 |
+| Wrong replacements of typos | 459 | 359 |
+| False edits out of 1,465,887 valid inputs | 0 | 0 |
+| First alternative correct for a typo | 20,332 | 20,333 |
+| Either alternative correct for a typo | 23,310 | 23,311 |
+| Either completion correct out of 4,459,062 prefixes | 2,526,435 | 2,526,435 |
+
+The mobile replay gained 92 fixes, lost 19 and added no new wrong replacements. It weights repeated inputs, assumes centered taps, starts with a blank profile and supplies one preceding word. This is a regression comparison using development data. No mobile rows trained the new scorer.
+
+| Synthetic input | Correct before → after | Wrong replacements before → after |
+|---|---:|---:|
+| Neighboring key, centered, 2,682 | 1,254 → 1,316 | 53 → 31 |
+| Neighboring key, off-center, 2,682 | 1,772 → 1,794 | 17 → 13 |
+| Mixed short errors, 4,225 | 232 → 228 | 308 → 262 |
+| Mixed short errors, second draw, 4,200 | 216 → 216 | 325 → 270 |
+| Original single errors, 1,491 | 852 → 849 | 16 → 12 |
+| Original compound errors, 1,432 | 325 → 325 | 19 → 17 |
+| Compound errors with motion, 9,820 | 7,332 → 7,332 | 8 → 8 |
+| Compound stress, seed 418529, 16,440 | 3,752 → 3,751 | 192 → 168 |
+| Compound stress, seed 569213, 16,481 | 3,710 → 3,708 | 164 → 149 |
+
+On the second draw the scorer introduced one new wrong replacement of an already mistyped word. After “wrote”, it changed “obut” to “out” when “about” was intended. The two clean short-word simulations retained their two and one errors respectively. Both repeated-final-key stress runs were unchanged.
+
+All 3,347 original clean controls, including 255 slang and 320 acronym inputs, and 64 informal controls stayed intact. On 14,008 three-to-five-letter dictionary entries, false edits fell from 504 to 448 at key centers and 553 to 489 with jitter. No previously preserved entry changed. The 190,088 longer dictionary entries stayed at 327 and 377 false edits respectively.
+
+### Adaptive areas on and off in Build 80
+
+The [same-build replay](Human/README.md#adaptive-tap-areas) uses identical synthetic taps and changes only the adaptive setting. This comparison differs from the Build 77 comparison with an earlier algorithm.
+
+| Metric | Fixed | Adaptive |
+|---|---:|---:|
+| Wrong letters in 70,127 taps | 1,039 | 788 |
+| Wrong letters with a consistent offset in 12,571 taps | 419 | 239 |
+| Wrong letters in 12,540 centered taps | 0 | 0 |
+| Wrong words after Space in 12,600 attempts | 425 | 343 |
+| Wrong words after Space among 11,632 correctly aimed inputs | 3 | 3 |
+
+Adaptive edges fixed 268 letters and introduced 17 wrong ones. On a separate pass with Space, 84 words improved and two regressed. Neither regression began as a correctly aimed word. Simulated errors include deliberate offsets, so the percentages cannot predict an individual user's results.
+
+Both simulator tests passed in a separate host app. After four repetitions of “good morning”, the same tap just inside M after “good mor” produced N. The center of M still produced M. Space changed “if theu” to “if they”, Delete restored the spelling, and a second Space kept it.
+
+Sampling every tenth distinct mobile query on the development Mac, p95 predictor time for corrections was 188.7 → 183.3 µs and for suggestions was 150.1 → 155.0 µs. Two passes per version ran in before, after, after, before order, excluding the first call per pass. These timings exclude display updates and iPhone hardware.
+
 ## Build 79 · Contractions and letter order
 
 [Paired replays](Human/README.md#partial-words-and-optional-contractions) against 9f04147 using the same [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) prompts. Replays start without personal history and see only the preceding typed word. Both splits informed development. Counts include repeated messages, so these changes measure regression performance on this corpus.

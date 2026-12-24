@@ -2139,6 +2139,41 @@ do {
     again.resetPreferences()
     prefs.removePersistentDomain(forName:suite)
 }
+do {
+    let editor = fresh()
+    func typeCentered(_ raw:String) {
+        editor.endSession()
+        text = ""
+        editor.refresh()
+        for c in raw { editor.tap(String(c),at:Layout.centers[c]) }
+    }
+    typeCentered("if theu")
+    expect(editor.highlightedOption == "they" && editor.displayedOptions.first == "theu",
+           "short correction preview agrees with the intended pronoun")
+    editor.tap(" ")
+    expect(text == "if they ","context supports a neighboring letter over a deletion")
+    editor.backspace()
+    expect(text == "if theu","Delete restores the short spelling")
+    typeCentered("if theu ")
+    expect(text == "if theu ","rejection prevents another automatic repair")
+    editor.resetPreferences()
+    typeCentered("on theu ")
+    expect(text == "on the ","same taps allow a different repair after a preposition")
+    for phrase in ["next werk ", "if ig ", "if idk ", "if THEU ", "if tHeu "] {
+        typeCentered(phrase)
+        expect(text == phrase,"preserve optional spelling "+phrase)
+    }
+    editor.systemRecognizes = { $0 == "theu" }
+    typeCentered("if theu ")
+    expect(text == "if theu ","system spelling vetoes the short repair")
+    editor.systemRecognizes = { _ in false }
+    var settings = Preferences()
+    settings.words = ["theu"]
+    editor.apply(settings)
+    typeCentered("if theu ")
+    expect(text == "if theu ","a saved spelling vetoes the short repair")
+    prefs.removePersistentDomain(forName:suite)
+}
 // Swiping the ambiguous turn and tapping the next word should get
 // the same optional repair. Capture no text from an earlier document.
 do {

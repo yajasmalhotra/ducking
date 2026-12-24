@@ -1813,6 +1813,36 @@ python3 Benchmarks/Human/mobile.py --prefixes "$d/phone.jsonl" "$d/prefixes.befo
 
 This replays every nonempty proper prefix of each correctly typed alphabetic word with its preceding typed word. It excludes contractions containing punctuation. Each correct full word supplies its own completion target. Repeated observations are weighted by count. A lost hit means that the target was in one of the two alternatives before and is absent from both afterward. The simulator test `KeyboardUITests/testSuggestedContraction` covers an explicit choice and Delete. The engine suite covers repeated choices, relaunch, the learning toggle and overrides.
 
+### Short tapped words
+
+For Build 80, use d3631ae as the baseline. Compile each version with its own checkout of Benchmarks/Autocorrect.swift and run it in its own working directory. The newer suggestion path takes tap coordinates. Reuse the [mobile and synthetic replays](#compound-taps-and-mobile-typing) above. Use the [CC0 English sentences](#regenerate-the-word-context-network-and-swipe-vocabulary) and the [pinned word ranks](#spelling-search-and-two-suggested-alternatives) to reproduce both updates from the checked-in model.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 VECLIB_MAXIMUM_THREADS=1
+(cd "$base" && swiftc -O Engine/*.swift Benchmarks/Autocorrect.swift -o "$d/before")
+swiftc -O Engine/*.swift Benchmarks/Autocorrect.swift -o "$d/after"
+swiftc -O -D EXPORT_SHORT_TAPS Engine/*.swift Benchmarks/Autocorrect.swift -o "$d/features"
+python3 Training/short_taps.py train "$d/english.txt" | "$d/features" > "$d/candidates"
+python3 Training/short_taps.py fit "$d/candidates" --output "$d/refit"
+cmp Engine/context.txt "$d/refit"
+python3 Training/spelling.py "$d/million.txt" --output "$d/respell"
+cmp Engine/context.txt "$d/respell"
+
+for part in dev test; do
+    python3 Training/short_taps.py "$part" "$d/english.txt" > "$d/$part.short"
+done
+python3 Training/short_taps.py test "$d/english.txt" --seed 721901 > "$d/second.short"
+LC_ALL=C awk '/^[a-z]+$/ && length($0)>=3 && length($0)<=5 {print "short\t"$0"\t"$0"\t_"}' /usr/share/dict/words > "$d/dict.short"
+python3 Benchmarks/Human/compound.py --controls --seed 843127 "$d/dict.short" > "$d/jitter.short"
+for f in dev test second dict jitter; do
+    (cd "$base" && "$d/before" < "$d/$f.short" > "$d/$f.before")
+    "$d/after" < "$d/$f.short" > "$d/$f.after"
+    python3 Benchmarks/compare_autocorrect.py "$d/$f.before" "$d/$f.after"
+done
+```
+
+The new scorer uses 54,794 candidate rows. Lowercased sentences are split by hash before sampling. Only the new scorer uses this split. The existing language models can have seen the same sentences. The second seed changes the draws within the same test partition. The simulator test KeyboardUITests/testShortContext checks Space, immediate Delete and pressing Space again.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run
@@ -1833,3 +1863,15 @@ python3 Benchmarks/Human/compare_targets.py "$d"
 ```
 
 Each seed uses six groups of 700 synthetic words with the same 39.5 × 54 point pitches. The initial profile gets 30 examples per key except in the cold group. Off-center taps have opposing horizontal biases on either side and a vertical offset. The spread group has different horizontal and vertical noise by letter. The overlap flag simulates the old two-thumb bypass. Both versions receive the same points. Nonletter controls are excluded. The first replay measures inserted letters before Space. The second starts over, presses Space after each word and allows continuing personalization. Each group receives a new calibration. No user data or physical phone measurements are included.
+
+To compare the adaptive switch in the same build, compile the current harness as above, then run
+
+```sh
+for seed in 39275 212055 492385; do
+    "$d/new" "$seed" --fixed > "$d/$seed.targets.old"
+    "$d/new" "$seed" > "$d/$seed.targets.new"
+    "$d/new" "$seed" --fixed --commit > "$d/$seed.commit.old"
+    "$d/new" "$seed" --commit > "$d/$seed.commit.new"
+done
+python3 Benchmarks/Human/compare_targets.py "$d"
+```

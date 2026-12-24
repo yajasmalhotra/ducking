@@ -20,6 +20,8 @@ Swipe from the gap between I and O down to N after “log” and again after “
 
 Try a loose A-to-S swipe that ends closer to D. The same motion can give “just as” or “please add”. A wide turn from A through N can give “salt and” or “ask anna”. Ducking learns which words tend to follow similar phrases. That lets it use a wider vocabulary when two suggestions are close. A clear gesture or a saved spelling takes priority. [See the comparison tests](Benchmarks/Results.md#build-48--choosing-between-familiar-words).
 
+Try typing **if theu** and **on theu**. The same taps can produce **if they** or **on the** when you press Space. Ducking weighs your tap positions against the preceding word. Press Delete to restore what you typed and Space to keep it.
+
 Type **were ready** and press Space. Tap **we’re ready** in the suggestion bar to accept the apostrophe. Try **they were ready** next. Ducking uses the subject to keep “were”. When swiping, try the same W–E–L motion after “as” and “I think” for “as well” and “I think we’ll”. These decisions run on the device.
 
 Try **well decide** followed by Space. Ducking can use patterns like “could decide” to offer **we’ll decide**. With **well prepared**, the original spelling stays in place. These phrase suggestions wait for a complete word when the evidence comes from a related construction.

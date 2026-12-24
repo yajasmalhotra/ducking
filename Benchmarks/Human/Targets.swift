@@ -56,6 +56,9 @@ import Foundation
             }
             var settings = Preferences()
             settings.calibrate(profile)
+            #if !PRIOR_TARGETS
+            if CommandLine.arguments.contains("--fixed") { settings.tapAreas.adaptiveKeys = false }
+            #endif
             editor.apply(settings)
             for _ in 0..<700 {
                 editor.endSession()

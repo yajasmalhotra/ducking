@@ -510,7 +510,8 @@ final class Typing: ObservableObject {
             options = [partial]
             return
         }
-        options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
+        let contacts = typed == partial && typed == literalKeys && !skipCorrection ? (taps,profile) : nil
+        options = model?.suggest(partial,after:cue,phrasePrefix:prefix,contacts:contacts).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
         // Repeated explicit picks can promote a contraction, but never
