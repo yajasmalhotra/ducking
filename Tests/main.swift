@@ -2141,6 +2141,55 @@ do {
 }
 do {
     let editor = fresh()
+    editor.resetPreferences()
+    tapMessage(editor,"depends in")
+    expect(editor.displayedOptions.first == "in" && editor.displayedOptions.contains("on") &&
+           editor.displayedOptions.contains("into"),"keep the literal, completion and contextual neighbor")
+    editor.tap(" ")
+    expect(text == "depends in ","a neighboring real word needs an explicit choice")
+    for _ in 0..<2 {
+        tapMessage(editor,"depends in")
+        editor.choose("on")
+        expect(text == "depends on ","accept a two-letter neighbor")
+    }
+    let again = fresh()
+    tapMessage(again,"depends in")
+    expect(again.highlightedOption == "on","two explicit picks teach a contextual preference")
+    again.tap(" ")
+    expect(text == "depends in ","learned preference cannot trigger automatic replacement")
+    tapMessage(again,"working in")
+    expect(again.highlightedOption != "on","keep two-letter preferences local to a phrase")
+    var settings = Preferences()
+    settings.learnFromTyping = false
+    again.apply(settings)
+    tapMessage(again,"depends in")
+    expect(again.highlightedOption != "on","pausing learning disables promotion")
+    settings.learnFromTyping = true
+    again.apply(settings)
+    tapMessage(again,"depends in")
+    again.choose("on")
+    again.backspace()
+    expect(text == "depends in","Delete undoes the pick without a trailing space")
+    tapMessage(again,"depends in")
+    expect(!again.displayedOptions.contains("on"),"undo vetoes a learned repair in the same phrase")
+    tapMessage(again,"working in")
+    expect(again.displayedOptions.contains("on"),"a rejection does not affect another phrase")
+    tapMessage(again,"want ot")
+    expect(again.displayedOptions.contains("to"),"offer a reversal")
+    tapMessage(again,"let me kn")
+    expect(again.displayedOptions[1] == "know","keep a strong phrase completion")
+    for phrase in ["know if","lots of","depends IN","want ig","want idk"] {
+        tapMessage(again,phrase)
+        let word = String(phrase.split(separator:" ").last!)
+        expect(again.displayedOptions.first == word,"keep the literal in "+phrase)
+        again.tap(" ")
+        expect(text == phrase+" ","keep the original on Space for "+phrase)
+    }
+    again.resetPreferences()
+    prefs.removePersistentDomain(forName:suite)
+}
+do {
+    let editor = fresh()
     func typeCentered(_ raw:String) {
         editor.endSession()
         text = ""

@@ -439,6 +439,13 @@ final class Typing: ObservableObject {
         let previous = text.dropLast(suffix.count).split { !$0.isLetter && $0 != "'" }.last
         return (String(previous ?? ""),String(suffix.reversed()))
     }
+    // Only the preceding word entered with this keyboard can scope a
+    // short spelling preference. Do not use text supplied by the host.
+    private var shortChoiceKey:String? {
+        guard useHabits, !skipCorrection, typed.utf8.count == 2, typed == literalKeys,
+              let prior = tappedPrefix.last, snapshot?.hasSuffix(prior+" "+typed) == true else { return nil }
+        return "two:"+prior+":"+typed
+    }
     private func format(_ word: String, upper: Bool) -> String {
         if capsLock { return word.uppercased() }
         if let saved = personal[Self.normalized(word)] { return saved }
@@ -514,6 +521,14 @@ final class Typing: ObservableObject {
         options = model?.suggest(partial,after:cue,phrasePrefix:prefix,contacts:contacts).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
+        if typed == partial, let key = shortChoiceKey, let model,
+           let i = options.firstIndex(where:{ model.twoKeyAlternative(typed,$0) }) {
+            if memory.contains(key,options[i]) {
+                options.remove(at:i)
+            } else if i > 0, memory.contains("accepted:"+key,options[i]) {
+                options.insert(options.remove(at:i),at:0)
+            }
+        }
         // Repeated explicit picks can promote a contraction, but never
         // turn an ambiguous word into an automatic replacement. Respect
         // contextual vetoes and give Undo priority over an earlier choice.
@@ -1306,6 +1321,9 @@ final class Typing: ObservableObject {
                 memory.teachSwipe(lastPath,from:winner,to:word,prefix:swipePrefix)
             }
         }
+        let shortRepair = !committed && !skipCorrection && suffix == typed && typed == literalKeys &&
+            options.contains(word) && model?.twoKeyAlternative(typed,word) == true
+        let shortKey = shortRepair ? shortChoiceKey : nil
         let retry = !committed && word == suffix ? draftRetry(for:word) : nil
         let confirm = !committed && word == literal && canConfirmSpelling(word,in:text)
         if !confirm && retry == nil && suffix == typed && !committed {
@@ -1314,7 +1332,8 @@ final class Typing: ObservableObject {
                let alternative = proposal(typed,previous:tokens(text).0) {
                 memory.remember(typed,alternative)
             }
-            learn(word)
+            // A deliberate swap or missed key is not a calibration sample.
+            if !shortRepair { learn(word) }
         }
         if !committed && word == suffix {
             resetWord()
@@ -1344,8 +1363,12 @@ final class Typing: ObservableObject {
         for _ in suffix { erase() }
         lastPath = []
         commit(word,space:addSpace)
-        if contraction, snapshot?.hasSuffix(replacing) == true {
-            undo = (suffix,replacing,suffix,word)
+        if contraction || shortRepair, snapshot?.hasSuffix(replacing) == true {
+            undo = (suffix,replacing,shortKey ?? suffix,word)
+            if let key = shortKey, !memory.contains(key,word) {
+                let tag = memory.contains("seen:"+key,word) ? "accepted:" : "seen:"
+                memory.remember(tag+key,word)
+            }
         }
         if useHabits, teachTypo || contraction, snapshot?.hasSuffix(replacing) == true,
            !memory.contains(suffix,word) {

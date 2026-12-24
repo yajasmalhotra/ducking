@@ -141,6 +141,18 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"im ill were ")
     }
 
+    func testTwoKeyChoice() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("depends in")
+        tap(310,634)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"depends on ")
+        tap(408,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"depends in")
+        enter(" ")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"depends in ")
+    }
+
     func testShortContext() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

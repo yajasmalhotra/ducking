@@ -297,6 +297,42 @@ final class Predictor {
         let frequency: Float
     }
     private var completionsByStart = Array(repeating:[Completion](),count:26+26*26+26*26*26)
+    // Two-key spellings of high-frequency words with one swap, adjacent
+    // miss or omitted key. Only the suggestion bar can use these entries.
+    private var shortNeighbors = [Int:[String]]()
+    func twoKeyAlternative(_ raw:String, _ candidate:String) -> Bool {
+        let s = raw.lowercased(), word = candidate.lowercased()
+        guard s.utf8.count == 2, let bucket = Self.prefixBucket(s,2),
+              personal[s] == nil, terms[s] == nil, !Self.shorthand.contains(s),
+              optionalContractions[s] == nil, !Self.protectedCase(raw) else { return false }
+        return shortNeighbors[bucket]?.contains(word) == true
+    }
+    private func indexShortNeighbor(_ text:String) {
+        guard (recognized[text] ?? .max) < 500, (2...3).contains(text.utf8.count),
+              known.contains(text), !Self.shorthand.contains(text), terms[text] == nil,
+              !Self.fragments.contains(text), text.utf8.allSatisfy({ (97...122).contains($0) }) else { return }
+        let letters = Array(text)
+        func insert(_ raw:String) {
+            guard !text.hasPrefix(raw), let index = Self.prefixBucket(raw,2),
+                  shortNeighbors[index]?.contains(text) != true else { return }
+            shortNeighbors[index,default:[]].append(text)
+            shortNeighbors[index]?.sort()
+        }
+        if letters.count == 3 {
+            insert(String(letters.dropFirst()))
+            insert(String([letters[0],letters[2]]))
+        } else {
+            insert(String(letters.reversed()))
+            for i in letters.indices {
+                guard let center = Layout.centers[letters[i]] else { continue }
+                for (key,point) in Layout.centers where point.distance(center) <= 1.13 {
+                    var raw = letters
+                    raw[i] = key
+                    insert(String(raw))
+                }
+            }
+        }
+    }
     private var baseCounts = [Int]()
     private var strokes = Array(repeating:[Stroke](),count:26*26)
     private var personal = [String:String]()
@@ -341,6 +377,7 @@ final class Predictor {
         if frequency >= 5 || language?.candidates[text] != nil {
             completionsByStart[Int(a-97)].append(item)
         }
+        indexShortNeighbor(text)
         guard let pair = Self.prefixBucket(text,2) else { return }
         if frequency >= 2 && text.utf8.count > 2 { completionsByStart[pair].append(item) }
         if text.utf8.count > 3, let triple = Self.prefixBucket(text,3) { completionsByStart[triple].append(item) }
@@ -4056,6 +4093,72 @@ final class Predictor {
         return winner == second ? choices : [first,winner]
     }
 
+    // Rank a bounded set of completions and alternative readings. Reuse
+    // the hidden state from partialWords and compute the second encoder once.
+    private func twoKeyOptions(_ raw:String, after prev:String, language:SwipeLanguage,
+                               state:[Float]?, cues:[String:Double], choices:[String], bucket:Int) -> [String] {
+        let original = Array(choices.prefix(2))
+        #if !EXPORT_TWO_KEYS
+        guard let model = language.twoKeys else { return original }
+        #endif
+        let context = language.bridge?.context(left:prev)
+        let reverse = String(raw.reversed())
+        let familiar = spoken[raw] ?? 0
+        let pair = pairs[prev]
+        let literal = state.flatMap { language.evidence(raw,after:$0) } ?? 0
+        let literalClass = language.classLift(raw,after:prev)
+        let items = choices + (shortNeighbors[bucket] ?? [])
+        var rows = [(word:String, value:Double)]()
+        var alternative:(word:String, value:Double)?
+        for (i,word) in items.enumerated() {
+            let direct = i < choices.count
+            if !direct && (personal[word] != nil || prev.isEmpty) { continue }
+            let general = state.flatMap { language.evidence(word,after:$0) }
+            let bridge = context.flatMap { language.bridge?.evidence(word,after:$0) }
+            let rank = recognized[word].map { log(50000/Double(Int($0)+1)) } ?? 0
+            let frequency = spoken[word] ?? 0
+            let classLift = language.classLift(word,after:prev)
+            let x:[Double] = [
+                direct ? 1:0, Double(word.utf8.count), word == reverse ? 1:0,
+                word.first == raw.first ? 1:0, word.last == raw.last ? 1:0,
+                rank, frequency, known.contains(word) ? 1:0, pair?[word] ?? 0,
+                cues[word] ?? 0, classLift,
+                general ?? 0, general == nil ? 0:1, bridge ?? 0, bridge == nil ? 0:1,
+                familiar, pair?[raw] ?? 0, prev.isEmpty ? 1:0, direct ? Double(i) : 0
+            ]
+            #if EXPORT_TWO_KEYS
+            print("option",word,x.map{String(Int(($0*1000).rounded()))}.joined(separator:","))
+            #else
+            let score = model.score(x)
+            if direct {
+                let bonus = (i < 2 ? 0.35 : 0) + min(2,cues[word] ?? 0)
+                rows.append((word,score+bonus))
+            } else {
+                // A likely literal phrase needs no spelling hint. Keep space
+                // for at least one completion even if two slips are plausible.
+                let gain = (general ?? 0)-literal
+                let classGain = classLift-literalClass
+                let phrase = (pair?[word] ?? 0)-(pair?[raw] ?? 0)
+                let strong = (gain > 2 && classGain > 0) || (phrase > 3.5 && gain > 0)
+                if familiar > 0 {
+                    let weakLiteral = (pair?[raw] ?? 0) < 2 && (gain > 0 || (classGain > 0.5 && phrase > 1))
+                    guard (cues[raw] ?? 0) < 0.6, strong || weakLiteral else { continue }
+                }
+                let value = score + (strong ? 0.9 : 0)
+                guard score >= -2.5, value > (alternative?.value ?? -.infinity) else { continue }
+                alternative = (word,value)
+            }
+            #endif
+        }
+        #if EXPORT_TWO_KEYS
+        return original
+        #else
+        if let alternative { rows.append((alternative.word,alternative.value-2.15)) }
+        rows.sort { $0.value > $1.value }
+        return rows.prefix(2).map { $0.word }
+        #endif
+    }
+
     // A word predicted before the first key should stay available as
     // matching letters arrive. One-edit repairs can compete for the same slots.
     private func partialWords(_ s:String,after prev:String,prefix:[String],
@@ -4066,6 +4169,9 @@ final class Predictor {
         let chat = endingCues(prev,prefix)
         let pairs = self.pairs[prev]
         let specific = chat.count <= 6 && (language.candidates[prev] == nil || (spoken[prev] ?? 0) < 1.3)
+        let rerank = count == 2 && !Self.shorthand.contains(s) && terms[s] == nil &&
+                     personal[s] == nil && optionalContractions[s] == nil
+        let limit = rerank ? 6 : 2
         var best = [(text:String,score:Double)]()
         // A specific typed prefix should outweigh weak negative evidence
         // from a model that only knows the most frequent endings.
@@ -4075,10 +4181,10 @@ final class Predictor {
             let lift = state.map { language.lift(word,after:$0) } ?? 0
             let evidence = specific && cue > 0 ? max(0,lift) + 6.7*cue : influence*lift + 3.1*cue
             let score = 0.72*prior + 0.25*(pairs?[word] ?? 0) + evidence - penalty
-            if best.count == 2 && best[1].score > score { return }
+            if best.count == limit && best[limit-1].score > score { return }
             best.append((word,score))
             best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score > $1.score }
-            if best.count > 2 { best.removeLast() }
+            if best.count > limit { best.removeLast() }
         }
         for (word,cue) in chat where word.utf8.count > count && word.hasPrefix(s) {
             offer(word,spoken[word].map { $0+3.8 } ?? 4.8,cue,0.17*Double(word.utf8.count-count))
@@ -4139,6 +4245,9 @@ final class Predictor {
             }
         }
         let original = best.map { $0.text }
+        if rerank {
+            return twoKeyOptions(s,after:prev,language:language,state:state,cues:chat,choices:original,bucket:start)
+        }
         guard count >= 3 && !prev.isEmpty else { return original }
         var choices = original
         if choices.count < 2 {
@@ -6245,7 +6354,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice, shortTaps: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice, shortTaps, twoKeys: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -6262,7 +6371,7 @@ private final class SwipeLanguage {
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
     let spelling: SpellingEvidence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice, shortTaps: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice, shortTaps, twoKeys: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -6319,6 +6428,7 @@ private final class SwipeLanguage {
         shortChoice = p.shortChoice
         typingChoice = p.typingChoice
         shortTaps = p.shortTaps
+        twoKeys = p.twoKeys
         spelling = p.spelling
         fluency = p.fluency
         roles = p.roles

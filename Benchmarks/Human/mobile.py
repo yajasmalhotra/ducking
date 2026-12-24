@@ -8,6 +8,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
+parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
 mode.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
@@ -58,7 +59,10 @@ for key, observations in queries.items():
     for (split, gold), count in observations.items():
         for i, run in enumerate(runs):
             answer = run[key]
-            for section in (split, "all"):
+            sections = [split, "all"]
+            if args.two_keys and len(typed) == 2 and typed.isascii() and typed.isalpha():
+                sections.append("two-keys")
+            for section in sections:
                 c = totals[section, i]
                 c["words"] += count
                 if args.suggestions or args.prefixes:

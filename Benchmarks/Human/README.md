@@ -1843,6 +1843,27 @@ done
 
 The new scorer uses 54,794 candidate rows. Lowercased sentences are split by hash before sampling. Only the new scorer uses this split. The existing language models can have seen the same sentences. The second seed changes the draws within the same test partition. The simulator test KeyboardUITests/testShortContext checks Space, immediate Delete and pressing Space again.
 
+### Two-key suggestions
+
+Compare Build 81 against 6ede160. Set `base` to that checkout and `d` to an absolute scratch directory. Use the [CC0 English sentences](#regenerate-the-word-context-network-and-swipe-vocabulary) for training. The export uses the same inference inputs as the release predictor. The Python script reads targets only after the Swift candidate list is complete.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 VECLIB_MAXIMUM_THREADS=1
+swiftc -O -D EXPORT_TWO_KEYS Engine/*.swift Benchmarks/Autocorrect.swift -o "$d/keys"
+python3 Training/two_keys.py train "$d/english.txt" | "$d/keys" --suggestions > "$d/key-features"
+python3 Training/two_keys.py fit "$d/key-features" --output "$d/refit"
+cmp Engine/context.txt "$d/refit"
+
+(cd "$base" && swiftc -O Engine/*.swift Benchmarks/Autocorrect.swift -o "$d/before")
+swiftc -O Engine/*.swift Benchmarks/Autocorrect.swift -o "$d/after"
+python3 Training/two_keys.py test "$d/english.txt" > "$d/keys.tsv"
+(cd "$base" && "$d/before" --suggestions < "$d/keys.tsv" > "$d/keys.before")
+"$d/after" --suggestions < "$d/keys.tsv" > "$d/keys.after"
+python3 Benchmarks/Human/compare_two_keys.py "$d/keys.before" "$d/keys.after"
+```
+
+Use the [mobile spelling replay](#spelling-search-and-two-suggested-alternatives) and [prefix replay](#partial-words-and-optional-contractions) above for the paired suggestion metrics. Add `--two-keys` to the two mobile scoring commands to isolate inputs of exactly two ASCII letters. Run [adaptive tap areas](#adaptive-tap-areas) with the current harness in each checkout, without PRIOR_TARGETS or --fixed. The synthetic split uses a hash of the lowercased sentence. The two-key model trains on 38,000 prompts, with 12,000 other prompts for evaluation. Both the synthetic evaluation and mobile results informed the ranking policy. Existing context encoders may have seen the same public sentences. KeyboardUITests/testTwoKeyChoice verifies selecting and undoing a repair in a separate host.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run

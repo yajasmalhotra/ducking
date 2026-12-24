@@ -1,5 +1,35 @@
 # Ducking keyboard benchmarks
 
+## Build 81 · Two-letter suggestions
+
+[Paired replays](Human/README.md#two-key-suggestions) against 6ede160. The keyboard compares up to six completions with common words one neighboring key, reversal or missed letter away. At most one such alternative can displace a completion. An exact input remains available. Picking a repair twice after the same typed word can promote that choice. Immediate Delete restores the original and vetoes the choice in that context.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) | Build 80 | Build 81 |
+|---|---:|---:|
+| First alternative correct on 4,259 two-letter typos | 813 | 1,522 |
+| Either alternative correct on two-letter typos | 982 | 1,772 |
+| First completion correct on 1,079,231 two-letter prefixes | 371,775 | 383,101 |
+| Either completion correct on two-letter prefixes | 522,013 | 538,525 |
+| First alternative correct on all 39,643 typos | 20,333 | 21,042 |
+| Either alternative correct on all typos | 23,311 | 24,101 |
+| First completion correct on all 4,459,062 prefixes | 1,870,936 | 1,882,262 |
+| Either completion correct on all prefixes | 2,526,435 | 2,542,947 |
+
+Counting repeated observations, 800 typo targets became available and 10 disappeared. The two alternatives gained 27,602 prefix targets and lost 11,090. This replay measures predictor output with one preceding word and an empty profile. Both splits informed development. It excludes final editor formatting, iOS vocabulary, learned preferences and emoji. The mobile data supplied no training labels.
+
+| Synthetic prompts | Target in either alternative before → after |
+|---|---:|
+| Neighboring tap, 1,096 | 315 → 746 |
+| Omitted key, 722 | 48 → 462 |
+| Reversed letters, 495 | 0 → 307 |
+| Two-letter prefixes, 9,687 | 4,051 → 4,233 |
+
+Automatic edits were unchanged on the mobile replay, with 7,858 fixes, 359 wrong replacements on typos and zero false edits across 1,465,887 valid inputs. The original typo suites, 3,347 clean controls, 64 informal controls, both compound stress seeds and the 9,820 simulated contact cases were also unchanged. In the adaptive keyboard replay the new suggestions left the 788 letter errors across 70,127 taps and 343 word errors across 12,600 attempts unchanged. These simulations cannot establish an individual user's improvement.
+
+The scorer trained on 217,530 candidate rows. Rebuilding it reproduced the checked-in model byte for byte. The context file grew by 5,509 bytes. Both host tests passed on a separate simulator. The new test selected “on” from the right-hand slot after typing “depends in”, verified “depends on ”, then pressed Delete and Space to keep “depends in ”.
+
+On the development Mac, sampling every tenth distinct mobile query, median / p95 suggestion time changed from 80.8 / 158.5 to 82.8 / 159.7 µs. Across just the two-byte inputs, those times rose from 33.2 / 67.8 to 38.3 / 75.6 µs. Both measurements ran before, after, after, before, excluding the first call of each pass. They measure predictor time alone.
+
 ## Build 80 · Short tapped words and adaptive key boundaries
 
 [Paired replays](Human/README.md#short-tapped-words) against d3631ae. For an unfamiliar three to five letter input, a small on-device model compares single edits using tap positions, learned key centers, spelling frequency, the preceding word and the gap to other candidates. New automatic replacements require independent language evidence. Evidence of a less common spelling can veto an edit. The bundled context file grew by 21,707 bytes. Rebuilding the new scorer and spelling tables reproduced the checked-in bytes.
