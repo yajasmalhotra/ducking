@@ -61,14 +61,43 @@ def compare(before, after, contextual=False, highlight=False):
         print(kind, dict(stats))
 
 
+def trace(path):
+    """Separate adaptive key changes from Space edits in --record-taps output."""
+    counts = Counter()
+    with path.open() as source:
+        for line in source:
+            _, target, raw, _, _, typed, output, center, undo = line.rstrip("\n").split("\t")
+            assert undo == "true"
+            typed, output = typed.lower(), output.lower()
+            if output in (target, raw):
+                continue
+            counts["wrong"] += 1
+            if typed != output:
+                counts["Space only" if typed == raw else "both"] += 1
+                continue
+            counts["touch only"] += 1
+            duplicate = any(typed[i] == typed[i-1] and typed[:i]+typed[i+1:] == target
+                            for i in range(1, len(typed)))
+            if duplicate:
+                counts["touch only with duplicate"] += 1
+                counts["duplicate with correct center"] += center.lower() == target
+    print(path.name, dict(counts))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contextual", action="store_true", help="Compare lowercase runs with preceding text")
+    parser.add_argument("--trace", action="store_true", help="Attribute wrong outputs in --record-taps runs")
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--highlight", action="store_true", help="Both runs used --record-highlight")
     parser.add_argument("runs", type=Path, nargs="*")
     args = parser.parse_args()
-    if args.controls and not args.runs and not args.contextual and not args.highlight:
+    if args.trace and args.runs and not (args.controls or args.highlight or args.contextual):
+        for path in args.runs:
+            trace(path)
+    elif args.trace:
+        parser.error("--trace requires one or more --record-taps runs and no other flags")
+    elif args.controls and not args.runs and not args.contextual and not args.highlight:
         controls()
     elif not args.controls and len(args.runs) == 2:
         compare(*args.runs, contextual=args.contextual, highlight=args.highlight)

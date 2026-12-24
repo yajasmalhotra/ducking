@@ -5359,14 +5359,15 @@ extension Predictor {
             (a.count == word.utf8.count && reorderedTriple(raw) == word)
     }
 
-    // A highlighted repair can fill a gap or correct a centered contact
-    // on a neighboring key. Require agreement with the system dictionary
+    // A highlighted repair can fill a gap, remove an extra contact or
+    // change a neighboring key. Require agreement with the system dictionary
     // in the editor and check competing spellings outside the bar.
     func keySlipCandidate(_ raw:String, preview:String, taps:[TouchProfile.Tap],
                           profile:TouchProfile, acceptsTitle: () -> Bool) -> Bool {
         let missing = preview.utf8.count == raw.utf8.count + 1
+        let extra = raw.utf8.count == preview.utf8.count + 1
         guard let detailIndex, (6...14).contains(raw.utf8.count),
-              missing || raw.utf8.count == preview.utf8.count,
+              extra || missing || raw.utf8.count == preview.utf8.count,
               raw != preview,
               (recognized[preview] ?? .max) < 12000, ordinaryTapWord(preview),
               personal[preview] == nil, !Self.shorthand.contains(preview),
@@ -5376,11 +5377,25 @@ extension Predictor {
               !raw.hasSuffix("in"), personal[raw] == nil else { return false }
         let a = Array(raw.utf8), b = Array(preview.utf8)
         guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
-              let i = a.indices.first(where:{ a[$0] != b[$0] }) else { return false }
+              let i = (0..<min(a.count,b.count)).first(where:{ a[$0] != b[$0] }) else { return false }
         let span = language?.spelling?.unusual(a)
         let printedOmission:Bool
         let checkName:Bool
-        if missing {
+        if extra {
+            // Anchor both sides of the entire repeat, not just its
+            // last letter. A plausible spelling with no repeated tap
+            // needs a longer match to a very common alternative.
+            guard b.count >= 6, i >= 2, b.count-i >= 2,
+                  a[(i+1)...].elementsEqual(b[i...]), !detailIndex.contains(a) else { return false }
+            if a[i] == a[i-1] {
+                guard i >= 3 else { return false }
+            } else if span == nil {
+                guard a.count >= 8, (recognized[preview] ?? .max) < 1024 else { return false }
+            }
+            if let span, span.first+3 < i || span.last > i { return false }
+            printedOmission = false
+            checkName = true
+        } else if missing {
             guard i >= 2, a.count-i >= 2, a[i...].elementsEqual(b[(i+1)...]) else { return false }
             // Every unfamiliar sequence must cross the missing contact.
             if let span {

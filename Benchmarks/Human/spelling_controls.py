@@ -7,6 +7,7 @@ group = parser.add_mutually_exclusive_group(required=True)
 group.add_argument("--dictionary", type=Path, help="One word per line, including capitalized entries")
 group.add_argument("--inputs", type=Path, nargs="+", help="Space.swift replay files")
 pattern = parser.add_mutually_exclusive_group()
+pattern.add_argument("--extra", action="store_true", help="Screen words with one extra contact")
 pattern.add_argument("--omit", action="store_true", help="Screen internal missing contacts")
 pattern.add_argument("--neighbors", action="store_true", help="Screen internal adjacent-key substitutions")
 pattern.add_argument("--all-neighbors", action="store_true", help="Include substitutions at either end")
@@ -28,7 +29,13 @@ def variants(word):
                 yield shorter[:j] + shorter[j] + shorter[j:]
 
 
-if args.omit:
+if args.extra:
+    # Scan source words rather than materializing millions of possible insertions.
+    targets = set(ranks[:12000])
+    def matches(word):
+        return 7 <= len(word) <= 14 and word.isascii() and word.isalpha() and word not in targets and any(
+            word[:i]+word[i+1:] in targets for i in range(len(word)))
+elif args.omit:
     eligible = {word[:i]+word[i+1:] for word in ranks[:12000]
                 if word.isascii() and word.isalpha() and 7 <= len(word) <= 15
                 for i in range(1, len(word)-1)}
@@ -47,12 +54,14 @@ else:
     eligible = {raw for word in ranks[:4096] if word.isascii() and word.isalpha() and 7 <= len(word) <= 14
                 for raw in variants(word) if len(raw) >= 7 and raw != word}
     eligible.difference_update(ranks[:12000])
+if not args.extra:
+    matches = eligible.__contains__
 if args.dictionary:
-    for word in sorted(set(args.dictionary.read_text().lower().split()) & eligible):
+    for word in sorted(filter(matches, set(args.dictionary.read_text().lower().split()))):
         print("dictionary", word, word, "_", sep="\t")
 else:
     for source in args.inputs:
         with source.open() as rows:
             for line in rows:
-                if line.split("\t")[2] in eligible:
+                if matches(line.split("\t")[2]):
                     print(line, end="")

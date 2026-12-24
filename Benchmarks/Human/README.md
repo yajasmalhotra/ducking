@@ -2270,6 +2270,58 @@ python3 Benchmarks/Human/initial_contacts.py "$d/contextual.100" "$d/initial.100
 python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/contextual.100" "$d/merged.100"
 ```
 
+## Extra taps on Space
+
+Compare with d68c564 using [iOS spelling agreement](#ios-spelling-agreement) for the paired context and automatic Shift trials. Keep the same simulator, resources and spelling checker for both editors. Use the public sentences from [single neighboring substitutions](#single-neighboring-substitutions), its four 991 compound samples and its eight 994 compound and endpoint samples.
+
+```sh
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 1010191 --extra > "$d/extra"
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 1011049 --extra > "$d/unseen"
+python3 Benchmarks/Human/spelling_controls.py --extra --dictionary /usr/share/dict/words > "$d/dictExtra"
+python3 Benchmarks/Human/spelling_controls.py --extra --inputs "$d"/compound-motion.991* "$d"/*motion.994* > "$d/mixedExtra"
+for seed in 1011103 1011157 1011221 1011293; do
+    for mode in compound-motion endpoint-motion; do
+        python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --"$mode" > "$d/$mode.$seed"
+    done
+done
+python3 Benchmarks/Human/spelling_controls.py --extra --inputs "$d"/*motion.1011* > "$d/hiddenExtra"
+```
+
+For the regional controls use the [pinned SCOWL archive](#spelling-search-and-two-suggested-alternatives) from the spelling resource build. The editor sees only the raw spelling and previous word. The screen selects words seven to fourteen letters long that fall outside the first 12,000 conversational words but enter that group by deleting one letter.
+
+```sh
+python3 - "$d/scowl.tar.gz" <<'PY' > "$d/words"
+import re, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as source:
+    for member in source:
+        level = re.fullmatch(r"scowl-2020[.]12[.]07/final/(?:english|american|british|canadian|australian)-words[.]([0-9]+)", member.name)
+        if level and int(level[1]) <= 80 and member.isfile():
+            print(source.extractfile(member).read().decode("latin1"))
+PY
+python3 Benchmarks/Human/spelling_controls.py --extra --dictionary "$d/words" > "$d/speller"
+for f in extra unseen dictExtra speller mixedExtra hiddenExtra; do
+    for tag in 100 101; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.100" "$d/$f.101"
+done
+```
+
+Each clean control uses the same coordinates as its paired error with only the added contact removed. The extra touch repeats the letter or lands on an adjacent key before or after the intended stroke. The second 4,000 pairs and the 1011 compound samples use new seeds after choosing the thresholds. Words and sentences may recur. For latency, repeat the 3,722-line alternating Space test from [missing letters in uncommon spellings](#missing-letters-in-uncommon-spellings). Run `testExtraContacts` and `testTypedRepairs` on a fresh installed keyboard.
+
+To attribute wrong outputs to touch selection or Space, replay the rows that differed from the original keys. Check that the final outputs agree across the two replays. A duplicate means that collapsing a single pair of consecutive identical letters recovers the intended word. The intended word is used only in scoring.
+
+```sh
+for f in extra unseen mixedExtra hiddenExtra; do
+    awk -F '\t' '$3!=$(NF-2)' "$d/$f.101" > "$d/$f.changed"
+    cut -f1-5 "$d/$f.changed" > "$d/$f.keys"
+    xcrun simctl spawn "$id" "$d/ios101" "$PWD/Engine/model.tsv" "$d/$f.keys" --record-taps > "$d/$f.trace"
+    cut -f1-5,7-9 "$d/$f.changed" > "$d/$f.expected"
+    cut -f1-5,7-9 "$d/$f.trace" | cmp - "$d/$f.expected"
+    python3 Benchmarks/Human/openings.py --trace "$d/$f.trace"
+done
+```
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

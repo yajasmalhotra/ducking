@@ -269,6 +269,25 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"a gearless ",ignoreCase:true)
     }
 
+    func testExtraContacts() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("on bussiness")
+        expectText(field,"on bussiness",ignoreCase:true)
+        enter(" ")
+        expectText(field,"on business ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"on bussiness",ignoreCase:true)
+        enter(" ")
+        expectText(field,"on bussiness ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("is probalbly ")
+        expectText(field,"is probably ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("on beeware ")
+        expectText(field,"on beeware ",ignoreCase:true)
+    }
+
     func testSingleKeySubstitutions() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

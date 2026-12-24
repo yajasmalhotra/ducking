@@ -1,5 +1,36 @@
 # Ducking keyboard benchmarks
 
+## Build 101 · Extra contacts in a word
+
+[Paired iOS editor replays](Human/README.md#extra-taps-on-space) against d68c564. After the normal scorer abstains, Space can accept a highlighted word that removes one internal letter. Ducking requires matching letters on both sides, agreement from the iOS spelling checker and no plausible competing repair within two typing errors. An accidental repeat must have two letters before the repeated pair. Other added taps must explain an unfamiliar four-letter sequence or lead to a very common word with at least seven letters. An exact match in the extended printed vocabulary, an intentional case pattern or an earlier rejection still protects the input. This reuses the bundled indexes.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) replay | Build 100 | Build 101 |
+|---|---:|---:|
+| Correct after a preceding word, out of 12,899 typos | 2,931 | 2,966 |
+| Correct at sentence start, out of 4,352 typos | 787 | 790 |
+| Correct highlights left unchanged, across both groups | 5,450 | 5,412 |
+| Wrong replacements of typos | 112 | 112 |
+| False changes to 399,712 valid words | 0 | 0 |
+
+The mobile replay simulates centered taps on recorded spellings. All 38 additional repairs matched the visible highlight. Examples include “bussiness” → “business”, “problably” → “probably” and sentence-initial “Insteresting” → “Interesting”. Ten gains came from the development split and 28 from the test split. The spellings informed development, so the counts describe these inputs.
+
+| Simulated extra contacts | Build 100 | Build 101 |
+|---|---:|---:|
+| Correct on the initial 4,000 | 1,001 | 1,077 |
+| Correct on 4,000 drawn after tuning | 1,087 | 1,162 |
+| Wrong edits on all 8,000 | 121 | 121 |
+| False changes to 8,000 paired clean words | 0 | 0 |
+
+Of the 151 additional repairs, 84 fixed repeated taps and 67 removed adjacent-key hits. Every changed result matched the highlighted word and survived the Delete and second Space checks. Separate replays of 113 earlier controls with a potentially eligible highlight produced identical edits.
+
+The first prototype changed the uncommon “beeware” to “beware”. Requiring two letters before a repeated pair prevented that change. The final version left all outcomes on both dictionary screens unchanged, including the existing 38 wrong edits in 2,161 system dictionary entries and 47 in 5,702 SCOWL entries. These lists overlap. The two screened compound samples included 9,204 clean controls, 679 initial errors and 577 additional errors. Both versions kept the controls intact and made 16 correct and 162 wrong repairs on the errors. The screen deliberately selects confusing spellings with one deletion leading to a common word.
+
+A second replay recorded the text immediately before Space. All 2,538 changed outputs in the extra and compound samples matched the first replay. Of the 121 wrong outputs in the extra-contact trials, 103 already contained an unintended duplicate before Space, 17 arose on Space and one involved both. In 57 of the 103 cases the middle option was the intended word. These counts include adaptive key decisions because the editor receives the full touch sequence.
+
+In four alternating 3,722-input runs per editor, median Space time went from 0.336 to 0.301 ms. Median p95 went from 0.658 to 0.606 ms and p99 from 1.019 to 0.993 ms. Individual medians ranged from 0.266 to 0.401 ms, so the comparison does not establish a speedup. The simulator measurements exclude host rendering.
+
+Both Release builds, local iPhone signature verification and the full Swift suite passed. The installed keyboard passed `testExtraContacts` and `testTypedRepairs` on a fresh simulator clone. Delete restored “bussiness” and a second Space respected that choice. The host preserved “beeware”, “ig” and “idk”.
+
 ## Build 100 · Protecting uncommon neighbors
 
 [Paired editor replays](Human/README.md#protecting-uncommon-neighbors) against d127e87. When a tap near the edge of G spells “gearless”, Space used to change it to “fearless”. The alternative now stays in the middle without a highlight. A compact table of 1,053 directed pairs covers 1,026 spellings. It adds 31,981 bytes to the bundled context file, including the [SCOWL notice](../Training/SCOWL-Copyright.txt). It can veto an existing repair. Strong context can preserve that repair, as in “she cardies” → “she carries”. Selecting an alternative twice can teach it, and Delete can reverse that preference.

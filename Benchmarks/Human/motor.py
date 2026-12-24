@@ -8,6 +8,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("sentences", type=Path)
 parser.add_argument("--seed", type=int, default=593617)
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--extra", action="store_true",
+                  help="Insert a repeated contact or neighboring key, retaining the other tap coordinates")
 mode.add_argument("--omit", action="store_true",
                   help="Skip one internal contact while retaining the other clean tap coordinates")
 mode.add_argument("--single-slip", action="store_true",
@@ -145,7 +147,23 @@ def single_slip(word):
 
 if args.omit:
     samples = [(left, word) for left, word in samples if len(word) >= 7]
-for left,word in rng.sample(samples, 4000 if args.single_slip or args.edge_slip or args.omit else 16000):
+paired = args.single_slip or args.edge_slip or args.omit or args.extra
+for left,word in rng.sample(samples, 4000 if paired else 16000):
+    if args.extra:
+        # Touch the intended key twice, or catch a neighbor just
+        # before or after it. Reuse every original tap in the control.
+        i = rng.randrange(len(word))
+        repeat = rng.choice([False, True])
+        key = word[i] if repeat else rng.choice(near[word[i]])
+        index = i + rng.randrange(2)
+        path = [(c, c) for c in word]
+        path.insert(index, (key, word[i]))
+        raw, points, _ = noisy_path(word, path)
+        clean = points.split(",")
+        del clean[2*index:2*index+2]
+        print("clean", word, word, left, ",".join(clean), sep="\t")
+        print("repeat" if repeat else "extra", word, raw, left, points, sep="\t")
+        continue
     if args.omit:
         index = rng.randrange(1, len(word)-1)
         bias = rng.uniform(-.10, .10), rng.uniform(-.08, .08)

@@ -2477,6 +2477,10 @@ do {
         }
         return bundled.keySlipCandidate(raw,preview:target,taps:taps,profile:TouchProfile(),acceptsTitle:{ false })
     }
+    expect(!bundled.keySlipCandidate("businessx",preview:"business",taps:[],profile:TouchProfile(),
+                                    acceptsTitle:{ false }),"ignore an unmatched final tap")
+    expect(!bundled.keySlipCandidate("whencever",preview:"whenever",taps:[],profile:TouchProfile(),
+                                    acceptsTitle:{ false }),"do not delete an internal letter from a plausible rare spelling")
     expect(edgeContact("glorikus","glorious",drift:0.44),"a single contact toward the missing vowel")
     expect(!edgeContact("glorikus","glorious",drift:0),"a centered press keeps the weaker spelling")
     expect(!edgeContact("glorikus","glorious",drift:0.44,second:true),"multiple off-center taps weaken the repair")
@@ -2488,7 +2492,8 @@ do {
                         "movement","purposes","overdue","formal","minister",
                         "competitive","beautiful","separately","religion","spacecraft","articles",
                         "surprised","immediately","information","returning","interest","surprising",
-                        "probably","security","someday","happiness","generous","interesting"])
+                        "probably","security","someday","happiness","generous","interesting",
+                        "business","living","beware","tonight","anniversary"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
@@ -2498,6 +2503,9 @@ do {
                               ("am ","suprised","surprised"), ("come ","immediatly","immediately"),
                               ("What ","infomation","information"),
                               ("will ","pribably","probably"), ("the ","securitt","security"),
+                              ("on ","bussiness","business"), ("is ","probalbly","probably"),
+                              ("or ","tonnight","tonight"), ("my ","anniverssary","anniversary"),
+                              ("is ","problably","probably"),
                               ("public ","spmeday","someday"), ("","intetesting","Interesting")] {
         opening(raw,prefix:prefix)
         let original = text
@@ -2513,6 +2521,24 @@ do {
         expect(text == original+" ","retain spelling after rejection across sessions")
         editor.resetPreferences()
     }
+    // An extra contact can coincide with a valid name, an intentional
+    // repeat, or one of several plausible targets. Leave those literal.
+    for raw in ["beeware","livinng","businesss","bussinesss","BUSSINESS","buSsiness"] {
+        opening(raw,prefix:"on ")
+        editor.tap(" ")
+        expect(text == "on "+raw+" ","protect ambiguous or expressive spelling "+raw)
+    }
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Bussiness" }
+    opening("bussiness",prefix:"on ")
+    editor.tap(" ")
+    expect(text == "on bussiness ","a system-recognized name vetoes the extra contact repair")
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) }
+    opening("bussiness",prefix:"on ")
+    editor.choose("bussiness")
+    opening("bussiness",prefix:"on ")
+    editor.tap(" ")
+    expect(text == "on bussiness ","an explicit keep vetoes extra contact repair")
+    editor.resetPreferences()
     opening("seperate",prefix:"please ")
     editor.choose("seperate")
     opening("seperate",prefix:"please ")
