@@ -1674,3 +1674,28 @@ python3 Benchmarks/Human/fast.py --seed 486513 | "$d/intent" --rows > "$d/fast-f
 ```
 
 For public contacts use the --intent converter in [Tap and swipe intent](#tap-and-swipe-intent). One-letter prompts are only proxies for taps. Some of the baseline misses were used to refine the thresholds, including three public test swipes, so all public comparisons here are regression checks. The second two specificity seeds and final fast seed above are fresh draws of the same prompts.
+
+## Later sentence context
+
+Use the CC0 English file described in the word-context training instructions. The new network shares the IDs of the existing vocabulary. It trains on the first two left words nearest the swipe and three words to its right, with partial context masking. Training/window.py holds out sentence groups *before* generating overlapping examples. Existing vocabulary and older models have seen the corpus. This split tests the new component.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1
+# Set d to a working directory containing english.txt
+for part in dev test train; do
+    python3 Training/window.py "$d/english.txt" "$d/$part.window" "$part"
+done
+# train.window contains the full JSON asset including the trained window.
+swiftc -O -j 2 Engine/*.swift Benchmarks/{ThumbReplay,Human/Window}.swift -o "$d/window"
+for part in dev test; do
+    "$d/window" --capture < "$d/$part.window" > "$d/$part.candidates"
+done
+"$d/window" --capture --fresh < "$d/test.window" > "$d/fresh.candidates"
+for part in dev test fresh; do
+    "$d/window" < "$d/$part.candidates" > "$d/$part.results"
+    "$d/window" --timing < "$d/$part.candidates"
+    awk -F '\t' '$5!="_" {old++; hit+=tolower($5)==$1} $6!="_" {new++; extra+=tolower($6)==$1} END {print NR, "rows, previous correct/total", hit, old, "additional correct/total", extra, new}' "$d/$part.results"
+done
+```
+
+Capture simulates an offset thumb swipe on the target at a word boundary, retains only close calls from reviewChoices and keeps the neighbors fixed. It does not insert the target into the alternatives. Columns are target, left context, right context, close candidates, previous review and additional review. An underscore means no offer. The original reviewer uses the two nearest following words. The new reviewer can suggest one only when no prior three-word suggestion cleared its threshold. The production UI adds field, text, existing suggestion and personalization checks. These are proposal counts with fixed continuations, not automatic edits or end-to-end typing rates. Fresh repeats the same text with different strokes.

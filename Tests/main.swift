@@ -1286,6 +1286,42 @@ do {
     expect(text == "go too far away " && editor.undoLast() && text == "go to far away ","restore original spacing")
     prefs.removePersistentDomain(forName:suite)
 }
+// Later evidence can unlock a close spelling but cannot modify the text.
+do {
+    let editor = fresh()
+    func begin() {
+        editor.endSession()
+        text = ""
+        editor.refresh()
+        editor.swipe(Layout.path("were"),fallback:"w")
+    }
+    func tapText(_ words:String) {
+        for c in words { editor.tap(String(c)) }
+    }
+    let label = "we're going to be"
+    begin()
+    tapText("going to be ")
+    expect(text == "were going to be ","keep the inserted swipe untouched: "+text)
+    expect(editor.highlightedOption == label,"third word supports new reading: "+String(describing:editor.options))
+    editor.choose(label)
+    expect(text == label+" ","accept third-word repair")
+    expect(editor.undoLast() && text == "were going to be ","undo third-word repair")
+    begin()
+    tapText("going to be ")
+    expect(!editor.options.contains(label),"remember rejected longer reading")
+    begin()
+    tapText("going to ")
+    text = "different words going to "
+    tapText("be ")
+    expect(!editor.options.contains(label),"discard old candidate after host mutation")
+    expect(expanded.lateReading(["just","must"],left:["they"],right:["happen","to","be"]) == nil,
+           "preserve plausible original")
+    for first in ["IG","API","ig","idk","ITS"] {
+        expect(expanded.lateReading([first,"it's"],left:[],right:["not","something","i"]) == nil,
+               "protect shorthand and case in later review")
+    }
+    prefs.removePersistentDomain(forName:suite)
+}
 // A real word can be a boundary miss. Preserve the literal text until the
 // user accepts a suggestion, and never edit a word supplied by the host.
 do {

@@ -1292,24 +1292,45 @@ final class Typing: ObservableObject {
         if reviewError { reviewError = false }
         if review != nil { review = nil }
     }
-    // Surface a strong reading once the second following word arrives.
-    // The only editable token is the original uncertain swipe. Use the
-    // existing suggestion slot and undo path, never edit on arrival.
+    // Earlier swipes remain suggestions only. Prefer a closer repair
+    // and never repeat one that already had enough evidence a word ago.
     private func suggestLaterSwipe(swiped:Bool) {
         guard phrase == nil, reviewRows.count >= 3, predictions, !field.literal, !capsLock,
-              reviewRows[reviewRows.count-3].count > 1, canReplace(),
-              let snapshot, let model, snapshot == context() else { return }
-        let tail = Array(reviewRows.suffix(3))
-        let original = tail.map { $0[0] }.joined(separator:" ")
+              reviewRows.suffix(4).dropLast(2).contains(where:{ $0.count > 1 }),
+              canReplace(), let snapshot, let model, snapshot == context() else { return }
         let separator = swiped && deferredSpace ? "" : " "
-        guard original.count <= 32, snapshot.hasSuffix(original+separator) else { return }
-        let before = String(snapshot.suffix(96).dropLast(original.count+separator.count))
-        let choices = [tail[0],[tail[1][0]],[tail[2][0]]]
-        guard let best = model.readings(choices,prefix:Self.swipeContext(before)).first,
-              best.gain > 0.75, !memory.contains(original,best.text),
-              let label = SentenceReview.checked(best.text,source:original,dictionary:Set(personal.keys)) else { return }
-        phrase = (label,original,separator,nil)
-        options = [label]+Array(swiped ? options.dropFirst().prefix(2) : options.prefix(2))
+        for count in 3...min(4,reviewRows.count) {
+            let tail = reviewRows.suffix(count)
+            guard let row = tail.first, row.count > 1, !protectsSpelling(row[0]) else { continue }
+            let words = tail.map { $0[0] }
+            let original = words.joined(separator:" ")
+            guard original.count <= 32, snapshot.hasSuffix(original+separator) else { continue }
+            let before = String(snapshot.suffix(96).dropLast(original.count+separator.count))
+            let left = Self.swipeContext(before)
+            let label:String
+            if count == 3 {
+                guard let best = model.readings([row,[words[1]],[words[2]]],prefix:left).first,
+                      best.gain > 0.75,
+                      let checked = SentenceReview.checked(best.text,source:original,dictionary:Set(personal.keys))
+                else { continue }
+                label = checked
+            } else {
+                guard let value = model.lateReading(row,left:left,right:Array(words.dropFirst())),
+                      !draft.contains(row[0]), !useHabits || !habits.frequent(row[0].lowercased()),
+                      (model.readings([row,[words[1]],[words[2]]],prefix:left).first?.gain ?? 0) <= 0.75
+                else { continue }
+                // Rejected shorter forms still apply when the suffix grows.
+                let edits = value.split(separator:" ")
+                guard !(2..<count).contains(where:{ size in
+                    memory.contains(words.prefix(size).joined(separator:" "),edits.prefix(size).joined(separator:" "))
+                }) else { continue }
+                label = value
+            }
+            guard !memory.contains(original,label) else { continue }
+            phrase = (label,original,separator,nil)
+            options = [label]+Array(swiped ? options.dropFirst().prefix(2) : options.prefix(2))
+            return
+        }
     }
 
     // Review only this keyboard's still-verifiable suffix. Tapped words

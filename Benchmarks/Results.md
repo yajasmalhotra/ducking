@@ -1,5 +1,19 @@
 # Ducking keyboard benchmarks
 
+## Build 74 · Later sentence context
+
+The [paired sentence replay](Human/README.md#later-sentence-context) compares the two-word lookahead from 18eb8f3 with one additional suggestion opportunity after a third following word. A 5-position, 48-hidden-unit model scores the actual swipe alternatives with and without the newest word. A phrase appears only for a strong new reading. Acceptance is manual.
+
+| Replay | Ambiguous swipes | Previous correct / wrong offers | Additional correct / wrong offers |
+|---|---:|---:|---:|
+| Development | 6,379 | 88 / 6 | 21 / 0 |
+| Test | 6,535 | 85 / 8 | 15 / 0 |
+| Fresh gestures on test sentences | 6,545 | 120 / 4 | 12 / 0 |
+
+An initial rule proposed “must” for “just” in “they just happen to be” on the test split. The final rule protects plausible originals unless both spellings share a learned gesture. The test split therefore serves as a regression set. The fresh draw tests movement variation on the same sentences. Most gains were contractions. The numbers describe offers with correct neighbors, including examples where a close candidate was wrong. The classifier still abstained on most misses.
+
+The new model trained on 305,109 examples. The quantized asset added 182,437 bytes. On the optimized Mac replay, 6,442 eligible calls took a median 2.75 µs and p95 6.38 µs including early abstentions. These timings exclude the gesture decoder, prior reviewer and UI. Keyboard tests cover accepting and undoing “we’re going to be”, rejection, stale host text, case and slang.
+
 ## Build 73 · Touch intent at lift
 
 Compared with 534d2e0 using [timestamped replay](Human/README.md#compact-turns-and-fast-release-slips). The model was fitted on 78,362 synthetic contacts. These numbers isolate the timing change. The earlier ranking and vocabulary changes are present on both sides.

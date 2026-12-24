@@ -78,13 +78,14 @@ def train(inputs, outputs, data):
     rng.shuffle(data)
     split = int(len(data)*0.95)
     data, check = data[:split], data[split:]
-    counts = np.bincount(data[:, 2], minlength=len(outputs)) + 1
+    counts = np.bincount(data[:, -1], minlength=len(outputs)) + 1
     prior = np.log(counts / counts.sum()).astype(np.float32)
     def matrix(n, m):
         return rng.normal(0, 0.14, size=(n, m)).astype(np.float32)
 
     embedding = matrix(len(inputs), EMBED)
-    weights = matrix(2*EMBED, HIDDEN)
+    slots = data.shape[1]-1
+    weights = matrix(slots*EMBED, HIDDEN)
     bias = np.zeros(HIDDEN, dtype=np.float32)
     head = matrix(HIDDEN, len(outputs))
     intercept = prior.copy()
@@ -93,7 +94,7 @@ def train(inputs, outputs, data):
     v = [np.zeros_like(p) for p in params]
 
     def forward(indices):
-        x = embedding[indices].reshape(-1, 2*EMBED)
+        x = embedding[indices].reshape(-1, slots*EMBED)
         hidden = np.maximum(0, x @ weights + bias)
         logits = hidden @ head + intercept
         probs = np.exp(logits - logits.max(axis=1, keepdims=True))
@@ -105,10 +106,10 @@ def train(inputs, outputs, data):
         rng.shuffle(data)
         for i in range(0, len(data), 1024):
             batch = data[i:i+1024]
-            indices = batch[:, :2].copy()
+            indices = batch[:, :-1].copy()
             indices[rng.random(indices.shape) < 0.06] = 0
             x, hidden, delta = forward(indices)
-            delta[np.arange(len(batch)), batch[:, 2]] -= 1
+            delta[np.arange(len(batch)), batch[:, -1]] -= 1
             delta /= len(batch)
             back = (delta @ head.T)*(hidden > 0)
             grad = np.zeros_like(embedding)
@@ -120,8 +121,8 @@ def train(inputs, outputs, data):
                 v[j] = 0.999*v[j] + 0.001*g*g
                 rate = 0.008 if epoch < 8 else 0.002
                 p -= rate*(m[j]/(1-0.9**step))/(np.sqrt(v[j]/(1-0.999**step))+1e-8)
-        _, _, prob = forward(check[:, :2])
-        loss = -np.log(prob[np.arange(len(check)), check[:, 2]]).mean()
+        _, _, prob = forward(check[:, :-1])
+        loss = -np.log(prob[np.arange(len(check)), check[:, -1]]).mean()
         print(f"epoch {epoch+1} validation loss {loss:.5f}", flush=True)
         if loss < best:
             best = loss

@@ -3327,6 +3327,25 @@ final class Predictor {
         return values
     }
 
+    // Revisit only words from the actual swipe, never free-generate a
+    // replacement. Require new evidence when the third following word arrives.
+    func lateReading(_ row:[String], left:[String], right:[String]) -> String? {
+        guard let language, row.count > 1, let original = row.first, right.count == 3,
+              original.utf8.count <= 6, !Self.protectedCase(original),
+              left.isEmpty || original.first?.isLowercase == true,
+              !Self.shorthand.contains(original.lowercased()), personal[original.lowercased()] == nil,
+              right.allSatisfy({ !Self.protectedCase($0) }) else { return nil }
+        let keys = row.prefix(3).map { $0.lowercased() }
+        guard let word = language.laterChoice(keys,left:left,right:right.map { $0.lowercased() }),
+              let index = keys.firstIndex(of:word), !Self.protectedCase(row[index]),
+              !Self.shorthand.contains(word), personal[word] == nil,
+              !Self.deliberateOnly.contains(word) else { return nil }
+        let result = ([Self.restoreCase(word,like:original)]+right).joined(separator:" ")
+        let source = ([original]+right).joined(separator:" ")
+        guard source.count <= 32, result.count <= 32 else { return nil }
+        return SentenceReview.checked(result,source:source,dictionary:[])
+    }
+
     // Test each uncertain word against the two words on either side.
     // In addition to predicting the missing word, check whether putting
     // it back makes the next two words more likely.
@@ -5579,7 +5598,81 @@ private final class SwipeLanguage {
         return value > 0 ? pair.other : key
     }
 
+    private struct Window: Decodable {
+        let embedding, weights, head: Matrix
+        let bias, offsets: [Float]
+    }
+    private let window: Window?
+    // The network shares the base vocabulary IDs. Keep matrices in int8
+    // form and decode only the five input rows and competing output rows.
+    func laterChoice(_ keys:[String],left:[String],right:[String]) -> String? {
+        guard let w = window, let last = input[right[2]], last > 1,
+              let base = output[keys[0]], candidates[keys[0]] != nil else { return nil }
+        let alternatives = keys.dropFirst().compactMap { key -> (String,Int)? in
+            guard let id = output[key], candidates[key] != nil else { return nil }
+            return (key,id)
+        }
+        guard !alternatives.isEmpty else { return nil }
+        let indices = Array(([1,1]+left.suffix(2).map { input[$0] ?? 0 }).suffix(2)) +
+            [input[right[0]] ?? 0,input[right[1]] ?? 0,last]
+        let width = Self.width, units = Self.units
+        var vector = [Float]()
+        vector.reserveCapacity(width*5)
+        for i in indices {
+            for j in 0..<width {
+                vector.append(Float(Int8(bitPattern:w.embedding.data[i*width+j]))*w.embedding.scale)
+            }
+        }
+        let unknown = w.embedding.data.prefix(width).map { Float(Int8(bitPattern:$0))*w.embedding.scale }
+        var full = w.bias, masked = w.bias
+        let scale = w.weights.scale
+        w.weights.data.withUnsafeBytes { raw in
+            let weights = raw.bindMemory(to:Int8.self)
+            for i in 0..<units {
+                let start = i*5*width
+                var sum:Float = 0
+                for j in 0..<(4*width) { sum += vector[j]*Float(weights[start+j]) }
+                var partial = sum
+                for j in (4*width)..<(5*width) {
+                    let weight = Float(weights[start+j])
+                    sum += vector[j]*weight
+                    partial += unknown[j-4*width]*weight
+                }
+                full[i] = max(0,w.bias[i]+sum*scale)
+                masked[i] = max(0,w.bias[i]+partial*scale)
+            }
+        }
+        func scores(_ id:Int) -> (Float,Float) {
+            var a = w.offsets[id], b = a
+            for j in 0..<units {
+                let weight = Float(Int8(bitPattern:w.head.data[id*units+j]))*w.head.scale
+                a += weight*full[j]
+                b += weight*masked[j]
+            }
+            return (a,b)
+        }
+        let (before,partial) = scores(base)
+        var best:Float = -.infinity, runner = before, missing:Float = 0
+        var choice:String?
+        for (key,id) in alternatives {
+            let (score,reduced) = scores(id)
+            if score > best {
+                runner = max(runner,best)
+                best = score
+                missing = reduced
+                choice = key
+            } else { runner = max(runner,score) }
+        }
+        let gain = best-before
+        guard gain > 6.5, best > 4.5, best-runner > 1.2, gain-(missing-partial) > 0.3 else { return nil }
+        // Context may favor a different meaning while still supporting
+        // the literal. Only identical gesture spellings can override that.
+        guard let choice, before < 0 || paired(keys[0],choice) else { return nil }
+        return choice
+    }
+
     private final class Parameters: Decodable {
+        let window: Window?
         let roles: Roles?
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
@@ -5626,6 +5719,11 @@ private final class SwipeLanguage {
             .filter { !excluded.contains($0.0) },uniquingKeysWith:{ a,_ in a })
         input = Dictionary(p.inputs.enumerated().map { ($1,$0) },uniquingKeysWith:{ a,_ in a })
         output = Dictionary(p.outputs.enumerated().map { ($1,$0) },uniquingKeysWith:{ a,_ in a })
+        if let w = p.window, w.embedding.data.count == p.embedding.data.count,
+           w.weights.data.count == 5*Self.width*Self.units, w.bias.count == Self.units,
+           w.offsets.count == p.outputs.count, w.head.data.count == p.head.data.count {
+            window = w
+        } else { window = nil }
         embedding = p.embedding.values
         weights = p.weights.values
         head = p.head.values
