@@ -1,5 +1,24 @@
 # Ducking keyboard benchmarks
 
+## Build 91 · Keyboard presentation and reopening
+
+[Editor and installed host measurements](Human/README.md#keyboard-reappearance) on an iOS 27.3 simulator. The extension now builds one board with the actual keyboard controls and pins its height independently of the system's temporary container sizes. In a diagnostic build the 440 point wide board stayed 272 points tall as UIKit supplied container heights of 956, 224 and 272 points. The bottom edge follows the container. Temporary layout logging was removed before the Release comparison.
+
+| Host layout guide | Build 90 | Build 91 |
+|---|---:|---:|
+| First opening, time to final height request | 314.0 ms | 282.1 ms |
+| First opening, within 1 pt of settled | 508.4 ms | 487.3 ms |
+| First opening, largest observed rise between samples | 234.6 pt | 234.2 pt |
+| Repeat opening, within 1 pt of settled | 427.9 ms | 425.7 ms |
+
+These are medians from three launches of the test host per build with two reopenings each, in order by build. Timing starts at the focus marker. The first launch immediately after installation was recorded separately and took 1,343 and 611 ms respectively to settle. That single pair used different footer heights. Across the eight launches the system first supplied a 75 or 92 point footer, then added 224 points and finally another 48 points. All 16 reopenings targeted the final height directly. The host's large initial movement remains. The small sample, display-link sampling and simulator variability preclude a claim of smoother system animation on a phone.
+
+The full editor now reuses bundled weights and indexes across controllers within the extension process. A separate simulator benchmark alternated ten new editors per path in the same executable. First suggestions took a median 50.73 ms when rebuilding and 0.041 ms when sharing a previously loaded base. This excludes the first controller's model load, host communication and rendering.
+
+For a returning editor with unchanged preferences, the median of two 31-run medians fell from 10.25 to 1.29 ms with 2,048 synthetic imported names and 64 personal words. With 128 names it fell from 0.81 to 0.11 ms. The empty case remained around 0.014 ms. A new editor still prepares its own personal entries. The shared base contains only bundled data.
+
+Both Release builds passed and the iPhone signature verified. The full regression suite passed with per-editor models, including separation of personal entries, switching into credential fields, and invalidating edited or deleted words. The installed simulator keyboard passed compound typo correction, swipe insertion, tools panel navigation and typed repair tests.
+
 ## Build 90 · Sustained typing
 
 [Per-tap simulator replay](Human/README.md#sustained-typing) against 3b48335 on iOS 27.3. Each column is the median of six runs of the same 300 sentences. Each group of four used builds 89, 90, 90, 89. Every run started a fresh process and waited for prediction loading before timing.

@@ -48,6 +48,21 @@ import SwiftUI
             }
             .padding()
             .onAppear { focused = true }
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("--measure-presentation"),
+                      let probe = PresentationProbe(application:.shared) else { return }
+                defer { probe.finish() }
+                do {
+                    try await Task.sleep(for:.milliseconds(1400))
+                    for _ in 0..<2 {
+                        focused = false
+                        try await Task.sleep(for:.milliseconds(550))
+                        probe.mark("focus")
+                        focused = true
+                        try await Task.sleep(for:.milliseconds(950))
+                    }
+                } catch { return }
+            }
             .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardDidShowNotification)) { event in
                 let frame = event.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
                 keyboardShown = (frame?.height ?? 0) > 250
@@ -56,5 +71,56 @@ import SwiftUI
                 keyboardShown = false
             }
         }
+    }
+}
+
+// Optional timing fixture. Follow an invisible marker pinned to UIKit's
+// keyboard guide. This measures what moves in the host, never key content.
+@MainActor private final class PresentationProbe: NSObject {
+    private let start = CACurrentMediaTime()
+    private let marker = UIView()
+    private var link: CADisplayLink?
+    private var rows = [String]()
+
+    init?(application:UIApplication) {
+        guard let root = application.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .flatMap(\.windows).first(where:\.isKeyWindow)?.rootViewController?.view else { return nil }
+        super.init()
+        marker.isUserInteractionEnabled = false
+        marker.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(marker)
+        NSLayoutConstraint.activate([
+            marker.topAnchor.constraint(equalTo:root.keyboardLayoutGuide.topAnchor),
+            marker.leadingAnchor.constraint(equalTo:root.leadingAnchor),
+            marker.widthAnchor.constraint(equalToConstant:1),
+            marker.heightAnchor.constraint(equalToConstant:1)
+        ])
+        for name in [UIResponder.keyboardWillChangeFrameNotification,UIResponder.keyboardDidShowNotification] {
+            NotificationCenter.default.addObserver(self,selector:#selector(event(_:)),name:name,object:nil)
+        }
+        let link = CADisplayLink(target:self,selector:#selector(sample))
+        self.link = link
+        link.add(to:.main,forMode:.common)
+        mark("focus")
+    }
+
+    func mark(_ event:String, height:CGFloat = 0) {
+        rows.append("\((CACurrentMediaTime()-start)*1000)\t\(event)\t\(height)")
+    }
+    @objc private func sample() {
+        if let view = marker.superview, let layer = marker.layer.presentation() {
+            mark("frame",height:view.bounds.height-layer.frame.minY)
+        }
+    }
+    @objc private func event(_ note:Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        mark(note.name == UIResponder.keyboardDidShowNotification ? "shown" : "target",height:frame.height)
+    }
+    func finish() {
+        link?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+        marker.removeFromSuperview()
+        try? rows.joined(separator:"\n").write(to:URL.cachesDirectory.appending(path:"presentation.tsv"),
+                                              atomically:true,encoding:.utf8)
     }
 }

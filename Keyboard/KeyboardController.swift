@@ -100,13 +100,27 @@ private final class KeyPressObserver: UIGestureRecognizer {
     override func canBePrevented(by other:UIGestureRecognizer) -> Bool { false }
 }
 
+// UIKit can create a new controller for every appearance in one process.
+// Initialize the bundled indexes once on Typing's worker. The shared base
+// never receives settings, user vocabulary, document text or tap history.
+private enum KeyboardModel {
+    private static let base: Predictor? = {
+        guard let url = Bundle.main.url(forResource:"model",withExtension:"tsv"),
+              let data = try? String(contentsOf:url,encoding:.utf8) else { return nil }
+        return Predictor(data,directory:url.deletingLastPathComponent())
+    }()
+
+    static func session() -> Predictor? { base.map(Predictor.init(base:)) }
+}
+
 final class KeyboardController: UIInputViewController {
-    private let typing = Typing(url:Bundle.main.url(forResource:"model",withExtension:"tsv"))
+    private let typing = Typing(loadModel:KeyboardModel.session)
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
     private var vocabularyTask: Task<Void,Never>?
     private var height: NSLayoutConstraint?
+    private var boardHeight: NSLayoutConstraint?
     override func loadView() {
         // Let UIKit composite its keyboard material with the host surface.
         inputView = KeyboardInputView(frame:.zero,inputViewStyle:.keyboard)
@@ -146,29 +160,57 @@ final class KeyboardController: UIInputViewController {
         typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
         typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         typing.deleteFeedback = { [weak self] in self?.presses.pulse() }
-        let child = UIHostingController(rootView:Board(typing:typing))
-        child.safeAreaRegions = []
-        host = child
-        addChild(child)
-        child.view.backgroundColor = .clear
-        child.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(child.view)
-        child.didMove(toParent:self)
         presses.attach(to:view)
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         let size = view.heightAnchor.constraint(equalToConstant:keyboardHeight)
         size.priority = UILayoutPriority(999)
         height = size
-        NSLayoutConstraint.activate([size,child.view.leadingAnchor.constraint(equalTo:view.leadingAnchor),
+        size.isActive = true
+    }
+
+    // Construct the extension board with its real capabilities. Keep its
+    // SwiftUI identity when the host shows the same keyboard again.
+    private func configureBoard() {
+        let switchKey = needsInputModeSwitchKey
+        let paste = hasFullAccess
+        if let host, (host.rootView.switcher != nil) == switchKey, host.rootView.allowPaste == paste { return }
+        let board = Board(typing:typing,
+            switcher:switchKey ? AnyView(Globe(controller:self)) : nil,
+            selectionFeedback:{ [weak self] in self?.presses.select() },systemBackdrop:true,
+            allowPaste:paste,nextKeyboard:{ [weak self] in self?.advanceToNextInputMode() },
+            registerGrid:{ [weak self] surface in
+                (self?.inputView as? KeyboardInputView)?.gridSurface = surface
+            })
+        if let host {
+            host.rootView = board
+            return
+        }
+        let child = UIHostingController(rootView:board)
+        child.safeAreaRegions = []
+        host = child
+        addChild(child)
+        child.view.backgroundColor = .clear
+        child.view.translatesAutoresizingMaskIntoConstraints = false
+        // UIKit can first give the extension the height of the screen,
+        // then the bare rows, then the rows plus the suggestion strip.
+        // Keep the bottom row fixed and reveal the strip above the keys.
+        let h = keyboardHeight
+        child.view.frame = CGRect(x:0,y:view.bounds.height-h,width:view.bounds.width,height:h)
+        let fixed = child.view.heightAnchor.constraint(equalToConstant:h)
+        boardHeight = fixed
+        view.addSubview(child.view)
+        child.didMove(toParent:self)
+        NSLayoutConstraint.activate([child.view.leadingAnchor.constraint(equalTo:view.leadingAnchor),
             child.view.trailingAnchor.constraint(equalTo:view.trailingAnchor),
-            child.view.topAnchor.constraint(equalTo:view.topAnchor),
+            fixed,
             child.view.bottomAnchor.constraint(equalTo:view.bottomAnchor)])
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        prepareHeight()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        typing.symbols = false
-        typing.apply(.load())
+        if typing.symbols { typing.symbols = false }
+        typing.beginSession(.load())
         vocabularyTask?.cancel()
         vocabularyTask = typing.preferences.useAppleSuggestions ? Task { [weak self] in
             guard let lexicon = await self?.requestSupplementaryLexicon(), !Task.isCancelled else { return }
@@ -178,14 +220,8 @@ final class KeyboardController: UIInputViewController {
         } : nil
         presses.intensity = typing.preferences.keyImpact
         presses.prepare()
-        host?.rootView = Board(typing:typing,
-            switcher:needsInputModeSwitchKey ? AnyView(Globe(controller:self)) : nil,
-            selectionFeedback:{ [weak self] in self?.presses.select() },systemBackdrop:true,
-            allowPaste:hasFullAccess,nextKeyboard:{ [weak self] in self?.advanceToNextInputMode() },
-            registerGrid:{ [weak self] surface in
-                (self?.inputView as? KeyboardInputView)?.gridSurface = surface
-            })
-        update()
+        update(starting:true)
+        configureBoard()
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -196,11 +232,17 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        height?.constant = keyboardHeight
+        prepareHeight()
+    }
+    private func prepareHeight() {
+        guard let height, view.bounds.width > 0 else { return }
+        let next = keyboardHeight
+        if height.constant != next { height.constant = next }
+        if let boardHeight, boardHeight.constant != next { boardHeight.constant = next }
     }
     override func textDidChange(_ textInput: UITextInput?) { update() }
     override func selectionDidChange(_ textInput: UITextInput?) { update() }
-    private func update() {
+    private func update(starting:Bool = false) {
         let proxy = textDocumentProxy
         let field: Field
         let kind = proxy.textContentType ?? nil
@@ -224,9 +266,9 @@ final class KeyboardController: UIInputViewController {
         let current = proxy.perform(getter)?.takeUnretainedValue() as? UUID
         if current == nil || document != current || typing.field != field {
             document = current
-            typing.endSession()
-            typing.symbols = false
-            typing.field = field
+            if !starting { typing.endSession() }
+            if typing.symbols { typing.symbols = false }
+            if typing.field != field { typing.field = field }
         }
         let label: String
         switch proxy.returnKeyType {

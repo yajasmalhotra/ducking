@@ -2174,3 +2174,37 @@ done > "$d/timing"
 Each run uses a fresh editor and waits for the first suggestions. Each line starts a new field. Letters use key centers, with 85 ms between simulated timestamps and no wall-clock sleep. The editor uses UIKit spelling and reads the last 96 characters of a local string. The trace records text, Shift, undo availability, literal, highlight and displayed choices. The error replay uses only the raw spellings and preceding words from the source rows, discarding target labels and motion coordinates.
 
 The timed run measures the tap handler and reading its suggestion state. Each group reports count, p50, p95 and p99 in microseconds and total milliseconds. Add both groups' totals within each run before taking the median across runs. The final line counts change notifications, host context reads and replacement eligibility checks. Notifications can be coalesced. These numbers exclude rendering, proxy round trips and keyboard presentation.
+
+## Keyboard reappearance
+
+Use an absolute scratch directory `d` and a booted iOS simulator `id`. The first test measures reopening a field on the same editor. It decodes synthetic preferences on every iteration. Imported names are accompanied by up to 64 saved words. Each row gives the number of names, median and p95 in microseconds over 31 repetitions, then the opening choices. File I/O and live UIKit lexicon retrieval are excluded.
+
+```sh
+mkdir -p "$d/90"
+git archive 37ea010 Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/90" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 -D DUCKING_REOPEN_REFERENCE "$d/90"/Engine/*.swift "$d/90"/Shared/*.swift Benchmarks/Human/Reopen.swift -o "$d/reopen90"
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Reopen.swift -o "$d/reopen91"
+for tag in 90 91 91 90; do
+    echo "$tag"
+    xcrun simctl spawn "$id" "$d/reopen$tag" "$PWD/Engine/model.tsv"
+done
+xcrun simctl spawn "$id" "$d/reopen91" "$PWD/Engine/model.tsv" --controllers
+```
+
+The second test creates a new editor each time in one process with default preferences. It compares rebuilding the bundled model and reusing the loaded indexes in the same executable. The output gives median milliseconds through first suggestions over ten trials per path. It excludes the first load of the shared base. It cannot measure visible keyboard motion.
+
+For the installed extension, use a disposable simulator with Ducking selected and KeyboardHost installed. Build KeyboardHost from this revision for both releases. After installing each keyboard, run the following using a new directory for each version. Keep the app foregrounded and use the same portrait orientation throughout.
+
+```sh
+app=local.ducking.KeyboardHost
+trace="$(xcrun simctl get_app_container "$id" "$app" data)/Library/Caches/presentation.tsv"
+for i in 1 2 3 4; do
+    xcrun simctl launch --terminate-running-process "$id" "$app" --measure-presentation
+    sleep 8
+    mv "$trace" "$d/open.$i.tsv"
+done
+python3 Benchmarks/Human/presentation.py --height 347 --height 364 "$d"/open.[234].tsv
+```
+
+An invisible marker follows UIKit's keyboard layout guide in the host. Each launch requests focus, hides the keyboard and reopens it twice. Only timing and height values are recorded. Analyze the first launch after installing separately because the system footer height can differ. Choose the expected settled height for the test device. The example uses a 440 by 956 point simulator that reported either a 75 or 92 point footer plus 272 points of extension content. Check the reported sequence against the footer on each run. The analyzer reports time to the final target notification, time until the marker first gets within a point of its final height and the largest rise between consecutive display-link samples. Missed display-link callbacks can inflate the last number. The marker measures host movement and cannot reveal keycap geometry or measure a physical device's frame rate.

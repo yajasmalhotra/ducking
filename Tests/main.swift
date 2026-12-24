@@ -478,6 +478,49 @@ do {
     typing.apply(Preferences())
 }
 do {
+    let editor = Typing(url:nil,defaults:nil)
+    var host = "", reads = 0
+    editor.context = { reads += 1; return host }
+    editor.insert = { host += $0 }
+    var settings = Preferences()
+    settings.words = ["Ducking"]
+    settings.imported = [AppleEntry("omw","On my way")!]
+    editor.apply(settings)
+    for key in "omw" { editor.tap(String(key)) }
+    expect(editor.systemOffer?.output == "On my way","initial saved shortcut")
+    reads = 0
+    settings.previews = false
+    editor.beginSession(settings)
+    expect(reads == 0 && editor.options.isEmpty && editor.systemOffer == nil && !editor.preferences.previews,
+           "forget old field before checking new document permissions")
+    host = ""
+    editor.field = .credential
+    editor.predictions = false
+    editor.refresh(external:true)
+    for key in "omw" { editor.tap(String(key)) }
+    expect(editor.options.isEmpty && editor.systemOffer == nil,"keep cached shortcuts out of credentials")
+    editor.field = .normal
+    editor.predictions = true
+    func offer(_ raw:String) {
+        host = ""
+        editor.apply(settings)
+        for key in raw { editor.tap(String(key)) }
+    }
+    offer("omw")
+    expect(editor.systemOffer?.output == "On my way","retain unchanged shortcuts after a field switch")
+    settings.imported = [AppleEntry("omw","Just leaving")!]
+    offer("omw")
+    expect(editor.systemOffer?.output == "Just leaving","invalidate edited shortcut with same identifier")
+    offer("ducki")
+    expect(editor.options.first == "Ducking","retain saved prefixes when imports change")
+    settings.words = ["Duckington"]
+    offer("ducki")
+    expect(editor.options.first == "Duckington","refresh edited personal prefix")
+    settings.words = []
+    offer("ducki")
+    expect(editor.options.isEmpty,"forget deleted personal prefix")
+}
+do {
     expect(typeLine("PIZZA",prefix:"Get ") == "Get PIZZA","emoji is opt-in per word")
     let pizza = typing.emojiSuggestion!
     expect(pizza.emoji == "🍕","case insensitive emoji")
@@ -547,7 +590,25 @@ typing.toggleShift(now:1.2)
 for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
-let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+// Exercise the same per-controller indexes used by the extension throughout
+// the full prediction suite. Personal overlays must stay local to the editor.
+let bundled = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+let expanded = Predictor(base:bundled)
+do {
+    let first = Predictor(base:bundled)
+    first.setPersonal(["Patchpilot","Wouldnt"])
+    let second = Predictor(base:bundled)
+    let path = Predictor.sample(Layout.path("patchpilot"))
+    expect(first.swipe(path).contains("Patchpilot"),"session includes its chosen name")
+    expect(!second.swipe(path).contains("Patchpilot") && !bundled.swipe(path).contains("Patchpilot"),
+           "keep personal swipes out of other sessions")
+    for raw in ["","w","wo","woul","wouldnt","hellp","ig","idk","API","didn","wrold"] {
+        for left in ["","good","the","we"] {
+            expect(second.suggest(raw,after:left) == bundled.suggest(raw,after:left),
+                   "shared base preserves suggestion ranking")
+        }
+    }
+}
 do {
     func contact(_ raw:String, _ index:Int, _ dx:Double) -> String? {
         var path = Layout.path(raw)

@@ -317,7 +317,7 @@ final class Predictor {
         let bucket, index: UInt16
         let frequency: Float
     }
-    private var completionsByStart = Array(repeating:[Completion](),count:26+26*26+26*26*26)
+    private var completionsByStart: [[Completion]]
     // Two-key spellings of high-frequency words with one swap, adjacent
     // miss or omitted key. Only the suggestion bar can use these entries.
     private var shortNeighbors = [Int:[String]]()
@@ -355,7 +355,7 @@ final class Predictor {
         }
     }
     private var baseCounts = [Int]()
-    private var strokes = Array(repeating:[Stroke](),count:26*26)
+    private var strokes: [[Stroke]]
     private var personal = [String:String]()
     private var extra = [Int:[Stroke]]()
     func canPromoteName(_ spelling:String) -> Bool {
@@ -458,7 +458,35 @@ final class Predictor {
         if start < bytes.count { visit(bytes[start...]) }
     }
 
+    // Use Swift's copy-on-write collections and immutable model weights
+    // across controllers. Each editor owns its personal and extra entries.
+    init(base:Predictor) {
+        detailIndex = base.detailIndex
+        words = base.words
+        openingWords = base.openingWords
+        starting = base.starting
+        ending = base.ending
+        language = base.language
+        completionsByStart = base.completionsByStart
+        shortNeighbors = base.shortNeighbors
+        baseCounts = base.baseCounts
+        strokes = base.strokes
+        pairs = base.pairs
+        known = base.known
+        recognized = base.recognized
+        contractionsByLetters = base.contractionsByLetters
+        optionalContractions = base.optionalContractions
+        leadingContractions = base.leadingContractions
+        common = base.common
+        shortPaths = base.shortPaths
+        spoken = base.spoken
+        preferredDoubles = base.preferredDoubles
+        terms = base.terms
+    }
+
     init(_ data: String, directory: URL? = nil) {
+        completionsByStart = Array(repeating:[Completion](),count:26+26*26+26*26*26)
+        strokes = Array(repeating:[Stroke](),count:26*26)
         #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
         // Decoding the weights is independent of the text tables. Only
         // hand them to the predictor after the background load finishes.

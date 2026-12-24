@@ -279,7 +279,14 @@ final class Typing: ObservableObject {
     var canReplace: () -> Bool = { true }
     var systemRecognizes: (String) -> Bool = { _ in false }
 
-    init(url: URL?, defaults: UserDefaults? = .standard) {
+    convenience init(url: URL?, defaults: UserDefaults? = .standard) {
+        self.init(defaults:defaults) {
+            guard let url, let data = try? String(contentsOf:url,encoding:.utf8) else { return nil }
+            return Predictor(data,directory:url.deletingLastPathComponent())
+        }
+    }
+
+    init(defaults: UserDefaults? = .standard, loadModel:@escaping () -> Predictor?) {
         self.defaults = defaults
         let initial = TypingHabits(defaults)
         habits = initial
@@ -288,8 +295,7 @@ final class Typing: ObservableObject {
         if let data = defaults?.data(forKey:storageKey),
            let stored = try? JSONDecoder().decode(TouchProfile.self,from:data) { profile = stored }
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            guard let url, let data = try? String(contentsOf:url,encoding:.utf8) else { return }
-            let predictor = Predictor(data,directory:url.deletingLastPathComponent())
+            guard let predictor = loadModel() else { return }
             DispatchQueue.main.async { [weak self] in
                 self?.model = predictor
                 self?.installSwipeNames()
@@ -304,6 +310,13 @@ final class Typing: ObservableObject {
         return lower.utf8.contains(0xe2) ? lower.replacingOccurrences(of:"’",with:"'") : lower
     }
     func apply(_ settings:Preferences) {
+        beginSession(settings)
+        refresh()
+    }
+
+    // The extension reads the new document only after its field type,
+    // capitalization and prediction permissions have been established.
+    func beginSession(_ settings:Preferences) {
         if let id = settings.calibrationID, defaults?.string(forKey:storageKey+".seed") != id.uuidString {
             profile = settings.calibration ?? TouchProfile()
             if let data = try? JSONEncoder().encode(profile) {
@@ -311,10 +324,25 @@ final class Typing: ObservableObject {
                 defaults?.set(id.uuidString,forKey:storageKey+".seed")
             }
         }
+        let importsChanged = preferences.imported != settings.imported
+        let dictionaryChanged = importsChanged || preferences.words != settings.words
+        let learningChanged = preferences.learnFromTyping != settings.learnFromTyping
         preferences = settings
+        if importsChanged {
+            importedVocabulary = SystemVocabulary(settings.imported.map { ($0.shortcut,$0.text) })
+        }
+        if dictionaryChanged {
+            rebuildDictionary()
+            installSwipeNames()
+        }
+        if dictionaryChanged || learningChanged { prepareEndings() }
+        endSession()
+    }
+
+    private func rebuildDictionary() {
         personal.removeAll()
         completions.removeAll()
-        for word in settings.words.reversed() {
+        for word in preferences.words.reversed() {
             let token = Self.normalized(word)
             personal[token] = word
             var prefix = ""
@@ -323,11 +351,6 @@ final class Typing: ObservableObject {
                 completions[prefix] = word
             }
         }
-        importedVocabulary = SystemVocabulary(settings.imported.map { ($0.shortcut,$0.text) })
-        installSwipeNames()
-        prepareEndings()
-        endSession()
-        refresh()
     }
     private func installSwipeNames() {
         guard let model else { return }
