@@ -1,5 +1,23 @@
 # Ducking keyboard benchmarks
 
+## Build 87 · Learning repeated corrections
+
+[Scripted selection replay](Human/README.md#repeated-correction-choices) against 05cb52e in the iOS 27.3 simulator. The editor saw two taps on the same visible alternative in separate fields, followed by a third attempt with Space. The script used the previous version's center suggestion without consulting the target. These counts describe distinct Typing37k-clean spelling and context pairs, with no frequency weighting.
+
+| Applied the selected word on the third attempt | Build 86 | Build 87 |
+|---|---:|---:|
+| Selection matched the intended repair in 3,202 cases | 566 (17.7%) | 2,153 (67.2%) |
+| Original spelling was valid in 2,445 cases | 0 | 0 |
+| Selection disagreed with the target or intent varied in 1,742 cases | 32 | 165 |
+
+A broader two-edit prototype changed 32 valid inputs after two wrong picks. Restricting the new rule to a single typing slip or a unique three-letter rearrangement removed these changes. No previously learned fix was lost in this replay. Delete restored the spelling and Space respected the rejection after every automatic change.
+
+Repeated wrong selections can teach the wrong preference. For instance, selecting **toward** twice for **foward** can teach **toward** even when the recorded target was **forward**. Real users' selection accuracy is unknown.
+
+With no selections, all 18,607 contextual queries matched Build 86 byte for byte, including highlights, suggestions and undo. Weighted by recorded frequency, 2,821 of 12,899 typos were fixed, 69 received a wrong edit, and 260,639 valid tokens stayed intact. Space still left 4,294 correct highlights uncommitted.
+
+Both host UI tests passed on a fresh simulator clone. Selecting **fuchsia** for **fuschia** twice triggered the automatic correction on the third attempt. Delete restored the input and a fresh field respected the rejection. The existing first-use checks for **tommorow** and **seperate** also passed.
+
 ## Build 86 · Correcting the visible suggestion on Space
 
 [Paired iOS editor replays](Human/README.md#ios-spelling-agreement) against c571697. Both versions ran with UIKit's English spell checker in the iOS 27.3 simulator. Earlier Mac runs omitted that check, so the Build 85 baseline here differs from the one below.

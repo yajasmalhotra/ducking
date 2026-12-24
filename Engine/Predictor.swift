@@ -4832,8 +4832,8 @@ extension Predictor {
     }
 
     // Two overlapping swaps can rotate three letters in either direction
-    // or exchange the outer pair. Fill a vacant slot only, never apply on
-    // Space. Leave an ambiguous rearrangement out of the bar.
+    // or exchange the outer pair. Only repeated manual selections can
+    // authorize this on Space. Never offer an ambiguous rearrangement.
     private func reorderedTriple(_ raw:String) -> String? {
         var bytes = Array(raw.utf8)
         guard bytes.count >= 6, bytes.allSatisfy({ (97...122).contains($0) }) else { return nil }
@@ -5154,6 +5154,26 @@ extension Predictor {
 
     // A rare subtitle spelling can be a real word or a recurring typo.
     // Only a candidate already in the bar can reach the system check.
+    // Even an explicit pick can be a completion or a change of mind.
+    // Only generalize close edits of an unknown spelling.
+    func learnableRepair(_ raw:String, _ word:String) -> Bool {
+        guard (6...14).contains(raw.utf8.count), (5...16).contains(word.utf8.count),
+              !recognizes(raw), recognizes(word), ordinaryTapWord(word),
+              !word.hasPrefix(raw), !raw.hasPrefix(word), !raw.hasSuffix("in"),
+              personal[raw] == nil, personal[word] == nil else { return false }
+        for token in [raw,word] {
+            guard token.utf8.allSatisfy({ (97...122).contains($0) }),
+                  !Self.shorthand.contains(token), !Self.fragments.contains(token),
+                  !Self.clippedNegatives.contains(token), !Self.deliberateOnly.contains(token) else { return false }
+        }
+        let a = Array(raw.utf8)
+        for i in 2..<a.count where a[i] == a[i-1] && a[i] == a[i-2] { return false }
+        // Require a single typing slip or a unique local rearrangement.
+        // Arbitrary substitutions often replace a name with prose.
+        return Self.nearbyEdits(a,Array(word.utf8),mode:.suggestion,budget:1) ||
+            (a.count == word.utf8.count && reorderedTriple(raw) == word)
+    }
+
     func spellingCandidate(_ raw:String, preview:String) -> Bool {
         guard (7...14).contains(raw.utf8.count), (7...14).contains(preview.utf8.count),
               !known.contains(raw), terms[raw] == nil, personal[raw] == nil,

@@ -34,7 +34,10 @@ import UIKit
         precondition(!sentence || !manual)
         editor.capitalize = sentence
         var settings = Preferences()
-        settings.learnFromTyping = false
+        // Optional fifth column is a scripted tap on a visible suggestion.
+        // Each row starts with empty memory and uses independent fields.
+        let practice = CommandLine.arguments.contains("--practice")
+        settings.learnFromTyping = practice
         editor.apply(settings)
         editor.refresh()
         let timeout = Date().addingTimeInterval(10)
@@ -54,18 +57,27 @@ import UIKit
             if sentence || manual { precondition(prefix.isEmpty) }
             let letters = Array(raw)
             precondition(letters.allSatisfy { Layout.centers[$0] != nil })
-            editor.endSession()
-            editor.resetTouchLearning()
-            text = prefix
-            editor.resetPreferences()
-            if manual { editor.toggleShift(now:clock) }
-            precondition(editor.shift == (sentence || manual))
-            let points = f.count == 5 ? f[4].split(separator:",").map { Double($0)! } : []
+            let points = !practice && f.count == 5 ? f[4].split(separator:",").map { Double($0)! } : []
             precondition(points.isEmpty || points.count == letters.count*2)
-            for (i,c) in letters.enumerated() {
-                let p = points.isEmpty ? Layout.centers[c]! : Point(points[2*i],points[2*i+1])
-                clock += 0.09
-                editor.tap(String(c),at:p,now:clock)
+            let attempts = practice ? 2 : 0
+            if practice { editor.resetTypingHabits() }
+            for trial in 0...attempts {
+                editor.endSession()
+                editor.resetTouchLearning()
+                text = prefix
+                if trial == 0 { editor.resetPreferences() } else { editor.refresh() }
+                if manual { editor.toggleShift(now:clock) }
+                precondition(editor.shift == (sentence || manual))
+                for (i,c) in letters.enumerated() {
+                    let p = points.isEmpty ? Layout.centers[c]! : Point(points[2*i],points[2*i+1])
+                    clock += 0.09
+                    editor.tap(String(c),at:p,now:clock)
+                }
+                if trial < attempts {
+                    precondition(editor.displayedOptions.dropFirst().contains(f[4]))
+                    editor.choose(f[4])
+                    precondition(text == prefix+f[4]+" ")
+                }
             }
             let preview = editor.displayedOptions
             let highlight = recordHighlight ? editor.highlightedOption : nil

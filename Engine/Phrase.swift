@@ -7,6 +7,14 @@ struct EditMemory {
     private let store: UserDefaults?
     private let key: SymmetricKey
     private var edits: [Data]
+    // Keep one vote per spelling. Repeated choices must agree, even
+    // across keyboard restarts. A different choice replaces the vote.
+    private struct TapChoice: Codable {
+        let input, pair:Data
+        let repeated:Bool
+    }
+    private var choices = [TapChoice]()
+    private static let picks = "ducking.tapChoices.v1"
     private struct SwipeExample: Codable {
         let word: Data
         let cells: [Data]
@@ -35,6 +43,10 @@ struct EditMemory {
             key = SymmetricKey(size:.bits256)
         }
         edits = store?.array(forKey:Self.list) as? [Data] ?? []
+        if let data = store?.data(forKey:Self.picks),
+           let saved = try? JSONDecoder().decode([TapChoice].self,from:data) {
+            choices = Array(saved.suffix(64))
+        }
         if let data = store?.data(forKey:Self.examples),
            let saved = try? JSONDecoder().decode([SwipeExample].self,from:data) {
             swipes = Array(saved.suffix(64))
@@ -45,6 +57,26 @@ struct EditMemory {
     }
     func contains(_ from:String,_ to:String) -> Bool {
         !edits.isEmpty && edits.contains(tag(from,to))
+    }
+    var hasRepairs:Bool { !choices.isEmpty }
+    func preferredRepair(_ raw:String, among visible:[String]) -> String? {
+        guard !choices.isEmpty else { return nil }
+        let input = tag("tap",raw)
+        guard let pick = choices.last(where:{ $0.input == input }), pick.repeated else { return nil }
+        return visible.first { tag(raw,$0) == pick.pair }
+    }
+    mutating func recordRepair(_ raw:String, as word:String?) {
+        guard word != nil || !choices.isEmpty else { return }
+        let input = tag("tap",raw)
+        let prior = choices.last { $0.input == input }
+        guard prior != nil || word != nil else { return }
+        choices.removeAll { $0.input == input }
+        if let word {
+            let pair = tag(raw,word)
+            choices = Array(choices.suffix(63)) + [TapChoice(input:input,pair:pair,repeated:prior?.pair == pair)]
+            store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
+        }
+        store?.set(try? JSONEncoder().encode(choices),forKey:Self.picks)
     }
     private func spellingKey(_ winner:String, prefix:[String]) -> String {
         if prefix.isEmpty { return "swipe:"+winner }
@@ -287,6 +319,7 @@ struct EditMemory {
         saveSwipes()
     }
     mutating func clear() {
+        store?.removeObject(forKey:Self.picks)
         store?.removeObject(forKey:Self.examples)
         store?.removeObject(forKey:Self.list)
         store?.removeObject(forKey:Self.seed)

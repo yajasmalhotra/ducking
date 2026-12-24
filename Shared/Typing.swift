@@ -545,6 +545,9 @@ final class Typing: ObservableObject {
                 options.insert(form,at:0)
             }
         }
+        if typed == partial, let pick = preferredRepair(), let i = options.firstIndex(of:pick), i > 0 {
+            options.insert(options.remove(at:i),at:0)
+        }
         // A new word can have no dictionary neighbors at all. Still
         // provide the quoted button so the user can confirm its spelling.
         if options.isEmpty, canConfirmSpelling(partial,in:text) { options = [partial] }
@@ -603,9 +606,28 @@ final class Typing: ObservableObject {
         word == typed && typed == tappedRun && typed == literalKeys &&
         word.first?.isUppercase == true && word.dropFirst().allSatisfy { $0.isLowercase && $0.isASCII }
     }
+    private var canLearnRepair:Bool {
+        useHabits && field == .normal && !capsLock && !skipCorrection &&
+        (6...14).contains(typed.utf8.count) && typed == literalKeys && typed == tappedRun &&
+        taps.count == typed.utf8.count && (typed == typed.lowercased() || automaticOpening(typed)) &&
+        literal == typed && systemOffer == nil && systemCompletion == nil &&
+        personal[Self.normalized(typed)] == nil && !protectsSpelling(typed) && !draft.contains(typed)
+    }
+    private func eligibleRepair(_ word:String) -> Bool {
+        personal[Self.normalized(word)] == nil && !protectsSpelling(word) &&
+        model?.learnableRepair(typed.lowercased(),word.lowercased()) == true &&
+        !memory.contains(typed,word)
+    }
+    private func preferredRepair() -> String? {
+        guard memory.hasRepairs, canLearnRepair,
+              let pick = memory.preferredRepair(typed,among:Array(displayedOptions.dropFirst())),
+              eligibleRepair(pick) else { return nil }
+        return pick
+    }
     private func proposal(_ word:String, previous:String) -> String? {
         guard !protectsSpelling(word), systemOffer == nil,
               let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        if word == typed, let preferred = preferredRepair() { return preferred.lowercased() }
         // Keep the original grid spelling as a fallback if a boundary
         // decision produced an unknown word. The usual vetoes and Undo apply.
         if word == typed, word != literalKeys, word.count == literalKeys.count, word.count >= 3,
@@ -1002,7 +1024,10 @@ final class Typing: ObservableObject {
               old.replacement.isEmpty || (current.hasSuffix(old.replacement) && canReplace()) else { return false }
         lastSpace = -.infinity
         if let priorSwipeMemory { memory.restoreSwipes(from:priorSwipeMemory) }
-        if !old.from.isEmpty { memory.remember(old.from,old.edit) }
+        if !old.from.isEmpty {
+            memory.recordRepair(old.from,as:nil)
+            memory.remember(old.from,old.edit)
+        }
         for _ in old.replacement { erase() }
         if !old.original.isEmpty { insert(old.original) }
         resetWord()
@@ -1360,6 +1385,7 @@ final class Typing: ObservableObject {
         let shortKey = shortRepair ? shortChoiceKey : nil
         let retry = !committed && word == suffix ? draftRetry(for:word) : nil
         let confirm = !committed && word == literal && canConfirmSpelling(word,in:text)
+        let tracked = !committed && suffix == typed && canLearnRepair
         if !confirm && retry == nil && suffix == typed && !committed {
             learnRetypedSwipe(word)
             if suffix == word, let text = snapshot,
@@ -1374,6 +1400,9 @@ final class Typing: ObservableObject {
             insert(" ")
             snapshot = context()
             replacing = word+" "
+            if tracked, snapshot?.hasSuffix(String(text.suffix(32))+" ") == true {
+                memory.recordRepair(suffix,as:nil)
+            }
             if let retry, snapshot?.hasSuffix(retry.prefix+replacing) == true {
                 draft.teach(word,rejected:retry.rejected,trail:retry.path)
             } else if confirm, snapshot?.hasSuffix(String(text.suffix(32))+" ") == true {
@@ -1386,7 +1415,9 @@ final class Typing: ObservableObject {
         }
         let picked = !committed && !skipCorrection && suffix == typed && options.contains(word)
         let contraction = picked && typed == literalKeys && model?.contractionOption(typed) == word
-        let teachTypo = useHabits && picked && !contraction &&
+        let vote = tracked && picked && displayedOptions.dropFirst().contains(word) &&
+            eligibleRepair(word) && !systemRecognizes(typed)
+        let teachTypo = useHabits && picked && !contraction && !vote &&
             typed.count >= 5 && typed == typed.lowercased() &&
             !word.lowercased().hasPrefix(typed) && model?.recognizes(typed) == false &&
             model?.tapCandidates(typed,previous:tokens(text).0,taps:taps,profile:profile)
@@ -1397,6 +1428,9 @@ final class Typing: ObservableObject {
         for _ in suffix { erase() }
         lastPath = []
         commit(word,space:addSpace)
+        if tracked, picked, snapshot?.hasSuffix(replacing) == true {
+            memory.recordRepair(suffix,as:vote ? word : nil)
+        }
         if contraction || shortRepair, snapshot?.hasSuffix(replacing) == true {
             undo = (suffix,replacing,shortKey ?? suffix,word)
             if let key = shortKey, !memory.contains(key,word) {

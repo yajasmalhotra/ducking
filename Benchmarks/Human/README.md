@@ -2048,3 +2048,27 @@ for seed in 39275 212055 492385; do
 done
 python3 Benchmarks/Human/compare_targets.py "$d"
 ```
+
+## Repeated correction choices
+
+Use the simulator, scratch directory and Typing37k-clean file from [iOS spelling agreement](#ios-spelling-agreement). Build 86 is the reference. Both editors use the current replay driver. Each practice row has its own empty correction memory. The driver taps the recorded alternative twice in independent fields, verifies both insertions and tests Space in a third field. Delete must restore the original spelling and a second Space must leave it alone.
+
+```sh
+mkdir -p "$d/86"
+git archive 05cb52e Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/86" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$d/86"/Engine/*.swift "$d/86"/Shared/*.swift Benchmarks/Human/Space.swift -o "$d/ios86"
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Space.swift -o "$d/ios87"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" > "$d/contextual"
+for tag in 86 87; do
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/contextual" --record-highlight > "$d/cold.$tag"
+done
+cmp "$d/cold.86" "$d/cold.87"
+awk -F'\t' 'BEGIN{OFS="\t"} $3==$6 && $7~/^[a-z]+$/ && index($7,$3)!=1 && index($3,$7)!=1 { print $1,$2,$3,$4,$7 }' "$d/cold.86" > "$d/picks"
+for tag in 86 87; do
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/picks" --practice --record-highlight > "$d/picks.$tag"
+done
+python3 Benchmarks/Human/mobile.py --practice "$mobile" "$d/picks.86" "$d/picks.87"
+```
+
+The script chooses the center word whenever the reference left the input alone and neither spelling is a prefix of the other. Only the scorer sees the accepted targets. Each distinct input and preceding word counts once. A correct pick must match every recorded intent for that query, with the original absent from all accepted spellings. A valid input must match every recorded intent. Other cases include deliberately wrong picks and mixed intents. This measures learning from explicit choices, separate from unattended accuracy.

@@ -10,6 +10,7 @@ parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
 parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--practice", action="store_true", help="Score scripted repeated selections from Space.swift --practice")
 mode.add_argument("--contextual", action="store_true", help="Replay 6–14 letter lowercase words after a typed word in Space.swift")
 mode.add_argument("--openings", action="store_true", help="Score title-cased first words through Space.swift --sentence")
 mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
@@ -34,7 +35,7 @@ with args.data.open() as source:
                 if typed.isascii() and typed.isalpha() and typed.istitle() and len(typed) >= 2:
                     queries[typed.lower(), left][split, gold] += row["count"]
                 break
-            if args.contextual:
+            if args.contextual or args.practice:
                 if left != "_" and typed.isascii() and typed.isalpha() and typed.islower() and 6 <= len(typed) <= 14:
                     queries[typed, left][split, gold] += row["count"]
             elif args.prefixes:
@@ -49,6 +50,38 @@ with args.data.open() as source:
 if not args.runs:
     for raw, previous in queries:
         print("mobile", "_", raw, previous, sep="\t")
+    raise SystemExit
+
+if args.practice:
+    # Score distinct queries only. A word may have different intended
+    # meanings in the same context. Keep those out of the clear cases.
+    expected = None
+    for file in args.runs:
+        counts = Counter()
+        picks = {}
+        with file.open() as source:
+            for line in source:
+                tag, blank, raw, previous, pick, highlight, answer, preview, reversible = line.rstrip().split("\t")
+                key = raw, previous
+                assert tag == "mobile" and blank == "_" and reversible == "true"
+                assert key in queries and key not in picks
+                picks[key] = pick
+                golds = [gold for _, gold in queries[key]]
+                if all(raw in gold for gold in golds):
+                    label = "valid input"
+                elif all(raw not in gold and pick in gold for gold in golds):
+                    label = "correct pick"
+                else:
+                    label = "other or ambiguous"
+                counts[label, "total"] += 1
+                if answer != raw:
+                    counts[label, "picked" if answer == pick else "different"] += 1
+        if expected is None:
+            expected = picks
+        assert expected == picks
+        for label in ["correct pick", "valid input", "other or ambiguous"]:
+            print(file.name, label, counts[label, "total"], "picked", counts[label, "picked"],
+                  "different", counts[label, "different"])
     raise SystemExit
 
 runs = []

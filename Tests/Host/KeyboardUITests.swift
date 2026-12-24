@@ -175,6 +175,24 @@ final class KeyboardUITests: XCTestCase {
                        file:file,line:line)
     }
 
+    func testRepeatedRepair() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        for _ in 0..<2 {
+            enter("in fuschia")
+            tap(220,634)
+            expectText(field,"in fuchsia ",ignoreCase:true)
+            app.buttons["Clear"].tap()
+        }
+        enter("in fuschia ")
+        expectText(field,"in fuchsia ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"in fuschia",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("in fuschia ")
+        expectText(field,"in fuschia ",ignoreCase:true)
+    }
+
     func testSystemSpellingAgreement() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

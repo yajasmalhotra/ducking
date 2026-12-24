@@ -1279,6 +1279,76 @@ func fresh() -> Typing {
     while t.options.isEmpty && Date() < until { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
     return t
 }
+do {
+    var editor = fresh()
+    editor.resetPreferences()
+    func enterRepair(manual:Bool = false) {
+        editor.endSession()
+        text = "in "
+        editor.refresh()
+        if manual { editor.toggleShift() }
+        for c in "fuschia" { editor.tap(String(c),at:Layout.centers[c]) }
+    }
+    func pickRepair() {
+        enterRepair()
+        expect(editor.displayedOptions.contains("fuchsia"),"offer spelling for explicit practice")
+        editor.choose("fuchsia")
+        expect(text == "in fuchsia ","apply explicit selection")
+    }
+    pickRepair()
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuschia ","one choice cannot authorize a replacement")
+    editor = fresh()
+    pickRepair()
+    editor = fresh()
+    enterRepair()
+    expect(editor.highlightedOption == "fuchsia","highlight the preferred correction")
+    editor.tap(" ")
+    expect(text == "in fuchsia ","honor two visible selections across restarts")
+    enterRepair(manual:true)
+    editor.tap(" ")
+    expect(text == "in Fuschia ","manual Shift preserves names despite learned corrections")
+    editor.systemRecognizes = { _ in true }
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuschia ","respect a newly learned system spelling")
+    editor.systemRecognizes = { _ in false }
+    var settings = Preferences()
+    settings.learnFromTyping = false
+    editor.apply(settings)
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuschia ","turn off learned replacements")
+    settings.learnFromTyping = true
+    editor.apply(settings)
+    enterRepair()
+    editor.tap(".")
+    expect(text == "in fuchsia.","restore after learning enabled and preserve punctuation")
+    editor.backspace()
+    expect(text == "in fuschia","Delete undoes learned correction")
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuschia ","reject learned correction in subsequent fields")
+    editor.resetPreferences()
+    pickRepair()
+    pickRepair()
+    enterRepair()
+    editor.choose("fuschia")
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuschia ","quoted spelling overrides repeated picks")
+    editor.resetPreferences()
+    expect(prefs.data(forKey:"ducking.tapChoices.v1") == nil,"reset removes pick memory")
+    var memory = EditMemory(nil)
+    for word in ["first","second","first"] { memory.recordRepair("input",as:word) }
+    expect(memory.preferredRepair("input",among:["first","second"]) == nil,"a competing pick restarts practice")
+    memory.recordRepair("input",as:"first")
+    expect(memory.preferredRepair("Input",among:["other","First"]) == "First","match visible casing")
+    expect(memory.preferredRepair("input",among:["other"]) == nil,"never invent a hidden pick")
+    for index in 0..<64 { memory.recordRepair("test"+String(index),as:"other") }
+    expect(memory.preferredRepair("input",among:["first"]) == nil,"expire older picks")
+}
 // The original word was swiped. Either of the following words may be
 // tapped. Punctuation must survive Review, acceptance and undo.
 do {
