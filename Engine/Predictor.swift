@@ -5055,14 +5055,18 @@ extension Predictor {
               !recognizes(s), !Self.protectedCase(s), !Self.clippedNegatives.contains(s) else { return nil }
         let chars = Array(s)
         guard chars.count >= 2 else { return nil }
-        for i in 2..<chars.count where chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
         let preview = tapPreview?.lowercased()
+        for i in 2..<chars.count where chars[i] == chars[i-1] && chars[i] == chars[i-2] {
+            guard let preview, input == s || previous.isEmpty else { return nil }
+            return doubleLetterRepair(s,preview:preview)
+        }
         if input != s {
             // Only an editor-verified automatic initial gets a second pass.
             // Require visible agreement and independent spelling evidence.
             guard let preview, previous.isEmpty, preview != s,
-                  (6...14).contains(s.utf8.count), !preview.hasPrefix(s),
-                  let unusual = language?.spelling?.unusual(Array(s.utf8)),
+                  (6...14).contains(s.utf8.count), !preview.hasPrefix(s) else { return nil }
+            if let repair = doubleLetterRepair(s,preview:preview) { return repair }
+            guard let unusual = language?.spelling?.unusual(Array(s.utf8)),
                   detailIndex?.contains(Array(s.utf8)) == false,
                   ordinaryTapWord(preview), personal[preview] == nil,
                   !Self.shorthand.contains(preview), !Self.deliberateOnly.contains(preview),
@@ -5078,7 +5082,7 @@ extension Predictor {
         if let repair = extendedCorrection(s,chars:chars,previous:previous,taps:taps,profile:profile,
                                            memory:memory,next:next,model:model) { return repair }
         guard let preview else { return nil }
-        return endpointRepair(s,preview:preview)
+        return doubleLetterRepair(s,preview:preview) ?? endpointRepair(s,preview:preview)
     }
 
     // There is no preceding word to disambiguate the start of a sentence.
@@ -5145,24 +5149,53 @@ extension Predictor {
               Self.nearbyEdits(a,b,mode:span.count >= 3 ? .suggestion : .automatic),
               detailIndex?.contains(a) == false else { return nil }
 
-        // A competing spelling may be absent from the displayed options.
-        // Veto even a less common word within two unrestricted edits.
+        return hasSpellingRival(a,except:preview,budget:2) ? nil : preview
+    }
+
+    // A missing or extra contact in a double consonant can leave every
+    // local spelling sequence familiar. Require the visible choice to fix
+    // only that run, with at least two letters of evidence on each side.
+    private func doubleLetterRepair(_ raw:String, preview:String) -> String? {
+        guard (7...14).contains(raw.utf8.count), abs(raw.utf8.count-preview.utf8.count) == 1,
+              spoken[preview] != nil, ordinaryTapWord(preview), personal[preview] == nil,
+              !Self.shorthand.contains(preview), !Self.fragments.contains(preview),
+              !Self.deliberateOnly.contains(preview) else { return nil }
+        let a = Array(raw.utf8), b = Array(preview.utf8)
+        guard a.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        let extra = a.count > b.count
+        let longer = extra ? a : b, shorter = extra ? b : a
+        guard let i = shorter.indices.first(where:{ shorter[$0] != longer[$0] }),
+              i >= 3, longer[i] == longer[i-1],
+              longer[(i+1)...].elementsEqual(shorter[i...]) else { return nil }
+        let start = extra ? i-2 : i-1
+        let letter = longer[i]
+        guard start >= 2, start+4 <= b.count, !"aeiouy".utf8.contains(letter),
+              b[start] == letter, b[start+1] == letter,
+              b[start-1] != letter, b[start+2] != letter,
+              detailIndex?.contains(a) == false,
+              !hasSpellingRival(a,except:preview,budget:1) else { return nil }
+        return preview
+    }
+
+    // Check even uncommon spellings outside the visible suggestions.
+    private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int) -> Bool {
         func rival(_ word:String) -> Bool {
-            guard abs(a.count-word.utf8.count) <= 2, word != preview else { return false }
+            guard abs(a.count-word.utf8.count) <= budget, word != preview else { return false }
             // Compare in place. Materializing every competing word here
             // can allocate thousands of temporary arrays on Space.
             var text = word
-            return text.withUTF8 { Self.nearbyEdits(a,$0,mode:.any) }
+            return text.withUTF8 { Self.nearbyEdits(a,$0,mode:.any,budget:budget) }
         }
-        if personal.keys.contains(where:rival) { return nil }
+        if personal.keys.contains(where:rival) { return true }
         let row = Int(a[0]-97)*26, col = Int(a[a.count-1]-97)
         for i in 0..<26 {
-            if strokes[row+i].contains(where:{ rival($0.text) }) { return nil }
-            if i*26 != row && strokes[i*26+col].contains(where:{ rival($0.text) }) { return nil }
+            if strokes[row+i].contains(where:{ rival($0.text) }) { return true }
+            if i*26 != row && strokes[i*26+col].contains(where:{ rival($0.text) }) { return true }
         }
+        if budget == 1 { return false }
         // Changing both ends spends one edit on each. Only the prefixes
         // reachable by a single initial edit can contain another reading.
-        let ambiguous = Self.anyInitialEdit(a) { key in
+        return Self.anyInitialEdit(a) { key in
             for item in completionsByStart[key] {
                 let bucket = Int(item.bucket)
                 if bucket/26*26 != row && bucket%26 != col &&
@@ -5170,7 +5203,6 @@ extension Predictor {
             }
             return false
         }
-        return ambiguous ? nil : preview
     }
 
     private func extendedCorrection(_ s:String, chars:[Character], previous:String,

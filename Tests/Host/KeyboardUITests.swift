@@ -175,6 +175,22 @@ final class KeyboardUITests: XCTestCase {
                        file:file,line:line)
     }
 
+    func testDoubleConsonants() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("diffferent ")
+        expectText(field,"Different ")
+        tap(408,797)
+        expectText(field,"Diffferent")
+        enter(" ")
+        expectText(field,"Diffferent ")
+        app.buttons["Clear"].tap()
+        enter("was suposed ")
+        expectText(field,"was supposed ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"was suposed",ignoreCase:true)
+    }
+
     func testEndpointRepairs() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

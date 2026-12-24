@@ -1,5 +1,26 @@
 # Ducking keyboard benchmarks
 
+## Build 85 · Double letters and suggestions left unchanged
+
+[Paired editor replays](Human/README.md#double-consonants-and-highlighted-suggestions) against 7abe90d. Ducking can now accept the highlighted suggestion on Space when a frequent word's internal double consonant got one or three taps. This path requires at least two letters on each side, a complete run of verified taps and no competing spelling within one edit. It leaves manual capitals, protected spellings, stretched vowels and longer runs alone.
+
+| Replay | Fixed, 84 → 85 | Wrong replacements, 84 → 85 |
+|---|---:|---:|
+| 12,899 contextual mobile typos | 2,666 → 2,690 | 70 → 70 |
+| 4,352 mobile opening typos | 848 → 850 | 53 → 53 |
+| 4,859 simulated extra taps | 0 → 201 | 0 → 0 |
+| 4,859 simulated missing taps | 312 → 333 | 49 → 49 |
+| Same extra taps with automatic Shift | 0 → 201 | 0 → 0 |
+| Same missing taps with automatic Shift | 16 → 58 | 30 → 30 |
+
+On [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean), 19 of the 24 additional contextual repairs were in the test split. No fixes were lost. Both builds kept all 260,639 correctly typed contextual words and 139,073 correct openings. These are frequency-weighted text samples replayed with simulated center taps. The mobile subset includes real words that differ from the intended word.
+
+The new highlight audit found 6,989 contextual typos with the right option highlighted before Space. Build 85 left 4,306 of them unchanged and made five different wrong replacements. The highlight can represent a completion or a competing spelling of a valid word. Applying every highlight would also alter correct input.
+
+The two double-letter runs left 1,673 emphasis controls and 4,859 four-letter repeats unchanged apiece. On 6,191 clean words the same four false edits remained with context and the same one with automatic Shift. Every new simulated fix matched the central preview and passed Delete and re-Space. Manual Shift output stayed identical on 5,746 earlier cases. All 255 texting controls and 1,062 lowercase terms stayed intact.
+
+The signed iPhone and simulator Release builds passed. In the simulator host the extension repaired an extra tap at a sentence opening and a missing tap after a preceding word. Delete restored the original spelling and the next Space respected the rejection.
+
 ## Build 84 · Adaptive tap areas and two-error words
 
 ### How much do adaptive tap areas help?

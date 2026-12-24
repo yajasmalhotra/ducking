@@ -52,12 +52,16 @@ if not args.runs:
     raise SystemExit
 
 runs = []
+highlights = []
 for file in args.runs:
     answers = {}
+    highlighted = {}
     with file.open() as source:
         for line, key in zip(source, queries, strict=True):
             fields = line.rstrip().split("\t")
             if args.openings or args.contextual:
+                if len(fields) == 8:
+                    highlighted[key] = fields.pop(4).lower()
                 tag, blank, raw, previous, answer, preview, reversible = fields
                 assert reversible == "true"
             else:
@@ -65,6 +69,8 @@ for file in args.runs:
             assert tag == "mobile" and blank == "_" and (raw, previous) == key
             answers[key] = answer.lower()
     runs.append(answers)
+    assert not highlighted or len(highlighted) == len(queries)
+    highlights.append(highlighted)
 
 totals = defaultdict(Counter)
 for key, observations in queries.items():
@@ -95,6 +101,11 @@ for key, observations in queries.items():
                 else:
                     c["typos"] += count
                     c["fixed"] += count * (answer in gold)
+                    if highlights[i]:
+                        shown = highlights[i][key]
+                        c["right highlight"] += count * (shown in gold)
+                        c["right highlight left literal"] += count * (shown in gold and answer == typed)
+                        c["right highlight wrong edit"] += count * (shown in gold and answer not in gold and answer != typed)
                     c["lost fixes"] += count * (original in gold and answer not in gold)
                     c["misfix"] += count * (answer not in gold and answer != typed)
                     c["new misfix"] += count * (answer not in gold and answer not in (typed, original))

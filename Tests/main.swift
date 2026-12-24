@@ -2198,6 +2198,42 @@ do {
         if manual { editor.toggleShift() }
         for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
     }
+    for (prefix,raw,word) in [("","diffferent","Different"), ("a ","posssible","possible"),
+                              ("","suposed","Supposed"), ("was ","chalenge","challenge")] {
+        opening(raw,prefix:prefix)
+        let original = text
+        expect(editor.highlightedOption == word,"show double consonant repair "+raw)
+        editor.tap(" ")
+        expect(text == prefix+word+" ","fix double consonant "+raw)
+        editor.backspace()
+        expect(text == original,"restore exact double consonant input "+raw)
+        editor.tap(" ")
+        expect(text == original+" ","do not insist on a rejected double consonant repair")
+        editor.resetPreferences()
+    }
+    editor.capitalize = false
+    opening("commmittee",manual:true)
+    editor.tap(" ")
+    expect(text == "Commmittee ","manual capital protects repeated key")
+    for raw in ["heyyy","yesss","sooooner","excellllent","reallyyy","reallly","droPing",
+                "droping","robbber","DIFFFERENT","posSsible"] {
+        opening(raw,prefix:"try ")
+        editor.tap(" ")
+        expect(text == "try "+raw+" ","keep expressive, ambiguous or intentionally cased spelling "+raw)
+    }
+    var repeated = Preferences()
+    repeated.words = ["diffferent"]
+    editor.apply(repeated)
+    opening("diffferent",prefix:"very ")
+    editor.tap(" ")
+    expect(text == "very diffferent ","personal spelling protects a repeat")
+    editor.apply(Preferences())
+    editor.systemRecognizes = { $0 == "posssible" }
+    opening("posssible",prefix:"if ")
+    editor.tap(" ")
+    expect(text == "if posssible ","host recognizes repeated spelling")
+    editor.systemRecognizes = { _ in false }
+    editor.capitalize = true
     for (prefix,raw,word) in [("","hcildrren","Children"),
                               ("and ","bloockign","blocking"),
                               ("for ","exxampl","example")] {

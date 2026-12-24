@@ -25,6 +25,8 @@ import Foundation
         }
         precondition(!editor.options.isEmpty)
         let recordTaps = CommandLine.arguments.contains("--record-taps")
+        let recordHighlight = CommandLine.arguments.contains("--record-highlight")
+        precondition(!recordHighlight || !recordTaps)
         let timing = CommandLine.arguments.contains("--timing")
         var durations = [UInt64]()
         var clock = 100.0
@@ -48,6 +50,7 @@ import Foundation
                 editor.tap(String(c),at:p,now:clock)
             }
             let preview = editor.displayedOptions
+            let highlight = recordHighlight ? editor.highlightedOption : nil
             let typed = text
             clock += 0.10
             let start = timing ? DispatchTime.now().uptimeNanoseconds : 0
@@ -64,6 +67,7 @@ import Foundation
                 reversible = reversible && text == typed+" "
             }
             var input = line
+            if recordHighlight { input += "\t"+(highlight ?? "_") }
             if recordTaps {
                 precondition(!points.isEmpty && typed.hasPrefix(prefix))
                 input += "\t"+typed.dropFirst(prefix.count)

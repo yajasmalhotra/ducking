@@ -1956,6 +1956,27 @@ The motion generator chooses the intended word and positions before introducing 
 
 The mobile subset includes lowercase ASCII words of 6–14 letters with one preceding typed word. It uses center taps, counts repeated observations and accepts the dataset's alternative spellings. Timing covers only the editor's Space handler. To check capitals, manual Shift and unusual dictionary words, repeat [the sentence-opening tests](#automatic-sentence-capitalization) with the two editors above.
 
+### Double consonants and highlighted suggestions
+
+Compare Build 85 with 7abe90d. Follow [the editor instructions](#first-and-last-letter-errors) with `7abe90d` as the archive revision and the current Space.swift for both builds. The preceding section's `contextual` input uses the pinned mobile file.
+
+```sh
+python3 Benchmarks/Human/doubles.py "$d/english.txt" > "$d/doubles"
+awk -F '\t' 'BEGIN{OFS="\t"}{print $1,$2,$3,"_"}' "$d/doubles" > "$d/doubles.start"
+for editor in oldEditor newEditor; do
+    "$d/$editor" < "$d/doubles" > "$d/doubles.$editor"
+    "$d/$editor" --sentence < "$d/doubles.start" > "$d/doubles.start.$editor"
+    "$d/$editor" --record-highlight < "$d/contextual" > "$d/highlight.$editor"
+done
+python3 Benchmarks/Human/openings.py --contextual "$d/doubles.oldEditor" "$d/doubles.newEditor"
+python3 Benchmarks/Human/openings.py "$d/doubles.start.oldEditor" "$d/doubles.start.newEditor"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/highlight.oldEditor" "$d/highlight.newEditor"
+```
+
+The generator takes the first occurrence of each distinct 6–13 letter word containing a doubled letter in the CC0 English sentences. It generates one missing and one extra tap for each internal double consonant and preserves clean spellings, lengthened vowels, stretched endpoints and runs of four as controls. This deliberately includes words outside the keyboard vocabulary. The opening run uses the same cases with automatic Shift and no previous word.
+
+`--record-highlight` captures the actual highlighted suggestion before Space. The second visible slot may contain a suggestion with no highlight. The mobile report separates correct highlights left unchanged from those followed by a wrong replacement. Measurements replay the shared editor with no iOS spell checker or typing history.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run
