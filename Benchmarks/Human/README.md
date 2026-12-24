@@ -2322,6 +2322,46 @@ for f in extra unseen mixedExtra hiddenExtra; do
 done
 ```
 
+## Adaptive duplicate contacts
+
+Follow [iOS spelling agreement](#ios-spelling-agreement) with reference 1c5eb46. Use the current replay driver for both editors, named `ios101` and `ios102`. Keep the mobile runs with `--record-highlight`. Generate the files from [extra taps on Space](#extra-taps-on-space) and use the same English sentences. The following replays record the visible prefix immediately before Space in column six.
+
+```sh
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 102301 --graze > "$d/graze"
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 102509 --mixed-graze > "$d/mixed"
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 102811 --graze > "$d/fresh"
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 102883 --mixed-graze > "$d/freshMix"
+cat "$d/speller" "$d/dictExtra" | sort -u | python3 Benchmarks/Human/duplicate_controls.py | sort -u > "$d/valid"
+for f in extra unseen mixedExtra hiddenExtra graze mixed fresh freshMix valid; do
+    for tag in 101 102; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-taps > "$d/$f.$tag"
+    done
+    cut -f1-6 "$d/$f.101" > "$d/before"
+    cut -f1-6 "$d/$f.102" | cmp - "$d/before"
+    python3 Benchmarks/Human/openings.py --contextual "$d/$f.101" "$d/$f.102"
+    paste "$d/$f.101" "$d/$f.102" | awk -F '\t' '
+        $8==$2 && $17!=$2 {lost++}
+        $7!=$16 && ($16!=$2 || $17!=$2) {wrong++}
+        $7!=$16 && $8==$2 {previouslyShown++}
+        END {print "lost center",lost+0,"bad change",wrong+0,"already in center",previouslyShown+0}'
+done
+```
+
+Each extra tap lands 44–49% of the way from a neighboring key toward the intended letter, followed by the intended press. Mixed trials add a separate substitution, omission or swap. Swaps of identical letters leave only a clean control. Seeds 102811 and 102883 were drawn after tuning. Words may recur. Dictionary controls move an existing contact 49% toward an adjacent letter in the same word without inserting a tap. This stresses the boundary between a genuine letter pair and an accidental duplicate.
+
+Time all letters with `--time-letters` and the first Space with `--timing`. Use `--record-highlight` in both groups. Compare medians of the four percentiles for each editor, alternating as in [missing letters in uncommon spellings](#missing-letters-in-uncommon-spellings). Test the installed extension with `testAdaptiveDuplicate`, `testExtraContacts` and `testTypedRepairs` on a fresh simulator clone.
+
+```sh
+awk 'NR%5==1' "$d/mobile" > "$d/timing"
+awk -F '\t' '$3!=$6' "$d/graze.101" "$d/fresh.101" | cut -f1-5 > "$d/borders"
+for f in timing borders; do
+    for tag in 101 102 102 101 102 101 101 102; do
+        echo "$f $tag"
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --time-letters --timing > /dev/null
+    done
+done
+```
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

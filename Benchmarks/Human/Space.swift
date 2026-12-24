@@ -49,6 +49,8 @@ import UIKit
         let recordHighlight = CommandLine.arguments.contains("--record-highlight")
         precondition(!recordHighlight || !recordTaps)
         let timing = CommandLine.arguments.contains("--timing")
+        let timeLetters = CommandLine.arguments.contains("--time-letters")
+        var letterTimes = [UInt64]()
         var durations = [UInt64]()
         var clock = 100.0
         while let line = readLine() {
@@ -71,7 +73,9 @@ import UIKit
                 for (i,c) in letters.enumerated() {
                     let p = points.isEmpty ? Layout.centers[c]! : Point(points[2*i],points[2*i+1])
                     clock += 0.09
+                    let start = timeLetters ? DispatchTime.now().uptimeNanoseconds : 0
                     editor.tap(String(c),at:p,now:clock)
+                    if timeLetters { letterTimes.append(DispatchTime.now().uptimeNanoseconds-start) }
                 }
                 if trial < attempts {
                     precondition(editor.displayedOptions.dropFirst().contains(f[4]))
@@ -104,10 +108,13 @@ import UIKit
             }
             print(input,word,preview.dropFirst().first ?? "_",reversible,separator:"\t")
         }
-        if !durations.isEmpty {
+        func report(_ label:String, _ durations:inout [UInt64]) {
+            guard !durations.isEmpty else { return }
             durations.sort()
             let ms = [0.5,0.95,0.99].map { Double(durations[Int(Double(durations.count)*$0)]) / 1e6 }
-            FileHandle.standardError.write(Data("Space ms p50 p95 p99 \(ms)\n".utf8))
+            FileHandle.standardError.write(Data("\(label) ms p50 p95 p99 \(ms)\n".utf8))
         }
+        report("Letter",&letterTimes)
+        report("Space",&durations)
     }
 }

@@ -226,6 +226,7 @@ final class Typing: ObservableObject {
     private var taps = [TouchProfile.Tap]()
     private var typed = ""
     private var literalKeys = ""
+    private var duplicateChoice: (word:String, automatic:Bool)?
     // Keep only the verified remainder of a typed prefix after Delete.
     // This is for displaying existing draft names, never learning or editing.
     private var editedDraftPrefix = ""
@@ -437,6 +438,7 @@ final class Typing: ObservableObject {
         replacing = ""
     }
     private func resetWord() {
+        duplicateChoice = nil
         tappedRun = ""
         automaticInitial = false
         ending = nil
@@ -486,6 +488,7 @@ final class Typing: ObservableObject {
     }
     private func refresh(_ current:String?, external:Bool = false) {
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
+        duplicateChoice = nil
         if external || !learnsSwipes || current?.isEmpty != false { draft = .init() }
         lastPredictions = predictions
         cancelReview()
@@ -558,6 +561,27 @@ final class Typing: ObservableObject {
         options = model?.suggest(query,after:cue,phrasePrefix:prefix,contacts:contacts).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
+        if typed != literalKeys, typed == partial, field == .normal, !capsLock, !skipCorrection,
+           preferences.tapAreas.adaptiveKeys, !protectsSpelling(typed),
+           (typed == typed.lowercased() || automaticInitial), !protectsSpelling(literalKeys),
+           !draft.contains(typed), !draft.contains(literalKeys),
+           let choice = model?.remappedDuplicate(typed.lowercased(),physical:literalKeys.lowercased(),taps:taps),
+           !protectsSpelling(choice.word) {
+            let word = format(choice.word,upper:automaticInitial)
+            let automatic = choice.automatic && !memory.contains(typed,word)
+            duplicateChoice = (word,automatic)
+            // Keep an existing reading in the middle when a second slip
+            // could account for the duplicate. Both remain selectable.
+            let first = options.first { $0 != partial }
+            let others = options.filter { $0 != word && $0 != partial }
+            if automatic {
+                options = [word] + others.prefix(1)
+            } else if let first, first != word {
+                options = [partial,first,word]
+            } else {
+                options = [partial,word] + others.prefix(1)
+            }
+        }
         if typed == partial, let key = shortChoiceKey, let model,
            let i = options.firstIndex(where:{ model.twoKeyAlternative(typed,$0) }) {
             if memory.contains(key,options[i]) {
@@ -679,6 +703,15 @@ final class Typing: ObservableObject {
     // Require iOS to reject the typed spelling and accept the visible
     // alternative. Avoid asking UIKit to rank guesses on the typing path.
     private func dictionaryRepair(_ model:Predictor, previous:String) -> String? {
+        if let choice = duplicateChoice, choice.automatic,
+           highlightedOption == choice.word, literal == typed, field == .normal,
+           !capsLock, !skipCorrection, systemOffer == nil, systemCompletion == nil,
+           !protectsSpelling(typed), !protectsSpelling(literalKeys), !protectsSpelling(choice.word),
+           !memory.contains(typed,choice.word), systemRecognizes(choice.word.lowercased()),
+           !systemRecognizes(typed), !systemRecognizes(literalKeys),
+           !systemRecognizes(typed.capitalized), !systemRecognizes(literalKeys.capitalized) {
+            return choice.word.lowercased()
+        }
         guard field == .normal, !capsLock, !skipCorrection, (6...14).contains(typed.utf8.count),
               typed == literalKeys, typed == tappedRun, taps.count == typed.utf8.count,
               typed == typed.lowercased() || automaticOpening(typed),
@@ -793,7 +826,9 @@ final class Typing: ObservableObject {
         // Only a complete token actually tapped in this field can reveal a
         // shortcut. Track nonletter triggers such as @@ across symbol keys.
         var run = ""
-        var initial = false
+        // A remapped key ends shortcut tracking. Preserve the source
+        // of the initial capital until this word ends.
+        var initial = aligned && !typed.isEmpty && automaticInitial
         if predictions, field == .normal, !skipCorrection, let before = snapshot,
            aligned, key == raw, value.count == 1, value.first?.isWhitespace == false {
             if before.isEmpty || before.last?.isWhitespace == true || before.last == "(" {
@@ -1488,8 +1523,9 @@ final class Typing: ObservableObject {
         // completions and arbitrary next-word picks remain ordinary text.
         let spellingPick = picked && tappedSpelling && displayedOptions.dropFirst().contains(word) &&
             eligibleRepair(word)
+        let duplicatePick = picked && duplicateChoice?.word == word
         let vote = tracked && spellingPick && !memory.contains(typed,word) && !systemRecognizes(typed)
-        let teachTypo = useHabits && picked && !contraction && !vote &&
+        let teachTypo = useHabits && picked && !duplicatePick && !contraction && !vote &&
             typed.count >= 5 && typed == typed.lowercased() &&
             !word.lowercased().hasPrefix(typed) && model?.recognizes(typed) == false &&
             model?.tapCandidates(typed,previous:tokens(text).0,taps:taps,profile:profile)
@@ -1503,7 +1539,7 @@ final class Typing: ObservableObject {
         if tracked, picked, snapshot?.hasSuffix(replacing) == true {
             memory.recordRepair(suffix,as:vote ? word : nil)
         }
-        if contraction || shortRepair || spellingPick, snapshot?.hasSuffix(replacing) == true {
+        if contraction || shortRepair || spellingPick || duplicatePick, snapshot?.hasSuffix(replacing) == true {
             let rejection = contraction || shortRepair || vote ? (shortKey ?? suffix) : ""
             undo = (suffix,replacing,rejection,word)
             if let key = shortKey, !memory.contains(key,word) {

@@ -1,5 +1,37 @@
 # Ducking keyboard benchmarks
 
+## Build 102 · Adaptive duplicate contacts
+
+[Paired iOS editor replays](Human/README.md#adaptive-duplicate-contacts) against 1c5eb46. A touch just inside V after “conne” can become an anticipated C. If the next tap lands on C, the user sees “conneccting”. Space can now repair this to “connecting”. Delete restores the spelling the user saw, and pressing Space again keeps it.
+
+The editor checks that exactly one boundary tap changed, it formed a repeated letter and removing that contact reconciles the physical and displayed spellings. A repair needs an ordinary word, a visible highlight, agreement from the iOS dictionary and no nearby alternative. The initial prototype displaced some correct suggestions, including “citizens” in favor of “citizen”. The final rule preserves competing middle suggestions when a second slip could explain the input or another common ending is plausible. It uses the existing vocabulary and indexes.
+
+| Simulated typing | Build 101 | Build 102 |
+|---|---:|---:|
+| Correct on the first 4,000 extra boundary taps | 1,164 | 1,276 |
+| Correct on 4,000 fresh boundary taps | 1,229 | 1,333 |
+| Wrong edits across the 8,000 boundary taps | 1,290 | 1,074 |
+| Intended word in the middle across those taps | 5,096 | 5,324 |
+| Correct on the earlier 8,000 extra taps | 2,239 | 2,258 |
+| Wrong edits on those earlier taps | 121 | 102 |
+
+The boundary test deliberately adds an extra press near a letter. Its error rate does not estimate everyday typing. All 235 changed outputs across both sets matched the target and the middle suggestion. In 111 of those cases the target was already in the middle in Build 101. Every pre-Space spelling was identical between builds. No correct middle suggestion was lost in these tests, and Delete and second Space checks passed.
+
+Both editors made the same changes on 7,926 mixed boundary errors (471 correct, 282 wrong), 1,256 earlier compound errors (16 correct, 162 wrong) and 13,874 dictionary trials with a genuine letter near a boundary (224 wrong). Of the 33,204 paired clean controls, both editors incorrectly split “andaman” into “and a man” once. The other controls were unchanged.
+
+The centered [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) replay was unchanged. Both builds fixed 3,756 of 17,251 typos, made 112 wrong edits and left 5,412 correct highlights unapplied. Neither changed any of the 399,712 valid inputs.
+
+| Simulator editor time in ms, median / p95 / p99 | Build 101 | Build 102 |
+|---|---:|---:|
+| Letters on 3,722 centered inputs | 0.152 / 0.327 / 0.468 | 0.156 / 0.333 / 0.495 |
+| Space on centered inputs | 0.358 / 0.754 / 1.212 | 0.351 / 0.744 / 1.197 |
+| Letters on 1,693 inputs with a reassigned boundary tap | 0.139 / 0.273 / 0.398 | 0.152 / 0.453 / 1.084 |
+| Space on the same boundary inputs | 0.407 / 0.618 / 0.751 | 0.443 / 0.780 / 0.941 |
+
+Each value is the median of four alternating runs per editor. The timing covers synchronous editor work and excludes host rendering. The boundary subset shows a measurable cost at the tail. All 216 additional repairs in that subset matched the visible highlight in the timing replay.
+
+Both Release builds, local iPhone signature verification and the full Swift suite passed. The installed keyboard passed `testAdaptiveDuplicate`, `testExtraContacts` and `testTypedRepairs` on the simulator. No physical device was used.
+
 ## Build 101 · Extra contacts in a word
 
 [Paired iOS editor replays](Human/README.md#extra-taps-on-space) against d68c564. After the normal scorer abstains, Space can accept a highlighted word that removes one internal letter. Ducking requires matching letters on both sides, agreement from the iOS spelling checker and no plausible competing repair within two typing errors. An accidental repeat must have two letters before the repeated pair. Other added taps must explain an unfamiliar four-letter sequence or lead to a very common word with at least seven letters. An exact match in the extended printed vocabulary, an intentional case pattern or an earlier rejection still protects the input. This reuses the bundled indexes.

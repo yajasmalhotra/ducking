@@ -5359,6 +5359,44 @@ extension Predictor {
             (a.count == word.utf8.count && reorderedTriple(raw) == word)
     }
 
+    // One edge contact was reassigned to the same key as the tap beside
+    // it. Removing that contact must reconcile both spellings exactly.
+    func remappedDuplicate(_ typed:String, physical:String, taps:[TouchProfile.Tap])
+        -> (word:String, automatic:Bool)? {
+        let n = typed.utf8.count
+        guard (7...14).contains(n), n == physical.utf8.count, n == taps.count,
+              typed != physical else { return nil }
+        let a = Array(typed.utf8), b = Array(physical.utf8)
+        guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
+              let i = a.indices.first(where:{ a[$0] != b[$0] }), i >= 2,
+              a[(i+1)...].elementsEqual(b[(i+1)...]),
+              a[i] == a[i-1] || (i+1 < n && a[i] == a[i+1]) else { return nil }
+        let intended = Self.keys[Int(a[i]-97)], hit = Self.keys[Int(b[i]-97)]
+        let point = taps[i].point
+        guard intended.distance(hit) < 1.2, point.distance(intended) < 0.8,
+              max(abs(point.x-hit.x),abs(point.y-hit.y)) >= 0.405 else { return nil }
+        var bytes = a
+        bytes.remove(at:i)
+        let candidate = String(decoding:bytes,as:UTF8.self)
+        guard recognizes(candidate), ordinaryTapWord(candidate), let detailIndex,
+              !recognizes(typed), !recognizes(physical),
+              !detailIndex.contains(a), !detailIndex.contains(b),
+              !supplementalSpelling(typed), !supplementalSpelling(physical) else { return nil }
+        for token in [candidate,typed,physical] {
+            guard personal[token] == nil, !Self.shorthand.contains(token),
+                  !Self.fragments.contains(token), !Self.deliberateOnly.contains(token),
+                  !Self.clippedNegatives.contains(token) else { return nil }
+        }
+        // A second slip may have changed the intended ending. Offer the
+        // shorter spelling without committing if another reading is close.
+        let plural = bytes.last == 115 ? Array(bytes.dropLast()) : bytes + [115]
+        let automatic = (detailIndex.rankBand(plural) ?? .max) >= DetailIndex.upperHalfEnd &&
+            !hasSpellingRival(bytes,except:candidate,budget:1) &&
+            !hasSpellingRival(b,except:candidate,budget:1) &&
+            !hasSpellingRival(a,except:candidate,budget:1)
+        return (candidate,automatic)
+    }
+
     // A highlighted repair can fill a gap, remove an extra contact or
     // change a neighboring key. Require agreement with the system dictionary
     // in the editor and check competing spellings outside the bar.

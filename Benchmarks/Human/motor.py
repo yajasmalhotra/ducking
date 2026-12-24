@@ -8,6 +8,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("sentences", type=Path)
 parser.add_argument("--seed", type=int, default=593617)
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--mixed-graze", action="store_true",
+                  help="An additional edge tap together with an independent slip, omission or swap")
+mode.add_argument("--graze", action="store_true",
+                  help="Touch a neighboring key near the boundary before hitting the intended key")
 mode.add_argument("--extra", action="store_true",
                   help="Insert a repeated contact or neighboring key, retaining the other tap coordinates")
 mode.add_argument("--omit", action="store_true",
@@ -147,8 +151,38 @@ def single_slip(word):
 
 if args.omit:
     samples = [(left, word) for left, word in samples if len(word) >= 7]
-paired = args.single_slip or args.edge_slip or args.omit or args.extra
+paired = args.single_slip or args.edge_slip or args.omit or args.extra or args.graze or args.mixed_graze
 for left,word in rng.sample(samples, 4000 if paired else 16000):
+    if args.graze or args.mixed_graze:
+        # Simulate a separate adjacent contact late in the word. The
+        # next press still lands on the intended key. No model feedback.
+        i = rng.randrange(2, len(word))
+        hit = rng.choice(near[word[i]])
+        contact = [f"{x + rng.uniform(.44, .49)*(y-x):.3f}"
+                   for x, y in zip(centers[hit], centers[word[i]])]
+        clean = [f"{x + min(.4, max(-.4, rng.gauss(0, .12))):.3f}"
+                 for c in word for x in centers[c]]
+        print("clean", word, word, left, ",".join(clean), sep="\t")
+        path = [(c, clean[2*j:2*j+2]) for j,c in enumerate(word)]
+        path.insert(i, (hit, contact))
+        kind = "graze"
+        if args.mixed_graze:
+            j = rng.choice([k for k in range(len(word)) if abs(i-k) > 1])
+            k = j + int(j > i)
+            kind = rng.choice(["slip", "omit", "swap"])
+            if kind == "omit":
+                path.pop(k)
+            elif kind == "swap":
+                other = k+1 if k+1 < len(path) else k-1
+                if path[other][0] == path[k][0]:
+                    continue
+                path[other], path[k] = path[k], path[other]
+            else:
+                letter = rng.choice(near[word[j]])
+                path[k] = (letter, [f"{x:.3f}" for x in centers[letter]])
+        print(kind, word, "".join(key for key,_ in path), left,
+              ",".join(v for _,coords in path for v in coords), sep="\t")
+        continue
     if args.extra:
         # Touch the intended key twice, or catch a neighbor just
         # before or after it. Reuse every original tap in the control.

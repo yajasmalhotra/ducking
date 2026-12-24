@@ -269,6 +269,21 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"a gearless ",ignoreCase:true)
     }
 
+    func testAdaptiveDuplicate() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("for conne")
+        tap(199,797) // Just inside V, where an expected C can take the tap.
+        enter("cting")
+        expectText(field,"for conneccting",ignoreCase:true)
+        enter(" ")
+        expectText(field,"for connecting ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"for conneccting",ignoreCase:true)
+        enter(" ")
+        expectText(field,"for conneccting ",ignoreCase:true)
+    }
+
     func testExtraContacts() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

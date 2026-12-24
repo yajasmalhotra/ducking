@@ -1391,6 +1391,60 @@ func fresh() -> Typing {
     return t
 }
 do {
+    let editor = fresh()
+    editor.resetPreferences()
+    func edgeWord(_ raw:String = "connevcting", after prefix:String = "for ", manual:Bool = false) {
+        editor.endSession()
+        editor.resetTouchLearning()
+        text = prefix
+        editor.refresh()
+        if manual { editor.toggleShift() }
+        for (i,c) in raw.enumerated() {
+            let point = c == "v" ? Point(4.51,2.5) : Layout.centers[c]
+            editor.tap(String(c),at:point,now:100.0+Double(i)*0.09)
+        }
+    }
+    editor.systemRecognizes = { ["connecting","pandemic"].contains($0.lowercased()) }
+    edgeWord()
+    expect(text == "for conneccting" && editor.highlightedOption == "connecting",
+           "show repair for a repeated adaptive key before Space")
+    editor.tap(" ")
+    expect(text == "for connecting ","remove the extra mapped contact on Space")
+    editor.backspace()
+    expect(text == "for conneccting","restore the displayed spelling on Delete")
+    editor.tap(" ")
+    expect(text == "for conneccting ","keep the restored spelling")
+    edgeWord()
+    editor.tap(" ")
+    expect(text == "for conneccting ","respect earlier rejection on a new attempt")
+    editor.resetPreferences()
+    edgeWord("pandemivc",after:"the ")
+    expect(text == "the pandemicc" && editor.displayedOptions.contains("pandemic"),
+           "keep a possible alternate ending selectable")
+    editor.tap(" ")
+    expect(text == "the pandemicc ","leave an ambiguous ending alone")
+    edgeWord("pandemivc",after:"the ")
+    editor.choose("pandemic")
+    expect(text == "the pandemic ","accept an explicit repair")
+    editor.backspace()
+    expect(text == "the pandemicc","undo an explicit adaptive repair")
+    edgeWord(manual:true)
+    let original = text
+    editor.tap(" ")
+    expect(text == original+" ","preserve explicit capitalization")
+    editor.systemRecognizes = { ["connecting","connevcting"].contains($0.lowercased()) }
+    edgeWord()
+    editor.tap(" ")
+    expect(text == "for conneccting ","a recognized physical spelling blocks automatic repair")
+    editor.systemRecognizes = { $0.lowercased() == "connecting" }
+    editor.capitalize = true
+    edgeWord(after:"")
+    editor.tap(".")
+    expect(text == "Connecting.","preserve automatic Shift on a repaired opening")
+    editor.resetTouchLearning()
+    editor.resetPreferences()
+}
+do {
     var editor = fresh()
     editor.resetPreferences()
     func enterRepair(manual:Bool = false) {
