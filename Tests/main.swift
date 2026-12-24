@@ -2261,6 +2261,43 @@ do {
         editor.refresh()
         for c in spelling { editor.tap(String(c),at:Layout.centers[c]) }
     }
+    // A key near its edge can still be intentional. Keep the proposed
+    // replacement available and let explicit choices teach the reverse.
+    // Keep the raw key fixed across repetitions so touch calibration
+    // cannot turn the G into an F before the spelling model runs.
+    func nearBoundary(_ raw:String, _ alternative:String) {
+        editor.endSession()
+        text = "a "
+        editor.refresh()
+        for (c,other) in zip(raw,alternative) {
+            let a = Layout.centers[c]!, b = Layout.centers[other]!
+            editor.tap(String(c),at:Point(a.x + 0.46*(b.x-a.x),a.y + 0.46*(b.y-a.y)),fixedTarget:true)
+        }
+    }
+    expect(!bundled.preservesNeighbor("fearless",against:"gearless",after:"a"),"directed vocabulary evidence")
+    expect(bundled.preservesNeighbor("cardies",against:"carries",after:""),"an attested plural can be intentional")
+    expect(!bundled.preservesNeighbor("cardies",against:"carries",after:"She"),"strong context retains a repair")
+    nearBoundary("gearless","fearless")
+    expect(text == "a gearless" && editor.highlightedOption == nil,"avoid a misleading neighbor highlight")
+    expect(editor.displayedOptions.dropFirst().first == "fearless","retain the alternative in the middle")
+    editor.tap(" ")
+    expect(text == "a gearless ","preserve the intended word near a boundary")
+    editor.resetPreferences()
+    for _ in 0..<2 {
+        nearBoundary("gearless","fearless")
+        editor.choose("fearless")
+        expect(text == "a fearless ","honor an explicit neighbor choice")
+    }
+    nearBoundary("gearless","fearless")
+    expect(text == "a gearless" && editor.highlightedOption == "fearless","preview the learned change before Space")
+    editor.tap(" ")
+    expect(text == "a fearless ","repeated picks take priority over the secondary dictionary")
+    editor.backspace()
+    expect(text == "a gearless","undo restores the uncommon word")
+    nearBoundary("gearless","fearless")
+    editor.tap(" ")
+    expect(text == "a gearless ","declining the repair blocks a learned neighbor preference")
+    editor.resetPreferences()
     for (left,word,alternative) in [("the","asturian","austrian"),("also","scheerer","scherer"),
                                      ("the","dilatant","distant"),("the","inexcitable","inevitable")] {
         typeAfter(left,word)

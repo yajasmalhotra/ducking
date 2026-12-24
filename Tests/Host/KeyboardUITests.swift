@@ -90,7 +90,12 @@ final class KeyboardUITests: XCTestCase {
                 if c == " " { tap(222,852); continue }
                 for (row,letters) in ["qwertyuiop","asdfghjkl","zxcvbnm"].enumerated() {
                     if let col = Array(letters).firstIndex(of:c) {
-                        tap(Double(220-22*(letters.count-1)+44*col),[684,740,797][row])
+                        // The 440 pt fixture has a 3.5 pt inset at each
+                        // edge. Full-width steps drift toward the edges,
+                        // especially on O and P, changing touch evidence.
+                        let pitch = (440.0 - 2 * 3.5) / 10
+                        let offset = Double(col) - Double(letters.count - 1) / 2
+                        tap(220 + pitch * offset,[684,740,797][row])
                     }
                 }
             }
@@ -241,6 +246,29 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"the exercices ",ignoreCase:true)
     }
 
+    func testValidNeighbor() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        func typeNearF() {
+            enter("a ")
+            // G is centered at 220, F at 176.7. Stay on the G side.
+            tap(200,740)
+            enter("earless")
+        }
+        typeNearF()
+        expectText(field,"a gearless",ignoreCase:true)
+        enter(" ")
+        expectText(field,"a gearless ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        typeNearF()
+        tap(220,634)
+        expectText(field,"a fearless ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"a gearless",ignoreCase:true)
+        enter(" ")
+        expectText(field,"a gearless ",ignoreCase:true)
+    }
+
     func testSingleKeySubstitutions() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
@@ -257,7 +285,9 @@ final class KeyboardUITests: XCTestCase {
         enter("intetesting ")
         expectText(field,"Interesting ")
         app.buttons["Clear"].tap()
-        enter("as orobably ")
+        enter("as orobably")
+        expectText(field,"as orobably",ignoreCase:true)
+        enter(" ")
         expectText(field,"as orobably ",ignoreCase:true)
     }
 

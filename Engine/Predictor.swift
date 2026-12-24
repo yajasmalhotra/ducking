@@ -4376,6 +4376,11 @@ final class Predictor {
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = [],
                  contacts:([TouchProfile.Tap],TouchProfile)? = nil) -> [String] {
         let options = spellingSuggestions(input,after:previous,phrasePrefix:phrasePrefix)
+        // Keep the alternative tappable in the center without showing
+        // an automatic change for a valid neighboring spelling.
+        if let best = options.first, preservesNeighbor(input,against:best,after:previous) {
+            return [input] + options.filter { $0 != input }.prefix(2)
+        }
         // A competing uncommon name stays selectable. Keep highlighting
         // promising multi-edit repairs even when Space needs confirmation.
         if (6...14).contains(input.utf8.count), let best = options.first,
@@ -4919,12 +4924,29 @@ extension Predictor {
         (recognized[word] ?? .max) >= 12000
     }
 
+    // Direction matters. An uncommon word should never replace its
+    // neighbor just because the reverse correction needs confirmation.
+    func preservesNeighbor(_ input:String, against alternative:String, after previous:String) -> Bool {
+        let n = input.utf8.count
+        guard (6...14).contains(n), n == alternative.utf8.count, input != alternative,
+              let language, language.spelling?.neighboringForms?.contains(input+" "+alternative) == true
+        else { return false }
+        // A strong preference for the other word in this context can
+        // leave an existing repair in place. Never create one here.
+        let left = previous.lowercased()
+        let lift = language.classLift(alternative,after:left)
+        return lift < 2 || lift-language.classLift(input,after:left) < 1.5
+    }
+
     // Books contain real names and specialist vocabulary, but also
     // common typos. Keep one-slip repairs to familiar words. When the
     // exact spelling is in the upper half of the printed frequency
     // list, a second uncommon word is weak evidence even one slip away.
-    private func protectsExtendedWord(_ input:String, against alternative:String, memory:EditMemory?) -> Bool {
+    private func protectsExtendedWord(_ input:String, against alternative:String, after previous:String, memory:EditMemory?) -> Bool {
         guard (6...14).contains(input.utf8.count) else { return false }
+        if preservesNeighbor(input,against:alternative,after:previous) {
+            return memory?.contains("accepted:"+input,alternative) != true
+        }
         let bytes = Array(input.utf8)
         guard let band = detailIndex?.rankBand(bytes) else { return false }
         let ambiguous = (band < DetailIndex.upperHalfEnd && uncommonTarget(alternative)) ||
@@ -5207,7 +5229,7 @@ extension Predictor {
         if let repair = contractionsByLetters[s], !Self.protectedCase(input) { return repair }
         if let direct = simpleCorrection(input,after:previous,taps:taps,profile:profile) {
             guard language?.spelling?.protects(s,against:direct) != true, !supportedInflection(s),
-                  !protectsExtendedWord(s,against:direct,memory:memory) else { return nil }
+                  !protectsExtendedWord(s,against:direct,after:previous,memory:memory) else { return nil }
             return direct
         }
         // The neural pass can abstain. Never widen silent edits to proper
@@ -5242,7 +5264,7 @@ extension Predictor {
         }
         if let repair = extendedCorrection(s,chars:chars,previous:previous,taps:taps,profile:profile,
                                            memory:memory,next:next,model:model) {
-            return protectsExtendedWord(s,against:repair,memory:memory) ? nil : repair
+            return protectsExtendedWord(s,against:repair,after:previous,memory:memory) ? nil : repair
         }
         guard let preview else { return nil }
         return doubleLetterRepair(s,preview:preview) ?? endpointRepair(s,preview:preview)
@@ -6443,6 +6465,7 @@ private struct SpellingEvidence: Decodable {
     let short, windows:Data
 
     let extra:Set<String>?
+    let neighboringForms:Set<String>?
 
     private func rank(_ text:String) -> Int {
         guard short.count == 26*26*26, text.utf8.count == 3 else { return 255 }

@@ -1794,7 +1794,8 @@ To regenerate the spelling section of the bundled context model, use the pinned 
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/david47k/top-english-wordlists/b7585f32cee8e140001054ad5b0bbf373245c360/top_english_words_lower_1000000.txt -o "$d/million.txt"
-python3 Training/spelling.py "$d/million.txt" --output "$d/regenerated.txt"
+curl -fsSL https://deb.debian.org/debian/pool/main/s/scowl/scowl_2020.12.07.orig.tar.gz -o "$d/scowl.tar.gz"
+python3 Training/spelling.py "$d/million.txt" --scowl "$d/scowl.tar.gz" --output "$d/regenerated.txt"
 cmp Engine/context.txt "$d/regenerated.txt"
 ```
 
@@ -1825,7 +1826,8 @@ swiftc -O -D EXPORT_SHORT_TAPS Engine/*.swift Benchmarks/Autocorrect.swift -o "$
 python3 Training/short_taps.py train "$d/english.txt" | "$d/features" > "$d/candidates"
 python3 Training/short_taps.py fit "$d/candidates" --output "$d/refit"
 cmp Engine/context.txt "$d/refit"
-python3 Training/spelling.py "$d/million.txt" --output "$d/respell"
+curl -fsSL https://deb.debian.org/debian/pool/main/s/scowl/scowl_2020.12.07.orig.tar.gz -o "$d/scowl.tar.gz"
+python3 Training/spelling.py "$d/million.txt" --scowl "$d/scowl.tar.gz" --output "$d/respell"
 cmp Engine/context.txt "$d/respell"
 
 for part in dev test; do
@@ -2221,6 +2223,52 @@ done
 The single-slip generator reuses the clean word’s noise on a neighboring hit. `--edge-slip` restricts the hit to the first or last position. `--compound-motion` combines an internal slip with a second error at a separate position. The screen uses only the raw spelling. It includes all positions one adjacent substitution from a top 12,000 word and excludes ranked inputs that the fallback already protects. The 994 seeds were generated after the final rule was fixed. The sentences can repeat across samples.
 
 The boundary diagnostic selects only dictionary entries that Build 98 left intact at key centers with a highlighted one-letter alternative. It moves that tap 46% of the way toward the suggested key. Use these exact same coordinates on both builds. Repeat the boundary replay with `--record-taps` in place of `--record-highlight` and omit `--highlight` when scoring to separate changed taps from Space edits. This is a deliberately adversarial test with no frequency weighting. For latency use the alternating order in [missing letters in uncommon spellings](#missing-letters-in-uncommon-spellings) with 98 and 99. Use `testSingleKeySubstitutions` in the installed host on a fresh keyboard.
+
+## Protecting uncommon neighbors
+
+Compare against d127e87 with the [iOS spelling agreement](#ios-spelling-agreement) driver. Compile each editor against its own source and pass its own model path on every run, including [startup](#fresh-process-prediction-startup) and Space timing. The spelling generator checks the SHA-256 digest of each input. The pinned SCOWL archive supplies lowercase English and regional spellings through level 80. Above level 70 a spelling must also occur in the million-word list. Only store pairs with a single adjacent key difference where the alternative is in the direct scorer and outside the first 2,048 spoken and printed words. The spelling list is independent of the test inputs.
+
+Repeat the [single neighboring substitutions](#single-neighboring-substitutions) trials. Reuse the boundary coordinates from Build 98 even when the new editor offers different suggestions. Prepare the extra trials in a clean scratch directory with the same public sentences.
+
+```sh
+for seed in 1000111 1000141 1000181 1000211 1000277 1000349 1000403 1000417 1002087; do
+    for mode in single-slip edge-slip; do
+        python3 Benchmarks/Human/motor.py "$d/english.txt" --"$mode" --seed "$seed" > "$d/$mode.$seed"
+    done
+done
+python3 - "$d" <<'PY'
+import json, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+pairs = json.loads(Path("Engine/context.txt").read_text())["spelling"]["neighboringForms"]
+names = {pair.split()[0] for pair in pairs}
+with (d/"filtered").open("w") as output:
+    for path in sorted(d.glob("*-slip.1000*")):
+        for line in path.open():
+            if line.split("\t")[2] in names:
+                output.write(line)
+PY
+cat "$d/single-slip.1002087" "$d/edge-slip.1002087" > "$d/full"
+for f in centered boundary filtered full; do
+    for tag in 99 100; do
+        root=$PWD
+        if test "$tag" = 99; then root="$d/99"; fi
+        xcrun simctl spawn "$id" "$d/ios$tag" "$root/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.99" "$d/$f.100"
+done
+```
+
+Only the 132 matching rows from the first eight seeds were replayed. Use these to examine the cost of protecting ambiguous spellings. Seed 1002087 was generated after tuning and replayed in full. The sentences can overlap. Run `testValidNeighbor` on a fresh installed keyboard to test the actual F/G boundary, the center button and Delete. Run `testSingleKeySubstitutions` with fresh preferences because Delete records a rejection.
+
+The 440 pt host uses a 3.5 pt inset on each side and a 43.3 pt letter pitch. A 44 pt pitch places O about 2.45 pt toward P. To measure the sensitivity of initial letters separately, use Build 100's contextual key-center results with highlights. Select the rows whose middle suggestion changes just the first key to an adjacent letter. Move that tap 7% of the way toward the suggestion. The second command using `initial_contacts.py` restores all untested rows unchanged for frequency weighting.
+
+```sh
+python3 Benchmarks/Human/initial_contacts.py "$d/contextual.100" > "$d/initial"
+xcrun simctl spawn "$id" "$d/ios100" "$PWD/Engine/model.tsv" "$d/initial" --record-highlight > "$d/initial.100"
+python3 Benchmarks/Human/initial_contacts.py "$d/contextual.100" "$d/initial.100" > "$d/merged.100"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/contextual.100" "$d/merged.100"
+```
 
 ## Fresh-process prediction startup
 

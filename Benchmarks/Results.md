@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 100 · Protecting uncommon neighbors
+
+[Paired editor replays](Human/README.md#protecting-uncommon-neighbors) against d127e87. When a tap near the edge of G spells “gearless”, Space used to change it to “fearless”. The alternative now stays in the middle without a highlight. A compact table of 1,053 directed pairs covers 1,026 spellings. It adds 31,981 bytes to the bundled context file, including the [SCOWL notice](../Training/SCOWL-Copyright.txt). It can veto an existing repair. Strong context can preserve that repair, as in “she cardies” → “she carries”. Selecting an alternative twice can teach it, and Delete can reverse that preference.
+
+| Outcome | Build 99 | Build 100 |
+|---|---:|---:|
+| False changes on 734 valid words with one tap near a boundary | 271 | 223 |
+| False changes on 1,408 valid words at key centers | 31 | 29 |
+| Correct repairs on 17,251 recorded typos | 3,718 | 3,718 |
+| Wrong replacements on those typos | 112 | 112 |
+| False changes on 399,712 recorded valid words | 0 | 0 |
+| Correct repairs on 20,000 simulated neighboring slips | 8,558 | 8,558 |
+| Correct repairs on 8,000 additional slips drawn after tuning | 3,197 | 3,197 |
+
+The 734 entries are a deliberately difficult subset of the 1,408 dictionary controls. They include historical spellings. Both builds used the same coordinates. The 48 saved words are a 17.7% relative drop in false changes on this subset. The [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) replay uses simulated key centers and includes examples used during development. Three correct highlights disappeared across the two mobile groups, but the answers stayed in the center. The two groups of simulated slips had 42 and 25 wrong replacements respectively, with no changes to any of their 28,000 paired clean controls. Results on the 8,000 omissions also held at 1,488 correct and 73 wrong.
+
+A separate screen selected 132 rows from 64,000 simulated slips and their paired controls by matching the typed spelling against the new table. All 16 clean inputs survived. Among the 116 slips, correct repairs fell from 14 to 6, with no wrong replacements. An earlier version without the context check kept only 4. The eight remaining misses, including “roding” → “riding”, still offered the intended word in the middle. These trials informed tuning. This screen measures the tradeoff on affected words, not an everyday error rate.
+
+An installed test exposed a sensitivity to the first contact. Its old 44 pt pitch placed the O tap about 2.45 pt to the right of center. The host showed “as orobably” before Space and “as probably” after it. The recorded target was “as probable”. The centered test now uses the measured 43.3 pt pitch. The production touch score still has this ambiguity.
+
+In a separate Build 100 diagnostic, moving the first contact 7% toward the center suggestion on 371 contextual queries gave 36 additional correct repairs when weighted by occurrence. The “as orobably” error appeared, and a wrong change from “yround” to “round” disappeared. The total remained 69 wrong contextual changes. This artificial displacement favors the suggestion by construction. It tests sensitivity, not the expected gain from changing a threshold.
+
+In the final simulator comparison after UI testing, ten fresh processes per editor reached first suggestions in a median 160.02 ms and 157.87 ms respectively. Median peak process memory was 70.08 and 69.80 MiB. Four alternating 3,722-input runs per editor gave median Space times of 0.346 and 0.361 ms, p95 of 0.710 and 0.766 ms and p99 of 1.086 and 1.148 ms. Host load varied sharply. Earlier batches included concurrent compilation and ranged from 56 to 124 ms for first suggestions in Build 100. The editor timing excludes rendering and extension presentation. These measurements do not establish a startup improvement or predict phone latency.
+
+Both Release builds, the local iPhone signature check, and the Swift regression suite passed. The installed simulator keyboard passed `testSingleKeySubstitutions`, `testTypedRepairs` and `testValidNeighbor` on a fresh clone with the corrected pitch. The last test tapped 20 pt to the left of G, confirmed “gearless” survived Space, selected “fearless” in the middle and used Delete to restore “gearless”.
+
 ## Build 99 · Single neighboring substitutions
 
 [Paired editor replays](Human/README.md#single-neighboring-substitutions) against 20d26f9. Space can now apply a highlighted correction such as “pribably” → “probably” or “securitt” → “security” even if the input contains familiar four-letter sequences. A first-letter repair requires an unusual beginning. Last-letter repairs exclude changes to or from a final “s”. An isolated tap moving toward a neighboring key can support a weaker spelling match. This uses the personalized centers for that contact. The new cases still require agreement from iOS and check competing words up to two typing errors away.

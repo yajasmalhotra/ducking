@@ -7,11 +7,52 @@ import json
 import math
 from pathlib import Path
 import re
+import tarfile
 
 from lexicon import ENGINE, SOURCE
 
 
-def compile_spelling(source):
+SCOWL = "https://deb.debian.org/debian/pool/main/s/scowl/scowl_2020.12.07.orig.tar.gz"
+
+
+def neighboring_forms(archive, ranked):
+    """Only keep collisions with the direct tap scorer, never new predictions."""
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc":
+        raise ValueError("Expected the pinned archive from " + SCOWL)
+    books = set(ranked)
+    spoken = [w for w in (ENGINE/"recognized.txt").read_text().splitlines() if not w.startswith("#")]
+    direct = {row.split("\t")[0] for row in (ENGINE/"model.tsv").read_text().splitlines()
+              if row.count("\t") == 1}
+    known = direct.union(spoken, (ENGINE/"terms.txt").read_text().lower().split(),
+                         (ENGINE/"lexicon.txt").read_text().split())
+    # A frequent conversational or printed word still wins against
+    # an obscure spelling. Require two sources for the broadest tier.
+    targets = direct.difference(spoken[:2048], ranked[:2048])
+    centers = {c: (x + (10-len(row))/2, y) for y, row in enumerate(("qwertyuiop", "asdfghjkl", "zxcvbnm"))
+               for x, c in enumerate(row)}
+    nearby = {c: [k for k, (u, v) in centers.items() if c != k and (x-u)**2 + (y-v)**2 < 1.44]
+              for c, (x, y) in centers.items()}
+    result = set()
+    with tarfile.open(archive, "r:gz") as source:
+        for member in source:
+            match = re.fullmatch(r"scowl-2020[.]12[.]07/final/(?:english|american|british|canadian|australian)-words[.]([0-9]+)", member.name)
+            if not match or not member.isfile() or int(match[1]) > 80:
+                continue
+            for word in source.extractfile(member).read().decode("latin1").splitlines():
+                if word in known or not re.fullmatch("[a-z]{6,14}", word):
+                    continue
+                if int(match[1]) > 70 and word not in books:
+                    continue
+                for i, c in enumerate(word):
+                    for letter in nearby[c]:
+                        other = word[:i]+letter+word[i+1:]
+                        if other in targets:
+                            result.add(word + " " + other)
+        notice = source.extractfile("scowl-2020.12.07/Copyright").read().decode("ascii")
+    return {"neighboringForms": sorted(result), "scowlNotice": notice}
+
+
+def compile_spelling(source, archive):
     data = source.read_bytes()
     if hashlib.sha256(data).hexdigest() != "b206f6daf6c60aa163800d6cd92b9ca0d0c891e4500c8e6a3e30df5a079bcb19":
         raise ValueError("Expected " + SOURCE.replace("_100000.", "_1000000."))
@@ -41,14 +82,16 @@ def compile_spelling(source):
             code = (code % 27**3)*27 + digit
             if i >= 2:
                 windows[code//8] |= 1 << (code%8)
-    return {"short": b64encode(short).decode(), "windows": b64encode(windows).decode(), "extra": extra}
+    return {"short": b64encode(short).decode(), "windows": b64encode(windows).decode(), "extra": extra,
+            **neighboring_forms(archive, ranked)}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
+    parser.add_argument("--scowl", type=Path, required=True, help=SCOWL)
     parser.add_argument("--output", type=Path, default=ENGINE/"context.txt")
     args = parser.parse_args()
     model = json.loads((ENGINE/"context.txt").read_text())
-    model["spelling"] = compile_spelling(args.source)
+    model["spelling"] = compile_spelling(args.source, args.scowl)
     args.output.write_text(json.dumps(model, separators=(",", ":"))+"\n")
