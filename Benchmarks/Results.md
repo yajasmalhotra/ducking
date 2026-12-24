@@ -1,5 +1,15 @@
 # Ducking keyboard benchmarks
 
+## Build 92 · Key preview animation
+
+The [installed keyboard and burst tests](Human/README.md#key-previews) cover tap feedback, held alternatives, rapid rollover and cancellation. Build 91 removed its preview after a 62 ms pause. Build 92 displays the letter immediately, lifts it from the key over 65 ms and fades it out over 55 ms after 25 ms of release time. Reduce Motion skips the lift. A new press replaces the old preview immediately, including two consecutive presses of the same key. Each release can dismiss only its own preview.
+
+In a light-mode simulator recording of two G presses, a 4 × 3 point sample at (220, 682) went from luma 235 directly to 207 on both releases in Build 91. In the new preview it went through 221 and 212 on one release and 217 and 209 on the other. These are observations from a variable-rate screen recording on a 440 × 956 point iPhone simulator. They verify intermediate displayed states and do not establish physical latency or frame rate.
+
+The installed extension passed the edge and accent sequence in light and dark appearance, including a larger text setting. The final dark-mode Release also passed inserting a swipe between words and typed corrections with undo. Both Release builds, the iPhone signature verification and the full regression suite passed.
+
+The standalone SwiftUI fixture passed all 33 burst taps in order, including repeated presses and same-update releases. Swipe dismissal, interrupted accent selection and preview disabling also passed. The final checks used a 440 point iPhone simulator and a 756 point iPad mini simulator. The tablet fixture forced the Reduce Motion path for the preview. These synthetic calls bypass UIKit touch delivery.
+
 ## Build 91 · Keyboard presentation and reopening
 
 [Editor and installed host measurements](Human/README.md#keyboard-reappearance) on an iOS 27.3 simulator. The extension now builds one board with the actual keyboard controls and pins its height independently of the system's temporary container sizes. In a diagnostic build the 440 point wide board stayed 272 points tall as UIKit supplied container heights of 956, 224 and 272 points. The bottom edge follows the container. Temporary layout logging was removed before the Release comparison.

@@ -2208,3 +2208,24 @@ python3 Benchmarks/Human/presentation.py --height 347 --height 364 "$d"/open.[23
 ```
 
 An invisible marker follows UIKit's keyboard layout guide in the host. Each launch requests focus, hides the keyboard and reopens it twice. Only timing and height values are recorded. Analyze the first launch after installing separately because the system footer height can differ. Choose the expected settled height for the test device. The example uses a 440 by 956 point simulator that reported either a 75 or 92 point footer plus 272 points of extension content. Check the reported sequence against the footer on each run. The analyzer reports time to the final target notification, time until the marker first gets within a point of its final height and the largest rise between consecutive display-link samples. Missed display-link callbacks can inflate the last number. The marker measures host movement and cannot reveal keycap geometry or measure a physical device's frame rate.
+
+## Key previews
+
+Run `testKeyPreviews` in KeyboardUITests with Ducking selected on a disposable 440 × 956 point simulator. The installed extension handles Q, P, G twice, B, a held E with a slide to É and an immediate return to P. Use a screen recording to check the bubble shape, lift and fade. XCTest checks the committed characters. The ordinary XCTest pause between actions is too long to exercise overlapping preview releases.
+
+For short intervals, use the standalone SwiftUI fixture on a disposable Apple Silicon simulator. It mounts the shared board with a synthetic document, no language model, and no saved settings. The script adds a timing driver and an optional Reduce Motion override to a temporary source copy. These are excluded from production targets.
+
+```sh
+probe=$(bash Benchmarks/Human/build-preview-probe.sh)
+app=local.ducking.PreviewProbe
+xcrun simctl install "$id" "$probe"
+result="$(xcrun simctl get_app_container "$id" "$app" data)/Library/Caches/preview.txt"
+for mode in --normal --reduce; do
+    xcrun simctl launch --terminate-running-process "$id" "$app" "$mode"
+    sleep 9
+    mv "$result" "$d/preview.$mode"
+    grep -qx PASS "$d/preview.$mode" || exit 1
+done
+```
+
+Each run presses the left, right and middle of the top row, then sends three bursts of eleven taps including a repeated key. Requested down and up intervals are 35/38, 20/28 and 0/32 ms. The last case begins and ends each press in a single update. The driver checks the identity of each pressed preview, eventual dismissal, cancellation on swipe or interrupted accent selection, the disabled setting and the entire inserted string. It invokes the same board handlers as the contact surface. It cannot simulate UIKit touch delivery, guarantee scheduling intervals or measure device frame rate.

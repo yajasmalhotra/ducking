@@ -98,6 +98,26 @@ final class KeyboardUITests: XCTestCase {
         return (app,enter,tap)
     }
 
+    // A repeatable screen recording for the outer columns, a middle key,
+    // re-pressing a key and sliding from a held key into the accent strip.
+    func testKeyPreviews() throws {
+        let (app,_,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        func point(_ x:Double,_ y:Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956))
+        }
+        for (x,y) in [(24.0,684.0),(416,684),(220,740),(220,740),(263,797)] {
+            point(x,y).press(forDuration:0.20)
+        }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"qpggb")
+        app.buttons["Clear"].tap()
+        point(111,684).press(forDuration:0.56,thenDragTo:point(155,684),
+                             withVelocity:XCUIGestureVelocity(rawValue:330),thenHoldForDuration:0.15)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"é")
+        point(416,684).tap()
+        XCTAssertEqual((field.value as? String)?.lowercased(),"ép")
+    }
+
     func testAdaptiveBoundary() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

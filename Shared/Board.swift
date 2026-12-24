@@ -70,6 +70,71 @@ private struct HeaderIcon: View {
     }
 }
 
+// A single silhouette keeps the shoulders smooth even when the enlarged
+// cap is pushed inward at Q or P. The foot stays on the key underneath.
+private struct PreviewOutline: Shape {
+    let cap, left, keyWidth: CGFloat
+
+    func path(in rect:CGRect) -> Path {
+        let w = rect.width, bottom = rect.height
+        let right = left+keyWidth
+        let radius = min(13,w/3,cap/3)
+        let foot = min(7.5,keyWidth/2)
+        var p = Path()
+        p.move(to:CGPoint(x:0,y:radius))
+        p.addCurve(to:CGPoint(x:radius,y:0),control1:CGPoint(x:0,y:radius*0.3),
+                   control2:CGPoint(x:radius*0.3,y:0))
+        p.addLine(to:CGPoint(x:w-radius,y:0))
+        p.addCurve(to:CGPoint(x:w,y:radius),control1:CGPoint(x:w-radius*0.3,y:0),
+                   control2:CGPoint(x:w,y:radius*0.3))
+        p.addLine(to:CGPoint(x:w,y:cap-12))
+        p.addCurve(to:CGPoint(x:right,y:cap+10),control1:CGPoint(x:w,y:cap+2),
+                   control2:CGPoint(x:right,y:cap-3))
+        p.addLine(to:CGPoint(x:right,y:bottom-foot))
+        p.addQuadCurve(to:CGPoint(x:right-foot,y:bottom),control:CGPoint(x:right,y:bottom))
+        p.addLine(to:CGPoint(x:left+foot,y:bottom))
+        p.addQuadCurve(to:CGPoint(x:left,y:bottom-foot),control:CGPoint(x:left,y:bottom))
+        p.addLine(to:CGPoint(x:left,y:cap+10))
+        p.addCurve(to:CGPoint(x:0,y:cap-12),control1:CGPoint(x:left,y:cap-3),
+                   control2:CGPoint(x:0,y:cap+2))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct KeyPreview: View {
+    let label:String
+    let cap, left, keyWidth:CGFloat
+    let fill:Color
+    let released, reduceMotion:Bool
+    let finished:() -> Void
+    @State private var raised = false
+    @State private var visible = true
+
+    var body: some View {
+        PreviewOutline(cap:cap,left:left,keyWidth:keyWidth)
+            .fill(fill)
+            .shadow(color:.black.opacity(0.22),radius:3,y:1)
+            .overlay(alignment:.top) {
+                Text(label).font(.system(size:33)).lineLimit(1).minimumScaleFactor(0.65)
+                    .frame(height:cap)
+            }
+            .scaleEffect(y:raised || reduceMotion ? 1 : 0.91,anchor:.bottom)
+            .opacity(visible ? 1 : 0)
+            .onAppear {
+                if !reduceMotion { withAnimation(.easeOut(duration:0.065)) { raised = true } }
+            }
+            .onChange(of:released,initial:true) { _,up in
+                guard up else { return }
+                // Fast rollover can begin and end in a single SwiftUI pass.
+                // Preserve a legible first frame even in that case.
+                withAnimation(.easeOut(duration:0.055).delay(0.025),completionCriteria:.removed) {
+                    visible = false
+                } completion: { finished() }
+            }
+    }
+}
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
@@ -107,7 +172,6 @@ struct Board: View {
     private let outerInset = TapGrid.outerInset
     private let topSlop = 4.0
     @State private var holding: Task<Void,Never>?
-    @State private var fading: Task<Void,Never>?
     @State private var bubble: Bubble?
     @State private var choices = [String]()
     @State private var choice = 0
@@ -119,8 +183,10 @@ struct Board: View {
     @State private var spaceDown = false
     @GestureState private var deleteDown = false
     private struct Bubble {
+        let id = DispatchTime.now().uptimeNanoseconds
         let label: String
         let center: CGPoint
+        var released = false
     }
     private var calibrating: Bool { calibrationTap != nil }
     private var dark: Bool { scheme == .dark }
@@ -190,7 +256,10 @@ struct Board: View {
         if trail.isEmpty && gridControl == nil {
             let hit = tapGrid(w,h).resolve(Point(start.x/w,start.y/h))
             if hit == .ignored { return }
-            if hit == .delete || hit == .shift { gridControl = hit }
+            if hit == .delete || hit == .shift {
+                bubble = nil
+                gridControl = hit
+            }
         }
         if gridControl == .delete && !calibrating && !trackpad {
             deleteChanged(start.x - (path.last?.x ?? start.x))
@@ -202,16 +271,16 @@ struct Board: View {
         guard let start = path.first, let end = path.last else {
             holding?.cancel()
             trail = []
-            choices = []
-            fading?.cancel()
-            fading = Task { @MainActor in
-                try? await Task.sleep(for:.milliseconds(62))
-                if !Task.isCancelled { bubble = nil }
+            if choices.isEmpty && typing.preferences.previews && !trackpad {
+                bubble?.released = true
+            } else {
+                // Cancelling an accent menu must not flash the original key.
+                bubble = nil
             }
+            choices = []
             return
         }
         if trail.isEmpty {
-            fading?.cancel()
             let grid = tapGrid(w,h)
             let point = Point(start.x/w,start.y/h)
             guard case .key(let literal) = grid.resolve(point) else { return }
@@ -276,14 +345,21 @@ struct Board: View {
                  .shadow(color:.black.opacity(0.24),radius:4,y:2)
                  .position(x:min(10*w-width/2,max(width/2,x)),y:y)
             } else if typing.preferences.previews {
-                let width = min(62,w*1.6)
-                ZStack {
-                    RoundedRectangle(cornerRadius:9).fill(key)
-                        .frame(width:w-5,height:h+8).position(x:center.x,y:center.y-7)
-                    Text(bubble.label).font(.system(size:33)).frame(width:width,height:height)
-                        .background(key,in:RoundedRectangle(cornerRadius:12))
-                        .position(x:min(10*w-width/2,max(width/2,center.x)),y:y)
-                }.compositingGroup().shadow(color:.black.opacity(0.22),radius:3,y:1)
+                // Keep a shoulder on wider tablet and landscape keys as well.
+                let width = min(w*1.6,max(62,w+14))
+                let x = min(10*w-width/2-2,max(width/2+2,center.x))
+                let stem = h-6-(portraitExtension ? 7 : TapGrid.vertical)
+                KeyPreview(label:bubble.label,cap:height,
+                           left:(width-w)/2+center.x-x+TapGrid.horizontal,
+                           keyWidth:w-2*TapGrid.horizontal,fill:key,
+                           released:bubble.released,reduceMotion:reduceMotion) {
+                    if self.bubble?.id == bubble.id { self.bubble = nil }
+                }
+                .frame(width:width,height:height+stem)
+                .position(x:x,y:y+stem/2)
+                // A repeated letter is a fresh touch too. Never interpolate
+                // positions or let a previous release hide the new preview.
+                .id(bubble.id)
             }
         }
     }
@@ -354,7 +430,7 @@ struct Board: View {
                 ForEach(row.indices,id:\.self) { x in
                     let s = String(row[x])
                     let pressed = pressedKey == s
-                    let highlighted = target == row[x] || (pressed && bubble == nil)
+                    let highlighted = target == row[x] || (pressed && (bubble == nil || !typing.preferences.previews))
                     tile(trackpad ? "" : (typing.shift ? s.uppercased() : s),fill:highlighted ? accent : key)
                         .foregroundStyle(highlighted ? colors.actionText : ink)
                         .frame(width:w,height:h)
@@ -897,7 +973,6 @@ struct Board: View {
         gridControl = nil
         stopSpace()
         holding?.cancel()
-        fading?.cancel()
         bubble = nil
         trail = []
         choices = []
