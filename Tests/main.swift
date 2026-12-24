@@ -178,6 +178,21 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    _ = typeLine("did",prefix:"The ")
+    expect(typing.displayedOptions.prefix(2).elementsEqual(["did","didn't"]) &&
+           typing.highlightedOption == "didn't","finish The did with didn't: "+String(describing:typing.displayedOptions))
+    typing.choose("didn't")
+    expect(text == "The didn't ","select complete contraction")
+    for stem in ["didn","isn","weren","doesn","wasn","wouldn","couldn","shouldn","aren","hasn","hadn","mustn","needn","mightn","oughtn"] {
+        _ = typeLine(String(stem.dropLast()),prefix:"they ")
+        expect(!typing.displayedOptions.contains(stem),"no clipped completion "+stem)
+        typing.tap("n")
+        expect(typing.highlightedOption == stem+"'t" && typing.literal == stem,"keep literal and offer contraction "+stem)
+    }
+    expect(typeLine("did ") == "did ","keep did intact")
+    expect(typeLine("haven ") == "haven " && typeLine("Don ") == "Don ","keep standalone words")
+}
+do {
     let vocabulary = SystemVocabulary([("omw","On my way!"),("idk","I don’t know"),("ig","Instagram"),
         ("@@","address@example.org"),("brb2","Back in two"),("iphone","iPhone"),("Wrold","Wrold"),
         ("","Freind"),("WIP","Work in progress"),("dup","One"),("dup","Two"),("mult","Two\nlines")])

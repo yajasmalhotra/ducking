@@ -307,6 +307,7 @@ final class Predictor {
     private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
     private static let keys = alphabet.map { Layout.centers[$0]! }
     private func index(_ text: String, prior: Double) {
+        guard !Self.clippedNegatives.contains(text) else { return }
         guard let a = text.utf8.first, let b = text.utf8.last,
               (97...122).contains(a), (97...122).contains(b), text.utf8.count > 1 else { return }
         let bucket = Int(a-97)*26+Int(b-97)
@@ -3154,9 +3155,14 @@ final class Predictor {
     }
 
     // Subtitle lists include tokenization fragments of contractions.
-    private static let fragments:Set<String> = [
-        "don","didn","isn","ain","weren","doesn","wasn","wouldn","couldn","shouldn","aren","hasn","hadn","haven"
+    // Tokenizers split didn't into didn + t. Keep these out of the
+    // keyboard's candidate indexes without shifting corpus frequency ranks.
+    // Don and haven also have independent meanings.
+    private static let clippedNegatives:Set<String> = [
+        "didn","isn","weren","doesn","wasn","wouldn","couldn","shouldn","aren","hasn","hadn",
+        "mustn","needn","mightn","oughtn"
     ]
+    private static let fragments = clippedNegatives.union(["don","haven","ain"])
 
     private static let conditionalCues:Set<String> = [
         "what","only","even","as","but","wonder","wondering","know","see","ask","asked",
@@ -3629,6 +3635,7 @@ final class Predictor {
         let specific = chat.count <= 6 && (language.candidates[prev] == nil || (spoken[prev] ?? 0) < 1.3)
         var best = [(text:String,score:Double)]()
         func offer(_ word:String,prior:Double) {
+            guard !Self.clippedNegatives.contains(word) else { return }
             let lift = hidden.map { language.lift(word,after:$0) } ?? 0
             let cue = chat[word] ?? 0
             let evidence = specific && cue > 0 ? max(0,lift) + 6.7*cue : lift + 3.1*cue
@@ -3889,6 +3896,7 @@ final class Predictor {
         // from a model that only knows the most frequent endings.
         let influence = count < 3 ? 1.0 : 0.45
         func offer(_ word:String,_ prior:Double,_ cue:Double,_ penalty:Double) {
+            guard !Self.clippedNegatives.contains(word) else { return }
             let lift = state.map { language.lift(word,after:$0) } ?? 0
             let evidence = specific && cue > 0 ? max(0,lift) + 6.7*cue : influence*lift + 3.1*cue
             let score = 0.72*prior + 0.25*(pairs?[word] ?? 0) + evidence - penalty
@@ -3975,6 +3983,7 @@ final class Predictor {
         let s = input.lowercased(), chars = Array(s)
         guard chars.count <= 24 else { return [] }
         if Self.protectedCase(input) { return [input] }
+        if Self.clippedNegatives.contains(s) { return [s+"'t"] }
         let exact = recognizes(s)
         let shortcut = Self.shorthand.contains(s)
         let term = known.contains(s) ? nil : terms[s]
@@ -4014,6 +4023,12 @@ final class Predictor {
         }
         if let canonical = terms[s], canonical != input, !suggestions.contains(canonical) {
             suggestions.insert(canonical,at:min(1,suggestions.count))
+        }
+        // A frequent auxiliary can also prefix a rare name (did → Didi).
+        // Prefer its full negative when both are already candidates.
+        if exact, Self.clippedNegatives.contains(s+"n"), let i = suggestions.firstIndex(of:s+"n't"), i >= 1 {
+            suggestions.swapAt(1,i)
+            return Array(suggestions.prefix(3))
         }
         let shown = Array(suggestions.prefix(3))
         guard let language else { return shown }
@@ -4148,13 +4163,14 @@ extension Predictor {
     }
     func isTerm(_ s:String) -> Bool { terms[s] != nil }
     func habitVocabulary() -> Set<String> {
-        known.union(recognized.keys).union(terms.keys)
+        known.union(recognized.keys).union(terms.keys).subtracting(Self.clippedNegatives)
     }
     func spelling(_ word:String) -> String {
         known.contains(word) || Self.shorthand.contains(word) ? word : terms[word] ?? word
     }
     func recognizes(_ s: String) -> Bool {
         let w = s.lowercased()
+        if Self.clippedNegatives.contains(w) { return false }
         if w.count >= 5, w.hasSuffix("in"), recognized[w+"g"] != nil || known.contains(w+"g") { return true }
         return known.contains(w) || recognized[w] != nil || terms[w] != nil
     }
@@ -4289,6 +4305,7 @@ extension Predictor {
         let s = input.lowercased(), chars = Array(s)
         guard (3...22).contains(chars.count), !Self.protectedCase(input), !recognizes(s),
               chars.allSatisfy({ Layout.centers[$0] != nil }) else { return nil }
+        if Self.clippedNegatives.contains(s) { return nil }
         // Repeated letters can be expressive ("noooo", "heyyy").
         for i in 2..<chars.count {
             if chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
