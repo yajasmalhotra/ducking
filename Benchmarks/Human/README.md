@@ -2362,6 +2362,34 @@ for f in timing borders; do
 done
 ```
 
+## Spelling search performance
+
+Use the same simulator and input files as [adaptive duplicate contacts](#adaptive-duplicate-contacts). Compare 0d73f4b with the current editor. Keep the same Swift driver for both, using `--record-taps` on the nine contact sets and `--record-highlight` on mobile and start. Add `--sentence` for start. Compare entire output files with `cmp`. Repeat the alternating letter and Space measurements with Xcode builds and other replays finished.
+
+The direct search benchmark uses the 1,693 reassigned contacts in `borders`. Every query uses the original keys and excludes the intended word so the search checks for other plausible readings. It exercises both a single edit with any substitution and two edits with the stricter substitution rule. It measures process CPU time after model loading and input parsing. This is a workload for comparing search costs. It runs both searches on every input regardless of which one the editor would use. Concatenating the driver to a temporary copy gives it file-local access to the search without changing the production API.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 VECLIB_MAXIMUM_THREADS=1
+git show 0d73f4b:Engine/Predictor.swift > "$d/old.swift"
+for tag in 102 103; do
+    src=Engine/Predictor.swift
+    if test "$tag" = 102; then src="$d/old.swift"; fi
+    cat "$src" Benchmarks/Human/Rivals.swift > "$d/Predictor$tag.swift"
+    swiftc -O -j 2 Engine/Personal.swift Engine/Phrase.swift Engine/Review.swift "$d/Predictor$tag.swift" Benchmarks/ThumbReplay.swift -o "$d/search$tag"
+done
+for tag in 102 103 103 102 103 102 102 103; do
+    echo "$tag"
+    "$d/search$tag" < "$d/borders" > "$d/answers$tag"
+    if test -e "$d/answers103"; then cmp "$d/answers102" "$d/answers103" || exit 1; fi
+done
+for tag in 102 103; do
+    "$d/search$tag" --swipes > "$d/swipes$tag"
+done
+cmp "$d/swipes102" "$d/swipes103"
+```
+
+Each search output line has one bit per query. Compare the median CPU microseconds across four runs per build and edit budget. The swipe replay uses 32 variations of each phrase in `ThumbReplay.phrases`, propagating the previous prediction. Each output row preserves the ordered alternatives or a blank for no suggestions. Run `bash test.sh` for the independent geometry and weight checks and the full comparison on candidates skipped during the regression suite.
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

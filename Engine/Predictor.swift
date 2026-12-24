@@ -289,20 +289,32 @@ final class Predictor {
         tram fare flight curb route trip ride lane park bike tire yoga lift hike
         """.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
 
+    private enum SwipeBonus: UInt8 {
+        case none = 0, term = 15, shorthand = 23, common = 24, personal = 32
+        var value:Double { Double(rawValue) / 100 }
+    }
+
     // Keyed by first and last letter. Extra entries stay out of tap autocorrection.
     private struct Stroke {
         let text: String
         let prior: Double
-        let bonus: Double
         let span: Float
-        let left, right, top, bottom: UInt8
-        init(text:String,prior:Double,bonus:Double) {
+        let parity: UInt32
+        // Store the two row indices together and the five swipe weights
+        // in hundredths so the spelling filter fits the same 40 bytes.
+        let left, right, rows: UInt8
+        let bonus: SwipeBonus
+        var top: UInt8 { rows >> 4 }
+        var bottom: UInt8 { rows & 15 }
+        init(text:String,prior:Double,bonus:SwipeBonus) {
             self.text = text
             self.prior = prior
             self.bonus = bonus
+            var bits:UInt32 = 0
             var last:Point?, length = 0.0
             var x0 = 19.0, x1 = 0.0, y0 = 2.0, y1 = 0.0
             for byte in text.utf8 where (97...122).contains(byte) {
+                bits ^= 1 << (byte-97)
                 let here = Predictor.keys[Int(byte-97)]
                 if let last { length += here.distance(last) }
                 x0 = min(x0,2*here.x)
@@ -314,8 +326,8 @@ final class Predictor {
             span = Float(length)
             left = UInt8(x0)
             right = UInt8(x1)
-            top = UInt8(y0)
-            bottom = UInt8(y1)
+            rows = (UInt8(y0) << 4) | UInt8(y1)
+            parity = bits
         }
     }
     // Reference the swipe vocabulary without duplicating its strings or
@@ -379,13 +391,13 @@ final class Predictor {
             personal[text] = word
             let bucket = Int(a-97)*26+Int(b-97)
             if !strokes[bucket].contains(where:{ $0.text == text }) {
-                extra[bucket,default:[]].append(Stroke(text:text,prior:8,bonus:0.32))
+                extra[bucket,default:[]].append(Stroke(text:text,prior:8,bonus:.personal))
             }
         }
     }
     private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
     private static let keys = alphabet.map { Layout.centers[$0]! }
-    private func index(_ text:String, prior:Double, rank:UInt16?, bonus:Double) {
+    private func index(_ text:String, prior:Double, rank:UInt16?, bonus:SwipeBonus) {
         guard !Self.clippedNegatives.contains(text) else { return }
         guard let a = text.utf8.first, let b = text.utf8.last,
               (97...122).contains(a), (97...122).contains(b), text.utf8.count > 1 else { return }
@@ -663,13 +675,13 @@ final class Predictor {
         for w in remaining {
             let frequent = common.contains(w)
             guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && frequent) else { continue }
-            index(w,prior:adjusted(w,frequent ? log(12.0) : -3),rank:recognized[w],bonus:frequent ? Self.commonBonus : 0)
+            index(w,prior:adjusted(w,frequent ? log(12.0) : -3),rank:recognized[w],bonus:frequent ? .common : .none)
         }
         baseCounts = strokes.map(\.count)
         for text in supplement {
             guard !known.contains(text), recognized[text] == nil, terms[text] == nil,
                   !Self.everyday.contains(text) else { continue }
-            index(text,prior:-3,rank:nil,bonus:common.contains(text) ? Self.commonBonus : 0)
+            index(text,prior:-3,rank:nil,bonus:common.contains(text) ? .common : .none)
         }
     }
     static func sample(_ points: [Point]) -> [Point] {
@@ -1013,19 +1025,18 @@ final class Predictor {
 
     // A zero bonus marks a full-vocabulary entry. Short technical terms
     // compete only when common in conversation or personally learned.
-    private static let commonBonus = 0.24
-    private func everydayBonus(_ word:String) -> Double {
-        if personal[word] != nil { return 0.32 }
-        if Self.shorthand.contains(word) { return 0.23 }
-        if common.contains(word) { return Self.commonBonus }
+    private func everydayBonus(_ word:String) -> SwipeBonus {
+        if personal[word] != nil { return .personal }
+        if Self.shorthand.contains(word) { return .shorthand }
+        if common.contains(word) { return .common }
         if word.utf8.count >= 4, !Self.specialistTerms.contains(word), let term = terms[word] {
             // Unfamiliar acronyms make poor suggestions for short paths.
             // A lowercase vendor prefix (e.g. vLLM) still precedes an
             // initialism. Keep plural forms such as APIs available.
-            if word.utf8.count == 4 && term.dropFirst().allSatisfy({ $0.isUppercase }) { return 0 }
-            return 0.15
+            if word.utf8.count == 4 && term.dropFirst().allSatisfy({ $0.isUppercase }) { return .none }
+            return .term
         }
-        return 0
+        return .none
     }
 
     // Back off from two words of conversational context to one. A row's
@@ -1368,7 +1379,7 @@ final class Predictor {
             let count = baseOnly ? baseCounts[bucket] : candidates.count
             let familiar = habits?.mayContain(bucket:bucket) == true
             for stroke in candidates.prefix(count) {
-                let restricted = preferCommon && stroke.bonus == 0 && (personal.isEmpty || personal[stroke.text] == nil)
+                let restricted = preferCommon && stroke.bonus == .none && (personal.isEmpty || personal[stroke.text] == nil)
                 // Long paths with multiple turns can identify specialist
                 // words. A less common short word needs a strong phrase cue
                 // as well as close endpoints, as in “morning dew”.
@@ -1389,7 +1400,7 @@ final class Predictor {
                     if Double(stroke.span)+3 < length || Double(stroke.span) > length*2.6+4 { continue }
                 }
                 let language = stroke.prior*0.055 + (restricted ? 0 : (context?[stroke.text] ?? 0)*0.14*pairWeight)
-                let bias = endpoints + 0.035*Double(letters) - language - (preferCommon ? stroke.bonus : 0)
+                let bias = endpoints + 0.035*Double(letters) - language - (preferCommon ? stroke.bonus.value : 0)
                 var limit = best.count < shortlist ? Double.infinity : best[shortlist-1].score-bias
                 let shapeLimit = (letters >= 7 ? 2.2 : 1.65)+2.6*detail
                 let recoveryLimit = 2.65+2.5*detail
@@ -1473,7 +1484,7 @@ final class Predictor {
             let informal = Self.shorthand.contains(best[i].text) ? 0.07 : 0
             let word = best[i].text
             if personal[word] != nil { personalMatches.insert(i) }
-            let everyday = preferCommon ? everydayBonus(word) * min(1,fit*2) * (1-0.75*short) : 0
+            let everyday = preferCommon ? everydayBonus(word).value * min(1,fit*2) * (1-0.75*short) : 0
             var cost = (0.22+short*0.15)*best[i].score + fit
             // Repeated letters share the same path ("bf" and "bff").
             if preferCommon, let start = keys.first, let end = keys.last,
@@ -1740,7 +1751,7 @@ final class Predictor {
                         let keys = Layout.path(word)
                         Self.endpoints(&values,keys:keys,points:points)
                         values += [min(5,hit.score-floor),min(120,Double(points.count)),
-                                   everydayBonus(word),Double(keys.count)/length]
+                                   everydayBonus(word).value,Double(keys.count)/length]
                         TimingRanker.append(&values,points:points,keys:keys)
                         return values
                     }
@@ -2043,7 +2054,7 @@ final class Predictor {
                     let joint = JointRanker.score(x)
                     Self.endpoints(&x,keys:keys,points:points)
                     x += [min(5,hit.score-lead.score),min(120,Double(points.count)),
-                          everydayBonus(word),Double(keys.count)/length]
+                          everydayBonus(word).value,Double(keys.count)/length]
                     TimingRanker.append(&x,points:points,keys:keys)
                     // Each word contributes 22 values. Reuse the joint and timing
                     // inputs for key proximity, dwell, lift and language evidence.
@@ -2790,7 +2801,7 @@ final class Predictor {
                 guard masks.start & (1 << start) != 0, masks.end & (1 << end) != 0 else { continue }
                 for stroke in strokes[bucket] {
                     let word = stroke.text, count = word.utf8.count
-                    guard (4...16).contains(count), count >= 6 || stroke.bonus > 0,
+                    guard (4...16).contains(count), count >= 6 || stroke.bonus != .none,
                           masks.accepts(word), !top.contains(where:{ $0.text == word }),
                           !Self.shorthand.contains(word), personal[word] == nil, terms[word] == nil,
                           !Self.deliberateOnly.contains(word), !isSpellingFragment(word,of:lead.text),
@@ -5599,6 +5610,24 @@ extension Predictor {
         return preview
     }
 
+    #if DUCKING_TEST_FIXTURES
+    func verifyStrokeStorage() -> Bool {
+        guard MemoryLayout<Stroke>.stride == 40,
+              [SwipeBonus.none, .term, .shorthand, .common, .personal].map({ $0.value })
+                == [0, 0.15, 0.23, 0.24, 0.32] else { return false }
+        for bucket in strokes {
+            for stroke in bucket {
+                let ys = stroke.text.utf8.compactMap { byte -> UInt8? in
+                    guard (97...122).contains(byte) else { return nil }
+                    return UInt8(Self.keys[Int(byte-97)].y-0.5)
+                }
+                guard stroke.top == ys.min(), stroke.bottom == ys.max() else { return false }
+            }
+        }
+        return true
+    }
+    #endif
+
     // Check even uncommon spellings outside the visible suggestions.
     private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int, source:String? = nil,
                                   mode:EditMode = .any) -> Bool {
@@ -5610,10 +5639,25 @@ extension Predictor {
             return text.withUTF8 { Self.nearbyEdits(a,$0,mode:mode,budget:budget) }
         }
         if personal.keys.contains(where:rival) { return true }
+        // A substitution toggles at most two letter parities, an insertion
+        // or deletion one, and a swap none. Ignore punctuation on both sides.
+        // Passing this lower bound still requires the exact edit search.
+        var bits:UInt32 = 0
+        for byte in a where (97...122).contains(byte) { bits ^= 1 << (byte-97) }
+        let limit = 2 * budget
+        func possible(_ stroke:Stroke) -> Bool {
+            guard (bits ^ stroke.parity).nonzeroBitCount <= limit else {
+                #if DUCKING_TEST_FIXTURES
+                precondition(!rival(stroke.text), "Filtered a valid spelling rival")
+                #endif
+                return false
+            }
+            return rival(stroke.text)
+        }
         let row = Int(a[0]-97)*26, col = Int(a[a.count-1]-97)
         for i in 0..<26 {
-            if strokes[row+i].contains(where:{ rival($0.text) }) { return true }
-            if i*26 != row && strokes[i*26+col].contains(where:{ rival($0.text) }) { return true }
+            if strokes[row+i].contains(where:possible) { return true }
+            if i*26 != row && strokes[i*26+col].contains(where:possible) { return true }
         }
         if budget == 1 { return false }
         // Changing both ends spends one edit on each. Only the prefixes
@@ -5622,7 +5666,7 @@ extension Predictor {
             for item in completionsByStart[key] {
                 let bucket = Int(item.bucket)
                 if bucket/26*26 != row && bucket%26 != col &&
-                    rival(strokes[bucket][Int(item.index)].text) { return true }
+                    possible(strokes[bucket][Int(item.index)]) { return true }
             }
             return false
         }

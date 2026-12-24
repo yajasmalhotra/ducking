@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 103 · Checking possible spellings
+
+[Replay and timing instructions](Human/README.md#spelling-search-performance). Build 102 (0d73f4b) compared a word with thousands of possible rivals, up to three times on a reassigned tap. Build 103 records which letters occur an odd number of times in each dictionary entry. A substitution can change at most two such counts, an insertion or deletion one, and a swap none. If more letters differ than the edit budget permits, the search skips the entry. Other candidates still go through the original comparison. Personal entries retain the full search.
+
+The filter uses four bytes inside the existing 40-byte record. Tests verified its stride, the top and bottom rows of every bundled swipe and all five swipe weights. During the Swift suite, every filtered entry encountered was also checked against the original comparison.
+
+| Direct search on 1,693 inputs per run | Build 102 | Build 103 |
+|---|---:|---:|
+| CPU time for one-edit searches | 657.7 ms | 343.8 ms |
+| CPU time for two-edit searches | 763.3 ms | 283.4 ms |
+
+These are median batch CPU times from four alternating runs per build on macOS. Both builds found rivals for the same 71 inputs with one edit allowed and the same 1,234 with two edits allowed. The search benchmark forces both checks for every input. Most taps need neither.
+
+The iOS simulator replays matched byte for byte across 72,260 simulated contact rows and 20,964 mobile replay rows. These include the displayed spelling for contact trials or the highlight for mobile trials, the middle suggestion, the text after Space and the undo check. All 3,072 simulated swipe lists matched in order on macOS, including empty responses.
+
+| Simulator editor time in ms, median / p95 / p99 | Build 102 | Build 103 |
+|---|---:|---:|
+| Letters on 3,722 centered inputs | 0.063 / 0.131 / 0.198 | 0.063 / 0.131 / 0.197 |
+| Space on centered inputs | 0.139 / 0.279 / 0.479 | 0.139 / 0.269 / 0.388 |
+| Letters on 1,693 inputs with a reassigned boundary tap | 0.064 / 0.192 / 0.464 | 0.065 / 0.169 / 0.352 |
+| Space on the same boundary inputs | 0.187 / 0.322 / 0.369 | 0.189 / 0.330 / 0.379 |
+
+The 99th percentile fell 24% for letters in the boundary group and 19% for Space in the centered group. Boundary Space was slightly slower. Medians changed by less than 0.003 ms. Each figure is the median of four alternating runs after builds and host tests finished. Absolute times varied considerably with machine load, so compare only the paired measurements in this table. Timings exclude rendering and live proxy calls.
+
+Both Release builds, local iPhone signature verification and the full Swift suite passed. The installed simulator extension passed `testAdaptiveDuplicate`, `testExtraContacts`, `testTypedRepairs`, `testKeyPreviews`, `testSuggestionTransitions` and `testSwipeInsertion`. These tests check text and interaction behavior. They do not measure animation frame delivery.
+
 ## Build 102 · Adaptive duplicate contacts
 
 [Paired iOS editor replays](Human/README.md#adaptive-duplicate-contacts) against 1c5eb46. A touch just inside V after “conne” can become an anticipated C. If the next tap lands on C, the user sees “conneccting”. Space can now repair this to “connecting”. Delete restores the spelling the user saw, and pressing Space again keeps it.

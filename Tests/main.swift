@@ -594,6 +594,9 @@ typing.toggleShift(now:2)
 // the full prediction suite. Personal overlays must stay local to the editor.
 let bundled = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
 let expanded = Predictor(base:bundled)
+#if DUCKING_TEST_FIXTURES
+expect(bundled.verifyStrokeStorage(),"compact spelling filter retains swipe geometry, bonuses and stride")
+#endif
 do {
     let first = Predictor(base:bundled)
     first.setPersonal(["Patchpilot","Wouldnt"])
