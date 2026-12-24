@@ -513,6 +513,19 @@ final class Typing: ObservableObject {
         options = model?.suggest(partial,after:cue,phrasePrefix:prefix).map {
             format($0,upper:partial.first?.isUppercase ?? shift)
         } ?? []
+        // Repeated explicit picks can promote a contraction, but never
+        // turn an ambiguous word into an automatic replacement. Respect
+        // contextual vetoes and give Undo priority over an earlier choice.
+        if typed == partial, typed == literalKeys, !typed.isEmpty,
+           let form = model?.contractionOption(typed), let i = options.firstIndex(of:form) {
+            if memory.contains(typed,form) {
+                options.remove(at:i)
+                if options.first != typed { options.insert(typed,at:0) }
+            } else if useHabits, i > 0, memory.contains("accepted:"+typed,form) {
+                options.remove(at:i)
+                options.insert(form,at:0)
+            }
+        }
         // A new word can have no dictionary neighbors at all. Still
         // provide the quoted button so the user can confirm its spelling.
         if options.isEmpty, canConfirmSpelling(partial,in:text) { options = [partial] }
@@ -1317,8 +1330,10 @@ final class Typing: ObservableObject {
             options = []
             return
         }
-        let teachEdit = useHabits && !committed && !skipCorrection && suffix == typed &&
-            typed.count >= 5 && typed == typed.lowercased() && options.contains(word) &&
+        let picked = !committed && !skipCorrection && suffix == typed && options.contains(word)
+        let contraction = picked && typed == literalKeys && model?.contractionOption(typed) == word
+        let teachTypo = useHabits && picked && !contraction &&
+            typed.count >= 5 && typed == typed.lowercased() &&
             !word.lowercased().hasPrefix(typed) && model?.recognizes(typed) == false &&
             model?.tapCandidates(typed,previous:tokens(text).0,taps:taps,profile:profile)
                 .contains(where: { $0.0 == word.lowercased() }) == true
@@ -1328,7 +1343,10 @@ final class Typing: ObservableObject {
         for _ in suffix { erase() }
         lastPath = []
         commit(word,space:addSpace)
-        if teachEdit, snapshot?.hasSuffix(word+(addSpace ? " ":"")) == true,
+        if contraction, snapshot?.hasSuffix(replacing) == true {
+            undo = (suffix,replacing,suffix,word)
+        }
+        if useHabits, teachTypo || contraction, snapshot?.hasSuffix(replacing) == true,
            !memory.contains(suffix,word) {
             let key = memory.contains("seen:"+suffix,word) ? "accepted:" : "seen:"
             memory.remember(key+suffix,word)

@@ -2071,6 +2071,74 @@ func tapMessage(_ editor:Typing,_ message:String) {
     editor.refresh()
     for key in message { editor.tap(String(key)) }
 }
+do {
+    let editor = fresh()
+    tapMessage(editor,"im")
+    expect(editor.highlightedOption == "I'm" && editor.displayedOptions.first == "im",
+           "offer the first-person contraction beside the literal")
+    editor.choose("I'm")
+    expect(text == "I'm ","choose apostrophe")
+    editor.backspace()
+    expect(text == "im","Delete restores optional contraction without the trailing space")
+    tapMessage(editor,"Im")
+    expect(!editor.displayedOptions.contains("I'm"),"respect a declined optional contraction")
+    editor.resetPreferences()
+    for (raw,form) in [("ill","I'll"),("its","it's"),("whats","what's"),("Ive","I've"),("well","we'll")] {
+        tapMessage(editor,raw)
+        expect(editor.displayedOptions.contains(form),"show "+form)
+        editor.tap(" ")
+        expect(text == raw+" ","a choice never forces a replacement of "+raw)
+    }
+    tapMessage(editor,"theres")
+    expect(editor.displayedOptions.contains("there's") && editor.displayedOptions.contains("theresa"),
+           "keep a matching name beside the contraction")
+    tapMessage(editor,"the shell")
+    expect(!editor.displayedOptions.contains("she'll"),"noun after a determiner")
+    tapMessage(editor,"they were")
+    expect(!editor.displayedOptions.contains("we're"),"context vetoes an unlikely contraction")
+    tapMessage(editor,"IM")
+    expect(editor.displayedOptions == ["IM"],"preserve uppercase shorthand")
+    var saved = Preferences()
+    saved.words = ["Im"]
+    editor.apply(saved)
+    tapMessage(editor,"im")
+    expect(!editor.displayedOptions.contains("I'm"),"personal spelling overrides the contraction")
+    editor.apply(Preferences())
+    for _ in 0..<2 {
+        tapMessage(editor,"well")
+        expect(editor.displayedOptions.contains("we'll"),"optional form remains available")
+        editor.choose("we'll")
+    }
+    let again = fresh()
+    tapMessage(again,"well")
+    expect(again.highlightedOption == "we'll","repeat choices move the contraction to the center")
+    again.tap(" ")
+    expect(text == "well ","learned preference does not change a real word on Space")
+    var paused = Preferences()
+    paused.learnFromTyping = false
+    again.apply(paused)
+    tapMessage(again,"well")
+    expect(again.highlightedOption != "we'll","pausing typing habits disables contraction promotion")
+    again.apply(Preferences())
+    tapMessage(again,"well")
+    again.choose("we'll")
+    again.backspace()
+    tapMessage(again,"well")
+    expect(!again.displayedOptions.contains("we'll"),"rejection beats a learned preference")
+    again.resetPreferences()
+    tapMessage(again,"enviornment ")
+    expect(text == "environment ","recover an internal swap with familiar letter groups")
+    again.backspace()
+    expect(text == "enviornment","undo a longer swap")
+    tapMessage(again,"fuschia")
+    expect(again.displayedOptions.contains("fuchsia"),"offer a three-letter rotation")
+    again.tap(" ")
+    expect(text == "fuschia ","rotation alone never authorizes a silent edit")
+    tapMessage(again,"reciever")
+    expect(again.highlightedOption == "receiver","prefer a full repair over a longer completion")
+    again.resetPreferences()
+    prefs.removePersistentDomain(forName:suite)
+}
 // Swiping the ambiguous turn and tapping the next word should get
 // the same optional repair. Capture no text from an earlier document.
 do {

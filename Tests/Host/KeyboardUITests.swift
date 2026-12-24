@@ -120,6 +120,27 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"good morm")
     }
 
+    func testCompletionBesideContraction() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("theres")
+        tap(308,634)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"theresa ")
+    }
+
+    func testSuggestedContraction() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("im")
+        tap(198,634)
+        let accepted = (field.value as? String)?.replacingOccurrences(of:"’",with:"'")
+        XCTAssertEqual(accepted,"I'm ")
+        tap(408,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"im")
+        enter(" ill were ")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"im ill were ")
+    }
+
     func testTypedRepairs() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

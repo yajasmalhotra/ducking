@@ -8,7 +8,9 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
-parser.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
+mode.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
 args = parser.parse_args()
 digest = hashlib.sha256(args.data.read_bytes()).hexdigest()
 if digest != "3dd30c30eaf9871ce14506013645f71768211ee4d59393e2534b99a946077c3b":
@@ -25,7 +27,13 @@ with args.data.open() as source:
         for typed, target, alternatives in zip(row["typed_words"], row["gold_words"],
                                                row["gold_alts"], strict=True):
             gold = frozenset(w.lower() for w in [target] + alternatives)
-            queries[typed, left][split, gold] += row["count"]
+            if args.prefixes:
+                if typed.isalpha() and typed.lower() in gold:
+                    completion = frozenset([typed.lower()])
+                    for end in range(1, len(typed)):
+                        queries[typed[:end], left][split, completion] += row["count"]
+            else:
+                queries[typed, left][split, gold] += row["count"]
             left = typed
 
 if not args.runs:
@@ -53,9 +61,10 @@ for key, observations in queries.items():
             for section in (split, "all"):
                 c = totals[section, i]
                 c["words"] += count
-                if args.suggestions:
+                if args.suggestions or args.prefixes:
                     if typed not in gold:
-                        c["typos"] += count
+                        if args.suggestions:
+                            c["typos"] += count
                         found = not gold.isdisjoint(answer.split("|"))
                         was_found = not gold.isdisjoint(original.split("|"))
                         c["first"] += count * (answer.split("|")[0] in gold)
@@ -73,4 +82,7 @@ for key, observations in queries.items():
                     c["new misfix"] += count * (answer not in gold and answer not in (typed, original))
 for key, stats in sorted(totals.items()):
     print(*key, dict(stats))
-assert (totals["all", 0]["words"], totals["all", 0]["typos"]) == (1505530, 39643)
+if args.prefixes:
+    assert totals["all", 0]["words"] == 4459062
+else:
+    assert (totals["all", 0]["words"], totals["all", 0]["typos"]) == (1505530, 39643)

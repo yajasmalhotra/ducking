@@ -361,6 +361,16 @@ final class Predictor {
     private(set) var known = Set<String>()
     private var recognized = [String:UInt16]()
     private var contractionsByLetters = [String:String]()
+    // Suggestions and automatic apostrophes deliberately use separate
+    // dictionaries. Both sides of a contraction can be legitimate words.
+    private var optionalContractions = [String:String]()
+    private var leadingContractions = Set<String>()
+    func contractionOption(_ input:String) -> String? {
+        let key = input.lowercased()
+        guard let value = optionalContractions[key], personal[key] == nil,
+              !Self.protectedCase(input) else { return nil }
+        return Self.restoreCase(value,like:input)
+    }
     func apostropheRepair(_ input:String) -> String? {
         let key = input.lowercased()
         guard !Self.protectedCase(input), personal[key] == nil else { return nil }
@@ -429,12 +439,21 @@ final class Predictor {
         // (such as "shell" or "cant") must remain literal.
         for form in known.union(terms.keys) where form.contains("'") {
             let letters = form.replacingOccurrences(of:"'",with:"")
-            guard letters.utf8.count+1 == form.utf8.count, !known.contains(letters),
+            guard letters.utf8.count+1 == form.utf8.count,
                   terms[letters] == nil, !Self.shorthand.contains(letters) else { continue }
             let negative = form.hasSuffix("n't") && Self.fragments.contains(String(form.dropLast(2)))
             let ending = form.hasSuffix("'re") || form.hasSuffix("'ve") || form.hasSuffix("'ll")
-            if negative || (ending && letters.utf8.count >= 5) {
+            if !known.contains(letters), negative || (ending && letters.utf8.count >= 5) {
                 contractionsByLetters[letters] = form
+            } else if let stem = form.split(separator:"'").first {
+                // Exclude possessive nouns. Only pronouns, question words,
+                // locatives and the imperative "let" can introduce 's here.
+                let copula = form.hasSuffix("'s") && [
+                    "it","he","she","that","who","what","when","where","why","how","there","here","let"
+                ].contains(stem)
+                if copula || ending || form.hasSuffix("n't") || form.hasSuffix("'m") || form.hasSuffix("'d") {
+                    optionalContractions[letters] = form
+                }
             }
         }
         // Model-only builds lack the ranked resource. Keep the base model usable.
@@ -454,6 +473,16 @@ final class Predictor {
                 starting[first,default:[]].append(Int32(i))
                 ending[last,default:[]].append(Int32(i))
             }
+        }
+        // At sentence start, allow a much more frequent contracted form
+        // to lead. Keep real words intact when committing with Space.
+        for (letters,form) in optionalContractions {
+            guard let first = letters.first, let bucket = starting[first] else { continue }
+            func prior(_ key:String) -> Double {
+                guard let i = bucket.first(where:{ words[Int($0)].text == key }) else { return 0 }
+                return words[Int(i)].prior
+            }
+            if prior(form)-prior(letters) >= log(4.0) { leadingContractions.insert(letters) }
         }
         // The swipe and prefix indexes share these ranks. They must
         // not whitelist a tapped misspelling for automatic correction.
@@ -4124,15 +4153,48 @@ final class Predictor {
 
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = []) -> [String] {
         let options = rankedSuggestions(input,after:previous,phrasePrefix:phrasePrefix)
+        if let form = contractionOption(input) {
+            let key = input.lowercased()
+            let left = previous.lowercased()
+            let vote = language?.apostrophe(after:left,for:key,before:phrasePrefix.dropLast().last)
+            if vote == key { return options }
+            // Reserve the center for the most likely completion of a real
+            // word unless context specifically favors its contracted form.
+            var alternatives = options.filter { $0.lowercased() != key && $0.lowercased() != form.lowercased() }
+            let literalFirst = known.contains(key) || (recognized[key] ?? .max) < 4000
+            if literalFirst && ["the","a","an","my","your","his","her","our","their"].contains(left) {
+                return options
+            }
+            // With only two alternatives, preserve a longer matching
+            // completion. Otherwise prefer an existing stem over a
+            // competing substitution (e.g. "can" beside "can't").
+            if let continuation = alternatives.firstIndex(where:{ $0.lowercased().hasPrefix(key) }) {
+                if !literalFirst { alternatives.swapAt(0,continuation) }
+            } else if let stem = form.lowercased().split(separator:"'").first,
+                      let i = alternatives.firstIndex(where:{ $0.lowercased() == stem }) {
+                alternatives.swapAt(0,i)
+            }
+            if literalFirst && vote == nil && !(previous.isEmpty && leadingContractions.contains(key)) {
+                alternatives.insert(form,at:min(1,alternatives.count))
+                return [input]+alternatives.prefix(2)
+            }
+            return [form,input]+alternatives.prefix(1)
+        }
         guard (5...14).contains(input.utf8.count), !recognizes(input), personal[input] == nil,
               !Self.clippedNegatives.contains(input), !Self.shorthand.contains(input),
               contractionsByLetters[input] == nil, !supplementalSpelling(input),
               !options.contains(where:{ $0.hasPrefix(input) }) else { return options }
         if supportedInflection(input) { return [input]+options.prefix(2) }
-        guard let repair = neighboringSpelling(input) else { return options }
-        if !repair.automatic && options.contains(repair.word) { return options }
+        guard let repair = neighboringSpelling(input) else {
+            guard options.count < 2, let candidate = reorderedTriple(input) else { return options }
+            return options.contains(candidate) ? options : options+[candidate]
+        }
+        // A full spelling one swap away outranks its own longer completions
+        // even when another word makes an automatic change too risky.
+        let lead = repair.automatic || (repair.swapped && options.first?.hasPrefix(repair.word) == true)
+        if !lead && options.contains(repair.word) { return options }
         var result = options.filter { $0 != repair.word }
-        result.insert(repair.word,at:repair.automatic ? 0 : min(1,result.count))
+        result.insert(repair.word,at:lead ? 0 : min(1,result.count))
         return Array(result.prefix(3))
     }
 
@@ -4625,6 +4687,29 @@ extension Predictor {
         return false
     }
 
+    // Two overlapping swaps can rotate three letters in either direction
+    // or exchange the outer pair. Fill a vacant slot only, never apply on
+    // Space. Leave an ambiguous rearrangement out of the bar.
+    private func reorderedTriple(_ raw:String) -> String? {
+        var bytes = Array(raw.utf8)
+        guard bytes.count >= 6, bytes.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        var match:String?
+        for i in 0..<(bytes.count-2) {
+            let a = bytes[i], b = bytes[i+1], c = bytes[i+2]
+            guard a != b, b != c, a != c else { continue }
+            for (x,y,z) in [(b,c,a),(c,a,b),(c,b,a)] {
+                bytes[i] = x; bytes[i+1] = y; bytes[i+2] = z
+                let word = String(decoding:bytes,as:UTF8.self)
+                guard known.contains(word) || recognized[word] != nil else { continue }
+                guard match == nil || match == word, ordinaryTapWord(word),
+                      !Self.deliberateOnly.contains(word), !Self.shorthand.contains(word) else { return nil }
+                match = word
+            }
+            bytes[i] = a; bytes[i+1] = b; bytes[i+2] = c
+        }
+        return match
+    }
+
     // Optimal string alignment counts xy → y?x as three edits. A typist
     // can reverse the two letters and insert a key between them in two.
     private static func interruptedSwap(_ a:[Character], _ b:[Character]) -> Bool {
@@ -4640,15 +4725,17 @@ extension Predictor {
     // A single edit must disrupt every unseen window. Search the overlap,
     // extending one letter to the left for a transposition. The indices
     // include a boundary marker at -1 and another at the end.
-    private func neighboringSpelling(_ raw:String) -> (word:String,automatic:Bool)? {
+    private func neighboringSpelling(_ raw:String) -> (word:String,automatic:Bool,swapped:Bool)? {
         guard (5...14).contains(raw.utf8.count), let spelling = language?.spelling else { return nil }
         var bytes = Array(raw.utf8)
-        guard bytes.allSatisfy({ (97...122).contains($0) }),
-              let span = spelling.unusual(bytes),
-              span.last <= span.first+4 else { return nil }
+        guard bytes.allSatisfy({ (97...122).contains($0) }) else { return nil }
         for i in 2..<bytes.count where bytes[i] == bytes[i-1] && bytes[i] == bytes[i-2] { return nil }
+        let span = spelling.unusual(bytes)
+        if let span, span.last > span.first+4 { return nil }
+        if span == nil && (bytes.count < 6 || detailIndex?.contains(bytes) == true) { return nil }
         var winner:String?
-        func consider(_ candidate:[UInt8], plausible:Bool = true) -> Bool {
+        var swapped = false
+        func consider(_ candidate:[UInt8], plausible:Bool = true, swap:Bool = false) -> Bool {
             let word = String(decoding:candidate,as:UTF8.self)
             guard known.contains(word) || recognized[word] != nil || terms[word] != nil else { return true }
             guard winner == nil || winner == word, plausible, ordinaryTapWord(word),
@@ -4656,13 +4743,26 @@ extension Predictor {
                   !Self.fragments.contains(word),
                   (recognized[word] ?? .max) < 12000 || known.contains(word) else { return false }
             winner = word
+            swapped = swap
             return true
         }
-        for i in max(0,span.last-1)...min(bytes.count-1,span.first+3) {
+        // A reversed pair can still be made entirely of familiar letter
+        // sequences. In that case only try swaps and repeated letters.
+        let lower = span.map { max(0,$0.last-1) } ?? 0
+        let upper = span.map { min(bytes.count-1,$0.first+3) } ?? (bytes.count-2)
+        for i in lower...upper {
             if i+1 < bytes.count && bytes[i] != bytes[i+1] {
                 bytes.swapAt(i,i+1)
-                guard consider(bytes) else { return nil }
+                guard consider(bytes,swap:true) else { return nil }
                 bytes.swapAt(i,i+1)
+            }
+            guard let span else {
+                if bytes[i] == bytes[i+1] {
+                    let letter = bytes.remove(at:i)
+                    guard consider(bytes) else { return nil }
+                    bytes.insert(letter,at:i)
+                }
+                continue
             }
             guard i >= span.last else { continue }
             let letter = bytes[i], point = Self.keys[Int(letter-97)]
@@ -4689,7 +4789,8 @@ extension Predictor {
         // interpretation survives outside the three displayed suggestions.
         // Changing length or altering a short word needs stronger evidence.
         let required = bytes.count < 7 || winner.utf8.count != bytes.count ? 3 : 2
-        var ambiguous = span.count < required
+        let reversal = bytes.count >= 8 && swapped
+        var ambiguous = !reversal && (span?.count ?? 0) < required
         if !ambiguous {
             let chars = Array(raw)
             tapWords(chars) { other in
@@ -4699,7 +4800,7 @@ extension Predictor {
                    Self.interruptedSwap(chars,other.letters) { ambiguous = true }
             }
         }
-        return (winner,!ambiguous)
+        return (winner,!ambiguous,swapped)
     }
 
     func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,

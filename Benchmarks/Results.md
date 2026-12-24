@@ -1,5 +1,25 @@
 # Ducking keyboard benchmarks
 
+## Build 79 · Contractions and letter order
+
+[Paired replays](Human/README.md#partial-words-and-optional-contractions) against 9f04147 using the same [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) prompts. Replays start without personal history and see only the preceding typed word. Both splits informed development. Counts include repeated messages, so these changes measure regression performance on this corpus.
+
+| Outcome | Build 78 | Build 79 |
+|---|---:|---:|
+| Automatic repairs out of 39,643 typos | 7,745 | 7,785 |
+| Wrong replacements of typos | 459 | 459 |
+| False edits out of 1,465,887 valid inputs | 0 | 0 |
+| First alternative correct for a typo | 19,209 | 20,332 |
+| Either alternative correct for a typo | 21,835 | 23,310 |
+| First completion correct out of 4,459,062 prefixes | 1,870,951 | 1,870,936 |
+| Either completion correct | 2,525,481 | 2,526,435 |
+
+The two alternatives gained 1,486 typo hits and lost 11. An omitted apostrophe sometimes competes with both a shorter word and a name. With only two slots, Ducking prefers a matching completion beside the contraction. Prefix coverage gained 954 hits and lost none, though first-choice completions fell by 15 overall. Automatic edits gained 40 repairs without losing a previous fix or adding a wrong replacement.
+
+Longer transpositions now remain candidates when every local spelling pattern looks ordinary. A unique three-letter rearrangement can fill a spare suggestion slot. Optional contractions and three-letter rearrangements alone cannot trigger a change on Space. The original single and compound error suites, both simulated contact groups, stress seeds 418529 and 569213, 3,347 clean controls, 64 informal controls and both dictionary runs had unchanged automatic outcomes. The dictionary still has 327 false edits at key centers and 377 with jitter.
+
+With Xcode builds finished, sampling every tenth distinct mobile query in order and timing suggestions on the development Mac gave median / p95 / p99 of 78.5 / 153.0 / 188.2 µs before and 77.7 / 151.0 / 188.5 µs afterward. The run used two passes per version in before, after, after, before order, excluding the first call of each pass. This measures only the predictor. The simulator host test confirmed selection of “I’m” and Delete to restore “im”. After refining completion ranking, a second host test confirmed selection of “Theresa” from the right-hand slot.
+
 ## Build 78 · Typed spelling recovery
 
 [Paired replays](Human/README.md#spelling-search-and-two-suggested-alternatives) against 2cb3f75. The new search checks unusual four-letter sequences for a single neighboring tap, repeated or missed key, or reversal. When another plausible word is within two edits in the tap index, the new search can offer a candidate without applying it. The original scorer still runs first for automatic edits.

@@ -1800,6 +1800,19 @@ cmp Engine/context.txt "$d/regenerated.txt"
 
 The three-letter rank table takes 17,576 bytes. The four-letter spelling table uses one bit per possible sequence, including word boundaries, for 66,431 bytes. Both are serialized as Base64 in the existing context file.
 
+### Partial words and optional contractions
+
+Use 9f04147 as the base when comparing Build 79. The [spelling replay](#spelling-search-and-two-suggested-alternatives) measures how often the expected word appears when the user finishes a typo. Check for displaced completions separately as follows.
+
+```sh
+python3 Benchmarks/Human/mobile.py --prefixes "$d/phone.jsonl" > "$d/prefixes.tsv"
+(cd "$base" && "$d/before" --suggestions < "$d/prefixes.tsv" > "$d/prefixes.before")
+"$d/after" --suggestions < "$d/prefixes.tsv" > "$d/prefixes.after"
+python3 Benchmarks/Human/mobile.py --prefixes "$d/phone.jsonl" "$d/prefixes.before" "$d/prefixes.after"
+```
+
+This replays every nonempty proper prefix of each correctly typed alphabetic word with its preceding typed word. It excludes contractions containing punctuation. Each correct full word supplies its own completion target. Repeated observations are weighted by count. A lost hit means that the target was in one of the two alternatives before and is absent from both afterward. The simulator test `KeyboardUITests/testSuggestedContraction` covers an explicit choice and Delete. The engine suite covers repeated choices, relaunch, the learning toggle and overrides.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run
