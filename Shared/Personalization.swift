@@ -363,6 +363,11 @@ private struct TapAreaSettings: View {
     var body: some View {
         Form {
             Section {
+                Toggle("Adaptive tap areas",isOn:$areas.adaptiveKeys)
+            } footer: {
+                Text("Ducking gives letters more room near shared edges based on where you tap and what you usually type next. The letters stay in place.").foregroundStyle(Color.duckingDetail)
+            }
+            Section {
                 AreaSlider(title:"Side margins",value:$areas.edgeReach) { "\($0)% active" }
             } footer: {
                 Text("At 100%, taps all the way to the screen edges type Q, P, A or L. Lower this to ignore part of each margin, starting at the screen edge.").foregroundStyle(Color.duckingDetail)
@@ -371,7 +376,7 @@ private struct TapAreaSettings: View {
                 AreaSlider(title:"Between letters",value:$areas.leftShare) { "\($0)% left · \(100-$0)% right" }
                 AreaSlider(title:"Between rows",value:$areas.upperShare) { "\($0)% upper · \(100-$0)% lower" }
             } footer: {
-                Text("Every tap in a gap counts. At 50%, the boundary is halfway between the two keys.").foregroundStyle(Color.duckingDetail)
+                Text("At 50%, shared edges can adapt. Choose another split to fix that gap, or turn off Adaptive tap areas for fixed boundaries everywhere.").foregroundStyle(Color.duckingDetail)
             }
             Section {
                 AreaSlider(title:"Beside Shift and Delete",value:$areas.letterShare) { "\($0)% to Z and M" }

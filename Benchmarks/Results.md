@@ -1,5 +1,23 @@
 # Ducking keyboard benchmarks
 
+## Build 77 · Adaptive tap areas
+
+[Paired simulation](Human/README.md#adaptive-tap-areas) against ad12f5c. The first two motion seeds helped evaluate the boundary policy. The third used a new draw. The visible layout and sampled points are identical in both builds.
+
+| Simulated input | Letter taps | Wrong letters before → after | Wrong words after Space, before → after |
+|---|---:|---:|---:|
+| Centered | 12,540 | 0 → 0 | 0 → 0 |
+| Neutral scatter | 12,677 | 71 → 65 | 24 → 23 |
+| Consistent offset | 12,571 | 401 → 239 | 157 → 100 |
+| Different spread by letter | 12,616 | 426 → 372 | 181 → 163 |
+| No initial calibration | 12,532 | 80 → 73 | 34 → 33 |
+| Texting shorthand | 7,191 | 42 → 39 | 38 → 35 |
+| **Total** | **70,127** | **1,020 → 788** | **434 → 354** |
+
+Before Space there were 257 newly correct letters and 25 newly wrong ones. On the separate 12,600-word committing run, 86 words improved and six regressed. Of 11,632 words typed correctly according to the fixed grid, three ended up wrong after Space in each build, with no new losses. Synthetic scatter is useful for comparing boundary policies. It cannot predict a particular person's improvement.
+
+The iOS 27.3 simulator host test tapped the N/M boundary 2.25 points inside M after “good mor”. It got M initially. After typing “good morning” four times, the same tap gave N. A center tap on M still gave M.
+
 ## Build 76 · Typed repairs
 
 [Paired replays](Human/README.md#compound-taps-and-mobile-typing) against 244f7e7. A repeated key or reversed pair can now coincide with a missed neighbor. Internal errors require directional touch evidence from the calibrated keyboard. A repeated last key can qualify without that evidence when the shortened stem has a unique one-edit repair. A supplemental spelling can block a change. A separate rule restores missing apostrophes in dictionary-backed contractions.

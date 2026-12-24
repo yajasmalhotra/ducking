@@ -102,6 +102,8 @@ struct Board: View {
     @State private var trail = [CGPoint]()
     @State private var dragStart = 0.0
     @State private var gridControl: GridHit?
+    // Freeze the effective hit at touchdown for both preview and commit.
+    @State private var contactLetter: Character?
     private let outerInset = TapGrid.outerInset
     private let topSlop = 4.0
     @State private var holding: Task<Void,Never>?
@@ -181,6 +183,7 @@ struct Board: View {
         guard let start = path.first else {
             if gridControl == .delete { stopDelete() }
             gridControl = nil
+            contactLetter = nil
             show([],w,h)
             return
         }
@@ -209,10 +212,15 @@ struct Board: View {
         }
         if trail.isEmpty {
             fading?.cancel()
-            let raw = letter(at:start,width:w,height:h)
-            let y = tapGrid(w,h).row(Point(start.x/w,start.y/h))
+            let grid = tapGrid(w,h)
+            let point = Point(start.x/w,start.y/h)
+            guard case .key(let literal) = grid.resolve(point) else { return }
+            let c = calibrating ? literal : typing.tapTarget(literal,at:point,now:ProcessInfo.processInfo.systemUptime,grid:grid)
+            contactLetter = c
+            let raw = String(c)
+            guard let y = rows.firstIndex(where:{ $0.contains(c) }) else { return }
             let row = Array(rows[y])
-            guard let c = raw.first, let x = row.firstIndex(of:c) else { return }
+            guard let x = row.firstIndex(of:c) else { return }
             let center = CGPoint(x:(Double(x)+(11-Double(row.count))/2)*w,y:(Double(y)+0.5)*h)
             let shifted = typing.shift && !typing.symbols
             bubble = Bubble(label:shifted ? raw.uppercased() : raw,center:center)
@@ -302,7 +310,8 @@ struct Board: View {
                                                               times:motion?.times ?? []) {
             typing.swipe(points,fallback:first)
         } else {
-            typing.tap(first,at:points[0],fixedTarget:rollover || grid.inGap(points[0],for:letter),now:time)
+            let selected = contactLetter ?? typing.tapTarget(letter,at:points[0],now:time,grid:grid)
+            typing.tap(first,at:points[0],target:selected,now:time)
         }
     }
     private func drag(_ w:CGFloat, _ h:CGFloat) -> some Gesture {

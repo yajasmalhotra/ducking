@@ -4216,8 +4216,17 @@ struct TouchProfile: Codable {
     }
     private struct Mean: Codable {
         var x = 0.0, y = 0.0, count = 0.0
-        mutating func add(_ dx: Double, _ dy: Double) {
+        // Optional so installed profiles keep their calibrated centers.
+        // Only the 26 letter buckets need dispersion, measured in key pitches.
+        var spreadX, spreadY:Double?
+        mutating func add(_ dx: Double, _ dy: Double, measureSpread:Bool) {
             count = min(48,count+1)
+            if measureSpread {
+                let weight = 1/max(6,count)
+                let sx = spreadX ?? 0.14, sy = spreadY ?? 0.14
+                spreadX = sx + (min(0.5,abs(dx-x))-sx)*weight
+                spreadY = sy + (min(0.5,abs(dy-y))-sy)*weight
+            }
             x += (dx-x)/count
             y += (dy-y)/count
         }
@@ -4242,7 +4251,7 @@ struct TouchProfile: Codable {
         for (c,t) in zip(letters,taps) {
             guard let center = Layout.centers[c], t.point.distance(center) < 0.80 else { continue }
             for id in buckets(c,center,t.fast,t.origin) {
-                offsets[id,default:Mean()].add(t.point.x-center.x,t.point.y-center.y)
+                offsets[id,default:Mean()].add(t.point.x-center.x,t.point.y-center.y,measureSpread:id.utf8.count == 1)
             }
         }
     }
@@ -4272,18 +4281,42 @@ struct TouchProfile: Codable {
         }
         return copy
     }
-    func key(_ raw: Character, tap: Tap) -> Character {
-        // Trust the central rectangle, including its corners. Only consult
-        // the learned offsets in the thin band near another target.
-        let radius = tap.fast ? 0.405 : 0.375
-        guard let original = Layout.centers[raw],
-              max(abs(original.x-tap.point.x),abs(original.y-tap.point.y)) > radius,
-              let adjusted = center(raw,fast:tap.fast,origin:tap.origin) else { return raw }
-        var result = raw, best = adjusted.distance(tap.point)-0.035
-        for (c,base) in Layout.centers where c != raw && base.distance(tap.point) < 0.78 {
-            guard let target = center(c,fast:tap.fast,origin:tap.origin) else { continue }
-            let distance = target.distance(tap.point)
-            if distance < best { result = c; best = distance }
+    // Share a boundary between neighbors. A less precise letter gets
+    // more room on its noisy axis. Shrink sparse observations toward a tie.
+    private func reach(_ key:Character, vertical:Bool) -> Double {
+        guard let sample = offsets[String(key)], sample.count >= 6,
+              let spread = vertical ? sample.spreadY : sample.spreadX else { return 0 }
+        return min(0.05,max(-0.025,(spread-0.14)*0.45)) * sample.count/(sample.count+8)
+    }
+
+    func key(_ raw: Character, tap: Tap, likely:Character? = nil, boost:Double = 0) -> Character {
+        guard let base = Layout.centers[raw] else { return raw }
+        let point = tap.point
+        let dx = point.x-base.x, dy = point.y-base.y
+        guard max(abs(dx),abs(dy)) >= 0.405, abs(dx) <= 0.5, abs(dy) <= 0.5,
+              !offsets.isEmpty || likely != nil,
+              let home = center(raw,fast:tap.fast,origin:tap.origin) else { return raw }
+        var result = raw, best = 0.0
+        // Staggered rows meet at a T. Only compare against the key directly
+        // across each edge, never a diagonal key across a second boundary.
+        for vertical in [false,true] {
+            let delta = vertical ? dy : dx
+            guard abs(delta) >= 0.405 else { continue }
+            let sign = delta > 0 ? 1.0 : -1.0
+            let row = Int(base.y)+(vertical ? Int(sign) : 0)
+            guard Layout.rows.indices.contains(row) else { continue }
+            let keys = Layout.rows[row], inset = Double(10-keys.count)/2
+            let column = Int(floor((vertical ? point.x : base.x+sign)-inset))
+            guard column >= 0 && column < keys.count else { continue }
+            let other = keys[keys.index(keys.startIndex,offsetBy:column)]
+            guard let there = Layout.centers[other],
+                  let target = center(other,fast:tap.fast,origin:tap.origin) else { continue }
+            let shift = vertical ? (home.y-base.y)+(target.y-there.y) : (home.x-base.x)+(target.x-there.x)
+            let bias = -sign*shift/2
+            let width = reach(other,vertical:vertical)-reach(raw,vertical:vertical)
+            let anticipation = likely == other ? boost : (likely == raw ? -boost : 0)
+            let gain = min(0.095,bias+width+anticipation-0.008) - (0.5-abs(delta))
+            if gain > best { result = other; best = gain }
         }
         return result
     }

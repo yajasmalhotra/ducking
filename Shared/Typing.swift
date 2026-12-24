@@ -568,11 +568,54 @@ final class Typing: ObservableObject {
     private func proposal(_ word:String, previous:String) -> String? {
         guard !protectsSpelling(word), systemOffer == nil,
               let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        // Keep the original grid spelling as a fallback if a boundary
+        // decision produced an unknown word. The usual vetoes and Undo apply.
+        if word == typed, word != literalKeys, word.count == literalKeys.count, word.count >= 3,
+           !model.recognizes(word), model.recognizes(literalKeys),
+           !Predictor.protectedCase(literalKeys) { return literalKeys }
         if let repair = model.apostropheRepair(word) { return repair }
         if let split = model.splitRun(word) { return split }
         return model.correction(word,after:previous,taps:taps,profile:profile,memory:useHabits ? memory:nil)
     }
-    func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, now: Double = ProcessInfo.processInfo.systemUptime) {
+    // Reuse the completions already on screen. No dictionary scan or model
+    // inference runs at touch-down. A repeated phrase is a stronger cue.
+    private func likelyLetter() -> (Character?,Double) {
+        guard !skipCorrection, typed == literalKeys, !committed, !tappedRun.isEmpty,
+              typed == tappedRun, !Predictor.protectedCase(typed) else { return (nil,0) }
+        let prefix = typed.lowercased()
+        if useHabits, let ending, ending.word.hasPrefix(prefix),
+           let next = ending.word.dropFirst(prefix.count).first { return (next,0.085) }
+        guard prefix.utf8.count >= 2 else { return (nil,0) }
+        var next:Character?, votes = 0, familiar = false
+        for option in options.prefix(3) {
+            let word = option.lowercased()
+            guard word.hasPrefix(prefix), let c = word.dropFirst(prefix.count).first,
+                  Layout.centers[c] != nil else { continue }
+            if let next, next != c { return (nil,0) }
+            next = c
+            votes += 1
+            if personal[word] != nil || (useHabits && habits.frequent(word)) { familiar = true }
+        }
+        if familiar { return (next,0.070) }
+        if votes >= 2 || (votes == 1 && prefix.utf8.count >= 4) { return (next,0.045) }
+        return (nil,0)
+    }
+
+    func tapTarget(_ raw:Character, at point:Point, now:Double, grid:TapGrid? = nil) -> Character {
+        guard preferences.tapAreas.adaptiveKeys, predictions, field == .normal, !symbols, !capsLock,
+              let base = Layout.centers[raw], max(abs(point.x-base.x),abs(point.y-base.y)) >= 0.405,
+              grid?.allowsAdaptation(point,for:raw) != false else { return raw }
+        let literal = literalKeys.lowercased()+String(raw)
+        if literal.count > 1 && (Predictor.shorthand.contains(literal) || personal[literal] != nil ||
+                                protectsSpelling(literal)) { return raw }
+        let (next,boost) = likelyLetter()
+        let sample = TouchProfile.Tap(point:point,fast:now-previousTime < 0.17,origin:taps.last?.point)
+        let result = profile.key(raw,tap:sample,likely:next,boost:boost)
+        if result != raw, literal.count > 1, model?.recognizes(literal) == true { return raw }
+        return result
+    }
+
+    func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, target: Character? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
         endDelete()
         if swipeRetry?.remaining.isEmpty == false { swipeRetry = nil }
         let automaticShift = shift && !capsLock && !shiftTime.isFinite
@@ -604,11 +647,12 @@ final class Typing: ObservableObject {
         confirmation = nil
         undo = nil
         let sample = point.map { TouchProfile.Tap(point:$0,fast:now-previousTime < 0.17,origin:taps.last?.point) }
-        previousTime = now
         var key = raw
-        if !fixedTarget, predictions, !symbols, let sample, let c = raw.first, raw.count == 1, !capsLock {
-            key = String(profile.key(c,tap:sample))
+        if aligned, !fixedTarget, predictions, field == .normal, !symbols, !capsLock,
+           let point, let c = raw.first, raw.count == 1 {
+            key = String(target ?? tapTarget(c,at:point,now:now))
         }
+        previousTime = now
         // A border tap should not turn "ig" into "if" before the spelling
         // model even sees it. Only repair this session's own verified suffix.
         if raw.count == 1, raw.first?.isLetter == true, literalKeys.count < 32 {

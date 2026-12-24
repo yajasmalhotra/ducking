@@ -340,6 +340,12 @@ struct TapAreas: Codable, Equatable {
     var upperShare = 50
     var edgeReach = 100
     var letterShare = 75
+    // Older saved cutoffs have no toggle.
+    var adaptive: Bool?
+    var adaptiveKeys: Bool {
+        get { adaptive ?? true }
+        set { adaptive = newValue ? nil : false }
+    }
 }
 
 enum GridHit: Equatable {
@@ -407,8 +413,17 @@ struct TapGrid {
         return .key(letters[index])
     }
 
-    // Keep learned offsets inside the keycaps. A tap in a shared gap or
-    // outer margin already has an explicit owner, even at a staggered corner.
+    // A non-default cutoff is an explicit choice. Protect the whole gap
+    // so a shifted boundary can never leave a second strip on the far side.
+    func allowsAdaptation(_ point:Point, for letter:Character) -> Bool {
+        guard areas.adaptiveKeys, let center = Layout.centers[letter],
+              abs(point.x-center.x) <= 0.5, abs(point.y-center.y) <= 0.5 else { return false }
+        if areas.leftShare != 50 && abs(point.x-center.x) >= min(0.405,0.5-Self.horizontal/width) { return false }
+        if areas.upperShare != 50 && abs(point.y-center.y) >= min(0.405,0.5-Self.vertical/height) { return false }
+        if center.y < 2, min(point.x,10-point.x)*width < (center.y < 1 ? 0 : width/2)+Self.horizontal { return false }
+        return center.y != 2.5 || (point.x >= 1.5 && point.x <= 8.5)
+    }
+
     func inGap(_ point:Point, for letter:Character) -> Bool {
         guard let center = Layout.centers[letter] else { return false }
         return abs(point.x-center.x)*width >= width/2-Self.horizontal ||

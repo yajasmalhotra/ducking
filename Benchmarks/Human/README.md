@@ -1768,3 +1768,24 @@ python3 Benchmarks/Human/mobile.py "$d/phone.jsonl" "$d/mobile.before" "$d/mobil
 ```
 
 The scorer drops removed messages, honors alternate answers and weights repeated messages by count. Each distinct typed token and preceding typed word goes to the Swift corrector once, with case preserved and no target. The scoring step uses lowercase output. An unchanged typo is a miss, a wrong replacement of a typo is a misfix, and changing a correct word to an unacceptable one is a false correction. Prompt IDs divisible by five form the development group. Both groups have been inspected and should be treated as regression checks. No corpus examples are used to fit weights. This measures immediate word correction with centered taps and a blank profile. It excludes Apple's spell-check veto, the gesture recognizer, user choices, and multiword or later suggestions.
+
+## Adaptive tap areas
+
+Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+mkdir -p "$d/base"
+git archive ad12f5c Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/base" -xf -
+swiftc -O -D PRIOR_TARGETS "$d/base"/Engine/*.swift "$d/base"/Shared/*.swift Benchmarks/Human/Targets.swift -o "$d/old"
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Targets.swift -o "$d/new"
+for seed in 39275 212055 492385; do
+    for tag in old new; do
+        "$d/$tag" "$seed" > "$d/$seed.targets.$tag"
+        "$d/$tag" "$seed" --commit > "$d/$seed.commit.$tag"
+    done
+done
+python3 Benchmarks/Human/compare_targets.py "$d"
+```
+
+Each seed uses six groups of 700 synthetic words with the same 39.5 × 54 point pitches. The initial profile gets 30 examples per key except in the cold group. Off-center taps have opposing horizontal biases on either side and a vertical offset. The spread group has different horizontal and vertical noise by letter. The overlap flag simulates the old two-thumb bypass. Both versions receive the same points. Nonletter controls are excluded. The first replay measures inserted letters before Space. The second starts over, presses Space after each word and allows continuing personalization. Each group receives a new calibration. No user data or physical phone measurements are included.

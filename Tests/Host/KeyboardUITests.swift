@@ -76,13 +76,12 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"were ready ")
     }
 
-    func testTypedRepairs() throws {
+    private func typingFixture() throws -> (XCUIApplication, (String) -> Void, (Double, Double) -> Void) {
         let app = XCUIApplication()
         app.launch()
         guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
         XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
         XCTAssertFalse(app.keys["shift"].exists, "Select Ducking on a fresh fixture")
-        let field = app.textFields["sample"]
         func tap(_ x:Double,_ y:Double) {
             app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
         }
@@ -96,6 +95,34 @@ final class KeyboardUITests: XCTestCase {
                 }
             }
         }
+        return (app,enter,tap)
+    }
+
+    func testAdaptiveBoundary() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        // 328.25 pt is the center of the N/M gap. Stay just on M's side.
+        enter("good mor")
+        tap(330.5,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"good morm")
+        app.buttons["Clear"].tap()
+        for _ in 0..<4 {
+            enter("good morning ")
+            XCTAssertEqual((field.value as? String)?.lowercased(),"good morning ")
+            app.buttons["Clear"].tap()
+        }
+        enter("good mor")
+        tap(330.5,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"good morn")
+        app.buttons["Clear"].tap()
+        enter("good mor")
+        tap(350,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"good morm")
+    }
+
+    func testTypedRepairs() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
         func check(_ expected:String, line:UInt = #line) {
             let value = (field.value as? String)?.lowercased().replacingOccurrences(of:"’",with:"'")
             XCTAssertEqual(value,expected,line:line)

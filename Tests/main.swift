@@ -1465,6 +1465,75 @@ do {
     expect(!editor.options.contains("PR"),"keep the personal dictionary spelling")
     editor.resetPreferences()
 }
+do {
+    let old = try JSONDecoder().decode(TouchProfile.self,from:Data(#"{"offsets":{"e":{"x":0.15,"y":0,"count":30}}}"#.utf8))
+    expect(old.center("e",fast:true)!.x > 2.5,"existing calibration survives profile upgrade")
+    let keyGrid = TapGrid(width:40,height:54)
+    var profile = TouchProfile()
+    for i in 0..<40 {
+        let d = i.isMultiple(of:2) ? 0.34 : -0.34
+        profile.learn([.init(point:Point(2.5+d,0.5),fast:true),
+                       .init(point:Point(3.5,0.5),fast:true)],word:"er")
+    }
+    let seam = Point(3.024,0.5)
+    let editor = fresh()
+    var prefs = Preferences()
+    prefs.calibrate(profile)
+    editor.apply(prefs)
+    func target(_ c:Character, _ point:Point) -> Character {
+        editor.tapTarget(c,at:point,now:100,grid:TapGrid(width:40,height:54,areas:prefs.tapAreas))
+    }
+    expect(keyGrid.resolve(seam) == .key("r") && target("r",seam) == "e","wider letter gains a narrow strip")
+    expect(target("w",Point(1.976,0.5)) == "e","spread changes both edges of a letter")
+    expect(target("r",Point(3.125,0.5)) == "r","never claim a central contact")
+    expect(target("d",Point(3.0,1.024)) == "d","horizontal spread leaves row size alone")
+    for field in [Field.credential,.url,.email,.number,.decimal] {
+        editor.field = field
+        expect(target("r",seam) == "r","literal fields skip adaptation")
+    }
+    editor.field = .normal
+    editor.capsLock = true
+    expect(target("r",seam) == "r","preserve caps lock")
+    editor.capsLock = false
+    prefs.tapAreas.leftShare = 25
+    editor.apply(prefs)
+    expect(target("r",seam) == "r","manual gap takes precedence")
+    prefs.tapAreas.leftShare = 50
+    prefs.tapAreas.adaptiveKeys = false
+    editor.apply(prefs)
+    expect(target("r",seam) == "r","adaptive targets switch off")
+    let restored = try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(prefs))
+    expect(!restored.tapAreas.adaptiveKeys,"fixed mode persists")
+    prefs.tapAreas.adaptiveKeys = true
+    editor.apply(prefs)
+    expect(target("r",seam) == "e","resume the saved profile")
+    editor.tap("r",at:seam,target:target("r",seam))
+    expect(text == "e","commit the previewed boundary target")
+    for c in "oad " { editor.tap(String(c)) }
+    expect(text == "road ","recover valid raw spelling after an adaptive miss")
+    editor.endSession()
+    text = ""
+    editor.refresh()
+    editor.resetTouchLearning()
+    expect(target("r",seam) == "r","forget spread on reset")
+    for _ in 0..<5 {
+        editor.endSession()
+        text = ""
+        editor.refresh()
+        for c in "good morning " { editor.tap(String(c)) }
+    }
+    editor.endSession()
+    text = ""
+    editor.refresh()
+    for c in "good mor" { editor.tap(String(c)) }
+    let edge = Point(7.559,2.5)
+    expect(keyGrid.resolve(edge) == .key("m"),"contact lands just inside M")
+    expect(target("m",edge) == "n","repeated phrase expands likely next key")
+    expect(target("m",Point(7.75,2.5)) == "m","deliberate tap wins against phrase")
+    editor.resetTypingHabits()
+    expect(target("m",edge) == "m","clearing habits removes phrase expansion")
+}
+prefs.removePersistentDomain(forName:suite)
 let learner = fresh()
 let grid = TapGrid(width:40,height:51)
 let boundary = Point(3.055,0.5)
@@ -3090,7 +3159,7 @@ do {
 }
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
 expect(legacy.learnFromTyping && legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
-expect(legacy.tapAreas == TapAreas(),"older settings get full margin coverage")
+expect(legacy.tapAreas == TapAreas() && legacy.tapAreas.adaptiveKeys,"older settings get full margin coverage")
 expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 575 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
 var settings = Preferences()
 settings.deleteDelay = 0
