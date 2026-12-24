@@ -51,6 +51,7 @@ import UIKit
         let timing = CommandLine.arguments.contains("--timing")
         let timeLetters = CommandLine.arguments.contains("--time-letters")
         var letterTimes = [UInt64]()
+        var lastTapTimes = [UInt64]()
         var durations = [UInt64]()
         var clock = 100.0
         while let line = readLine() {
@@ -75,7 +76,13 @@ import UIKit
                     clock += 0.09
                     let start = timeLetters ? DispatchTime.now().uptimeNanoseconds : 0
                     editor.tap(String(c),at:p,now:clock)
-                    if timeLetters { letterTimes.append(DispatchTime.now().uptimeNanoseconds-start) }
+                    if timeLetters {
+                        let elapsed = DispatchTime.now().uptimeNanoseconds-start
+                        letterTimes.append(elapsed)
+                        // Completed spellings can trigger rival searches
+                        // that are rare among intermediate prefixes.
+                        if i+1 == letters.count { lastTapTimes.append(elapsed) }
+                    }
                 }
                 if trial < attempts {
                     precondition(editor.displayedOptions.dropFirst().contains(f[4]))
@@ -115,6 +122,7 @@ import UIKit
             FileHandle.standardError.write(Data("\(label) ms p50 p95 p99 \(ms)\n".utf8))
         }
         report("Letter",&letterTimes)
+        report("Last tap",&lastTapTimes)
         report("Space",&durations)
     }
 }

@@ -2390,6 +2390,39 @@ cmp "$d/swipes102" "$d/swipes103"
 
 Each search output line has one bit per query. Compare the median CPU microseconds across four runs per build and edit budget. The swipe replay uses 32 variations of each phrase in `ThumbReplay.phrases`, propagating the previous prediction. Each output row preserves the ordered alternatives or a blank for no suggestions. Run `bash test.sh` for the independent geometry and weight checks and the full comparison on candidates skipped during the regression suite.
 
+## Scanning spelling candidates
+
+Use [spelling search performance](#spelling-search-performance) with reference 6253b5a and tags 103 and 104. Run the same `Space.swift` driver for both timing builds. Repeat the alternating timing series with the two build labels exchanged and take the median of all eight runs per build. With `--time-letters`, the last tap in each trial contributes to both the letter distribution and the final tap distribution. The latter isolates work triggered when an input first resembles a complete spelling.
+
+Check the first-letter, last-letter and two-end searches separately. Take the first 1,500 words with 7–14 letters from the ranked list. Substitute the key on the right of each endpoint, or the key on the left for the last key of a row. Run each query once allowing the original word as a rival and again excluding it. A true/false pair shows that only the original word was found. Compare all decisions, including the cases where other plausible spellings exist.
+
+```sh
+python3 - <<'PY' > "$d/endpoints"
+from itertools import islice
+from pathlib import Path
+import re
+rows = ["qwertyuiop","asdfghjkl","zxcvbnm"]
+step = {c: row[i+1 if i+1 < len(row) else i-1] for row in rows for i,c in enumerate(row)}
+words = Path("Engine/recognized.txt").read_text().splitlines()
+for w in islice((w for w in words if re.fullmatch("[a-z]{7,14}", w)), 1500):
+    for left,right in [(True,False),(False,True),(True,True)]:
+        raw = (step[w[0]] if left else w[0])+w[1:-1]+(step[w[-1]] if right else w[-1])
+        for excluded in ["_",w]:
+            print("end",excluded,raw,sep="\t")
+PY
+for tag in search103 search104;do
+    "$d/$tag" < "$d/endpoints" > "$d/endpoints.$tag"
+done
+cmp "$d/endpoints.search103" "$d/endpoints.search104"
+python3 - "$d/endpoints.search104" <<'PY'
+import sys
+for row in open(sys.argv[1]):
+    bits=row.strip()
+    assert len(bits)==9000
+    print([sum(a=="1" and b=="0" for a,b in zip(bits[j::6],bits[j+1::6])) for j in (0,2,4)])
+PY
+```
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

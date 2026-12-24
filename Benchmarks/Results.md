@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 104 · Scanning spelling candidates
+
+[Matched replays](Human/README.md#scanning-spelling-candidates) against 6253b5a. The search now reads the letter filter in place. It only loads the spelling from a first- or last-letter bucket when the filter allows an exact comparison. The alternate prefix search still checks rivals with two different endpoints. No dictionary or scoring threshold changed.
+
+| Direct search on 1,693 queries per run | Build 103 | Build 104 |
+|---|---:|---:|
+| One-edit batch CPU time | 144.9 ms | 12.3 ms |
+| Two-edit batch CPU time | 114.4 ms | 34.0 ms |
+
+These are macOS process CPU medians from four alternating runs per build. Machine load varied between experiments, so only compare columns within this table. Both builds returned the same 3,386 decisions. An additional 9,000 endpoint queries per edit budget also matched. For 773 two-end typos the two-edit search found the original spelling as the only rival. All 3,072 ordered swipe outputs were identical.
+
+The first timing sample on a newly booted simulator left “rafaell” unchanged despite highlighting “rafael”. Build 103 did the same on the first isolated replay. Later attempts on both builds corrected it, and a separate UIKit spelling probe accepted “rafael” and rejected the variants. The initial miss remains unexplained. The subsequent complete comparison matched byte for byte on all 72,260 contact rows and 20,964 mobile replay rows, including the undo checks. This measures agreement with Build 103, which still leaves some valid corrections unapplied.
+
+| Simulator editor time in ms, median / p95 / p99 | Build 103 | Build 104 |
+|---|---:|---:|
+| Letters on 3,722 centered inputs | 0.063 / 0.133 / 0.190 | 0.064 / 0.137 / 0.201 |
+| Last tap on centered inputs | 0.063 / 0.109 / 0.160 | 0.063 / 0.110 / 0.167 |
+| Space on centered inputs | 0.143 / 0.289 / 0.423 | 0.144 / 0.294 / 0.446 |
+| Letters on 1,693 inputs with a reassigned tap | 0.064 / 0.167 / 0.354 | 0.065 / 0.131 / 0.195 |
+| Last tap on reassigned inputs | 0.121 / 0.418 / 0.631 | 0.080 / 0.135 / 0.192 |
+| Space on reassigned inputs | 0.193 / 0.347 / 0.400 | 0.199 / 0.382 / 0.583 |
+
+Medians of eight runs per build, alternating four times and then repeating with build order reversed. On reassigned inputs the last tap improved at all three percentiles. Space was slower, especially at p99. Centered inputs also measured slightly slower. These are simulator editor timings excluding host and rendering.
+
+The Swift suite, both Release builds, signature verification and six installed simulator tests passed. They covered adaptive duplicates, extra contacts, typed repairs, suggestion transitions, previews and swipe insertion.
+
 ## Build 103 · Checking possible spellings
 
 [Replay and timing instructions](Human/README.md#spelling-search-performance). Build 102 (0d73f4b) compared a word with thousands of possible rivals, up to three times on a reassigned tap. Build 103 records which letters occur an odd number of times in each dictionary entry. A substitution can change at most two such counts, an insertion or deletion one, and a swap none. If more letters differ than the edit budget permits, the search skips the entry. Other candidates still go through the original comparison. Personal entries retain the full search.

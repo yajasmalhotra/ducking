@@ -5645,19 +5645,29 @@ extension Predictor {
         var bits:UInt32 = 0
         for byte in a where (97...122).contains(byte) { bits ^= 1 << (byte-97) }
         let limit = 2 * budget
-        func possible(_ stroke:Stroke) -> Bool {
-            guard (bits ^ stroke.parity).nonzeroBitCount <= limit else {
-                #if DUCKING_TEST_FIXTURES
-                precondition(!rival(stroke.text), "Filtered a valid spelling rival")
-                #endif
+        // Read the integer filter in place and fetch a spelling only
+        // if the word can still be within the edit budget.
+        @inline(__always) func passes(_ parity:UInt32) -> Bool {
+            (bits ^ parity).nonzeroBitCount <= limit
+        }
+        func scan(_ bucket:[Stroke]) -> Bool {
+            bucket.withUnsafeBufferPointer { entries in
+                for i in entries.indices {
+                    if passes(entries[i].parity) {
+                        if rival(entries[i].text) { return true }
+                    } else {
+                        #if DUCKING_TEST_FIXTURES
+                        precondition(!rival(entries[i].text), "Filtered a valid spelling rival")
+                        #endif
+                    }
+                }
                 return false
             }
-            return rival(stroke.text)
         }
         let row = Int(a[0]-97)*26, col = Int(a[a.count-1]-97)
         for i in 0..<26 {
-            if strokes[row+i].contains(where:possible) { return true }
-            if i*26 != row && strokes[i*26+col].contains(where:possible) { return true }
+            if scan(strokes[row+i]) { return true }
+            if i*26 != row && scan(strokes[i*26+col]) { return true }
         }
         if budget == 1 { return false }
         // Changing both ends spends one edit on each. Only the prefixes
@@ -5665,8 +5675,15 @@ extension Predictor {
         return Self.anyInitialEdit(a) { key in
             for item in completionsByStart[key] {
                 let bucket = Int(item.bucket)
-                if bucket/26*26 != row && bucket%26 != col &&
-                    possible(strokes[bucket][Int(item.index)]) { return true }
+                guard bucket/26*26 != row, bucket%26 != col else { continue }
+                let stroke = strokes[bucket][Int(item.index)]
+                if passes(stroke.parity) {
+                    if rival(stroke.text) { return true }
+                } else {
+                    #if DUCKING_TEST_FIXTURES
+                    precondition(!rival(stroke.text), "Filtered a valid spelling rival")
+                    #endif
+                }
             }
             return false
         }
