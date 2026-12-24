@@ -1,5 +1,20 @@
 # Ducking keyboard benchmarks
 
+## Build 89 · Faster prediction startup
+
+[Fresh-process editor benchmark](Human/README.md#fresh-process-prediction-startup) against debfa27 in the iOS 27.3 simulator. Each column reports the median of ten new processes. Runs alternated in groups of four, first 88, then 89 twice, then 88 again.
+
+| Startup measurement | Build 88 | Build 89 |
+|---|---:|---:|
+| Synchronous editor setup | 2.94 ms | 3.14 ms |
+| First nonempty suggestions, including setup | 106.56 ms | 55.86 ms |
+| Total CPU time through first suggestions | 108.85 ms | 72.57 ms |
+| Peak process resident memory | 71.12 MiB | 69.72 MiB |
+
+The loader scans UTF-8 tables by row, reduces sorting and repeated dictionary lookups, and builds two prefix indexes together. A second worker decodes language weights while the main prediction worker prepares word lists. The caller waits for both before publishing the predictor. In a separate comparison the serial version of the optimized loader took 67.92 ms and the parallel one took 55.30 ms. Synchronous setup varied by a fraction of a millisecond. The benchmark excludes keyboard presentation, rendering and IPC. It uses a fresh editor with no personal data and does not measure total launch time on an iPhone.
+
+All twenty processes displayed **And / The / To**. A separate comparison of 250,826 lines of indexed data matched byte for byte, including ordered completion buckets, word and phrase scores, short paths and swipe geometry. The full suite passed, including taps made while the model was loading. Both Release builds passed, as did the signed iPhone build verification and the installed simulator keyboard tests for compound typing and typed repairs.
+
 ## Build 88 · Correcting a neighboring key on the first try
 
 [Paired simulator replays](Human/README.md#neighboring-keys-on-first-use) against f7c7fbc. After the normal correction path abstains, Space can now apply the highlighted replacement when an internal neighboring tap explains all the unfamiliar letter sequences in an unknown 6–14 letter spelling. The target must be among the 12,000 most frequent ranked words. UIKit must reject the input and accept the suggestion. Another plausible spelling within two typing slips blocks the change.

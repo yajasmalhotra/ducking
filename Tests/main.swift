@@ -36,6 +36,32 @@ let start = Date()
 for _ in 0..<100 { _ = p.suggest("hellp") }
 print("Mean ms per suggestion:",-start.timeIntervalSinceNow*10)
 
+// Do not pump the main loop until the first word is already on screen.
+// A background load must respect intervening taps and current context.
+do {
+    let early = Typing(url:URL(fileURLWithPath:"Engine/model.tsv"),defaults:nil)
+    var host = ""
+    early.context = { host }
+    early.insert = { host += $0 }
+    early.erase = { host.removeLast() }
+    early.apply(Preferences())
+    for c in "hellp" { early.tap(String(c),at:Layout.centers[c]) }
+    precondition(host == "Hellp")
+    let deadline = Date().addingTimeInterval(5)
+    while early.highlightedOption != "Hello" && Date() < deadline {
+        RunLoop.main.run(until:Date().addingTimeInterval(0.01))
+    }
+    precondition(host == "Hellp" && early.highlightedOption == "Hello")
+    early.choose("Hello")
+    precondition(host == "Hello ")
+}
+
+// A missing terminal newline is valid in both model and phrase rows.
+do {
+    let mini = Predictor("hello\t12\nworld\t5\nhello\tworld\t3")
+    precondition(mini.known == ["hello","world"] && mini.pairs["hello"]?["world"] == log1p(3.0))
+}
+
 var text = ""
 let typing = Typing(url:URL(fileURLWithPath:"Engine/model.tsv"),defaults:nil)
 typing.context = { text }

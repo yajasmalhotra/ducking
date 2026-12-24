@@ -2098,3 +2098,37 @@ done
 Each single-slip pair starts with a selected word and its preceding word. Both trials use identical simulated hand bias and tap noise. One internal character in the second trial lands on an adjacent key, up to 0.46 key widths toward the intended center. The screen for compound errors takes only raw spellings within an internal neighboring substitution of the top 12,000 ranked spellings, excluding recognized inputs. The screen never uses the target. Only the matching subset goes through the editor.
 
 Seed 883721 and the earlier compound inputs from Build 86 informed development. The other five seeds were held out. Test the installed extension using `testNeighboringKeyRepair` on a fresh keyboard fixture.
+
+## Fresh-process prediction startup
+
+Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.
+
+```sh
+mkdir -p "$d/88"
+git archive debfa27 Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/88" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$d/88"/Engine/*.swift "$d/88"/Shared/*.swift Benchmarks/Human/Startup.swift -o "$d/load88"
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Startup.swift -o "$d/load89"
+for trial in 1 2 3 4 5; do
+    for tag in 88 89 89 88; do
+        printf '%s\t' "$tag"
+        xcrun simctl spawn "$id" "$d/load$tag" "$PWD/Engine/model.tsv"
+    done
+done > "$d/launch.tsv"
+python3 - "$d/launch.tsv" <<'PY'
+from collections import defaultdict
+from statistics import median
+import sys
+samples = defaultdict(list)
+choices = set()
+for line in open(sys.argv[1]):
+    version, setup, ready, cpu, rss, bar = line.strip().split("\t")
+    choices.add(bar)
+    samples[version].append(tuple(map(float,(setup, ready, cpu, rss))))
+assert len(choices) == 1 and len(samples) == 2
+for version, rows in samples.items():
+    print(version, len(rows), *(round(median(column), 2) for column in zip(*rows)))
+PY
+```
+
+The four numeric columns measure synchronous editor setup in milliseconds, elapsed milliseconds from construction to the first nonempty suggestion publication, process CPU milliseconds across all threads, and peak process resident memory in MiB at that point. Every row comes from a new process. System file caches can stay warm. The measurement excludes the host proxy, drawing, system keyboard transitions, and any delay before the benchmark starts. Simulator process memory includes shared frameworks and differs from the device extension's memory footprint.

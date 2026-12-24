@@ -308,7 +308,7 @@ final class Predictor {
         return shortNeighbors[bucket]?.contains(word) == true
     }
     private func indexShortNeighbor(_ text:String) {
-        guard (recognized[text] ?? .max) < 500, (2...3).contains(text.utf8.count),
+        guard (2...3).contains(text.utf8.count),
               known.contains(text), !Self.shorthand.contains(text), terms[text] == nil,
               !Self.fragments.contains(text), text.utf8.allSatisfy({ (97...122).contains($0) }) else { return }
         let letters = Array(text)
@@ -357,30 +357,37 @@ final class Predictor {
     }
     private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
     private static let keys = alphabet.map { Layout.centers[$0]! }
-    private func index(_ text: String, prior: Double) {
+    private func index(_ text:String, prior:Double, rank:UInt16?, bonus:Double) {
         guard !Self.clippedNegatives.contains(text) else { return }
         guard let a = text.utf8.first, let b = text.utf8.last,
               (97...122).contains(a), (97...122).contains(b), text.utf8.count > 1 else { return }
         let bucket = Int(a-97)*26+Int(b-97)
         let index = strokes[bucket].count
-        strokes[bucket].append(Stroke(text:text,prior:prior,bonus:everydayBonus(text)))
+        strokes[bucket].append(Stroke(text:text,prior:prior,bonus:bonus))
         guard language != nil, let slot = UInt16(exactly:index),
               !Self.deliberateOnly.contains(text) else { return }
-        if (2...4).contains(text.utf8.count), (recognized[text] ?? .max) < 220 || text == "hi",
+        if (2...4).contains(text.utf8.count), (rank ?? .max) < 220 || text == "hi",
            !Self.shorthand.contains(text), terms[text] == nil, !Self.fragments.contains(text),
            text.utf8.allSatisfy({ (97...122).contains($0) }) {
             shortPaths.append((text,prior,Self.sample(Layout.path(text))))
         }
-        let ranked = recognized[text].map { log(12000/Double(Int($0)+1))+2.7 }
+        let ranked = rank.map { log(12000/Double(Int($0)+1))+2.7 }
         let frequency = max(prior,ranked ?? prior)
         let item = Completion(bucket:UInt16(bucket),index:slot,frequency:Float(frequency))
         if frequency >= 5 || language?.candidates[text] != nil {
             completionsByStart[Int(a-97)].append(item)
         }
-        indexShortNeighbor(text)
-        guard let pair = Self.prefixBucket(text,2) else { return }
-        if frequency >= 2 && text.utf8.count > 2 { completionsByStart[pair].append(item) }
-        if text.utf8.count > 3, let triple = Self.prefixBucket(text,3) { completionsByStart[triple].append(item) }
+        if let rank, rank < 500 { indexShortNeighbor(text) }
+        // Derive both prefix buckets in one pass through the same bytes.
+        guard text.utf8.count > 2 else { return }
+        var it = text.utf8.makeIterator()
+        _ = it.next()
+        guard let second = it.next(), (97...122).contains(second) else { return }
+        let pair = Int(a-96)*26 + Int(second-97)
+        if frequency >= 2 { completionsByStart[pair].append(item) }
+        if text.utf8.count > 3, let third = it.next(), (97...122).contains(third) {
+            completionsByStart[(pair+1)*26+Int(third-97)].append(item)
+        }
     }
 
     // Base-26 digits 1...26 give disjoint ranges for one, two and
@@ -418,28 +425,46 @@ final class Predictor {
     private var spoken = [String:Double]()
     private var preferredDoubles = Set<String>()
     private var terms = [String:String]()
+    // Bundled tables are UTF-8 with ASCII separators. Scan the bytes
+    // once and consume each row immediately, without an array of lines.
+    private static func rows(_ text:String, _ visit:(ArraySlice<UInt8>) -> Void) {
+        let bytes = Array(text.utf8)
+        var start = 0
+        for end in bytes.indices where bytes[end] == 10 {
+            if start < end { visit(bytes[start..<end]) }
+            start = end+1
+        }
+        if start < bytes.count { visit(bytes[start...]) }
+    }
+
     init(_ data: String, directory: URL? = nil) {
+        #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
+        // Decoding the weights is independent of the text tables. Only
+        // hand them to the predictor after the background load finishes.
+        var decoded:SwipeLanguage?
+        let load = directory.map { directory in
+            DispatchWorkItem { decoded = SwipeLanguage(directory:directory) }
+        }
+        if let load { DispatchQueue.global(qos:.userInitiated).async(execute:load) }
+        #endif
         if let directory {
             func read(_ name: String) -> String {
                 (try? String(contentsOf:directory.appendingPathComponent(name),encoding:.utf8)) ?? ""
             }
-            #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
-            language = SwipeLanguage(directory:directory)
-            #if DUCKING_TRAIN_DETAIL
-            detailIndex = DetailIndex(directory:directory)
-            #elseif !DUCKING_SKIP_LEXICON
-            if language?.detail != nil { detailIndex = DetailIndex(directory:directory) }
-            #endif
-            #endif
-            let ranked = read("recognized.txt").split(separator:"\n").filter { !$0.hasPrefix("#") }.map(String.init)
-            recognized.reserveCapacity(ranked.count)
-            for (i,word) in ranked.enumerated() { recognized[word] = UInt16(clamping:i) }
-            // Allow a broader vocabulary for longer, more distinctive paths.
-            for (rank,word) in ranked.prefix(12000).enumerated() {
+            let ranked = read("recognized.txt")
+            recognized.reserveCapacity(ranked.utf8.count / 8)
+            var rank = 0
+            Self.rows(ranked) { row in
+                guard row.first != 35 else { return } // License comment
+                let word = String(decoding:row,as:UTF8.self)
+                recognized[word] = UInt16(clamping:rank)
+                defer { rank += 1 }
+                // Allow a broader vocabulary for longer, more distinctive paths.
+                guard rank < 12000 else { return }
                 if rank < 4096 { spoken[word] = log(4097/Double(rank+1)) }
                 let limit: Int
                 switch word.utf8.count {
-                case 0,1: continue
+                case 0,1: return
                 case 2: limit = 300
                 case 3: limit = 1500
                 case 4: limit = 4000
@@ -460,13 +485,17 @@ final class Predictor {
             }
         }
         for token in Self.shorthand where terms[token] == nil { terms[token] = token }
-        for line in data.split(separator:"\n") {
-            let f = line.split(separator:"\t")
-            guard let last = f.last, let n = Double(last) else { continue }
-            let w = String(f[0])
-            if f.count == 3 {
-                pairs[w,default:[:]][String(f[1])] = log1p(n)
-            } else if f.count == 2 {
+        Self.rows(data) { line in
+            guard let first = line.firstIndex(of:9), first > line.startIndex else { return }
+            let rest = line[(first+1)...]
+            let second = rest.firstIndex(of:9)
+            let count = line[((second ?? first)+1)...]
+            guard let n = Double(String(decoding:count,as:UTF8.self)) else { return }
+            let w = String(decoding:line[..<first],as:UTF8.self)
+            if let second {
+                guard second > rest.startIndex else { return }
+                pairs[w,default:[:]][String(decoding:rest[..<second],as:UTF8.self)] = log1p(n)
+            } else {
                 known.insert(w)
                 words.append(Word(text:w,letters:Array(w),prior:log1p(n)))
             }
@@ -524,19 +553,33 @@ final class Predictor {
         // The swipe and prefix indexes share these ranks. They must
         // not whitelist a tapped misspelling for automatic correction.
         var general = [String:Double]()
-        var supplement = [Substring]()
+        var supplement = [String]()
         #if !DUCKING_TRAINING && !DUCKING_SKIP_LEXICON
         if let directory, let data = try? String(contentsOf:directory.appendingPathComponent("lexicon.txt"),encoding:.utf8) {
-            let lines = data.split(separator:"\n").drop(while:{ $0.hasPrefix("#") })
-            if let ranks = lines.first {
-                for (i,word) in ranks.split(separator:" ").enumerated() {
-                    let text = String(word)
-                    general[text] = log(200000.0/Double(i+1))
-                    if word.utf8.count >= 4 && i < 2500 { common.insert(text) }
+            var first = true
+            Self.rows(data) { row in
+                guard row.first != 35 else { return }
+                if first {
+                    first = false
+                    for (i,word) in row.split(separator:32).enumerated() {
+                        let text = String(decoding:word,as:UTF8.self)
+                        general[text] = log(200000.0/Double(i+1))
+                        if word.count >= 4 && i < 2500 { common.insert(text) }
+                    }
+                } else {
+                    supplement.append(String(decoding:row,as:UTF8.self))
                 }
-                supplement = Array(lines.dropFirst())
             }
         }
+        #endif
+        #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
+        load?.wait()
+        language = decoded
+        #if DUCKING_TRAIN_DETAIL
+        if let directory { detailIndex = DetailIndex(directory:directory) }
+        #elseif !DUCKING_SKIP_LEXICON
+        if let directory, language?.detail != nil { detailIndex = DetailIndex(directory:directory) }
+        #endif
         #endif
         func adjusted(_ text:String,_ prior:Double) -> Double {
             guard let broad = general[text] else { return prior }
@@ -544,20 +587,30 @@ final class Predictor {
             return max(prior,(1-factor)*max(0,prior)+factor*broad)
         }
         for w in words {
-            index(w.text,prior:adjusted(w.text,Self.specialistTerms.contains(w.text) ? -3 : w.prior))
+            let prior = Self.specialistTerms.contains(w.text) ? -3 : w.prior
+            index(w.text,prior:adjusted(w.text,prior),rank:recognized[w.text],bonus:everydayBonus(w.text))
         }
         // Include conversational two-letter words such as "hi". Other
         // two-letter subtitle fragments stay out even in full vocabulary mode.
-        for w in Self.everyday.union(recognized.keys).sorted() where !known.contains(w) && terms[w] == nil {
-            guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && common.contains(w)) else { continue }
-            index(w,prior:adjusted(w,common.contains(w) ? log(12.0) : -3))
+        // Preserve the stable tie order without constructing another
+        // hash table for the full vocabulary or sorting duplicate entries.
+        var remaining = recognized.keys.filter { !known.contains($0) && terms[$0] == nil }
+        for w in Self.everyday where recognized[w] == nil && !known.contains(w) && terms[w] == nil {
+            remaining.append(w)
+        }
+        remaining.sort()
+        // Terms (including shorthand) were handled above and personal
+        // words are installed later. Only the common-word bonus applies.
+        for w in remaining {
+            let frequent = common.contains(w)
+            guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && frequent) else { continue }
+            index(w,prior:adjusted(w,frequent ? log(12.0) : -3),rank:recognized[w],bonus:frequent ? Self.commonBonus : 0)
         }
         baseCounts = strokes.map(\.count)
-        for word in supplement {
-            let text = String(word)
+        for text in supplement {
             guard !known.contains(text), recognized[text] == nil, terms[text] == nil,
                   !Self.everyday.contains(text) else { continue }
-            index(text,prior:-3)
+            index(text,prior:-3,rank:nil,bonus:common.contains(text) ? Self.commonBonus : 0)
         }
     }
     static func sample(_ points: [Point]) -> [Point] {
@@ -901,10 +954,11 @@ final class Predictor {
 
     // A zero bonus marks a full-vocabulary entry. Short technical terms
     // compete only when common in conversation or personally learned.
+    private static let commonBonus = 0.24
     private func everydayBonus(_ word:String) -> Double {
         if personal[word] != nil { return 0.32 }
         if Self.shorthand.contains(word) { return 0.23 }
-        if common.contains(word) { return 0.24 }
+        if common.contains(word) { return Self.commonBonus }
         if word.utf8.count >= 4, !Self.specialistTerms.contains(word), let term = terms[word] {
             // Unfamiliar acronyms make poor suggestions for short paths.
             // A lowercase vendor prefix (e.g. vLLM) still precedes an
