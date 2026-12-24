@@ -620,6 +620,23 @@ final class Typing: ObservableObject {
         return model.correction(word,after:opening ? "" : previous,taps:taps,profile:profile,
                                 memory:useHabits ? memory:nil, tapPreview:tapped ? highlightedOption : nil)
     }
+    // Require iOS to reject the typed spelling and accept the visible
+    // alternative. Avoid asking UIKit to rank guesses on the typing path.
+    private func dictionaryRepair(_ model:Predictor) -> String? {
+        guard field == .normal, !capsLock, !skipCorrection, (7...14).contains(typed.utf8.count),
+              typed == literalKeys, typed == tappedRun, taps.count == typed.utf8.count,
+              typed == typed.lowercased() || automaticOpening(typed),
+              systemOffer == nil, systemCompletion == nil, literal == typed,
+              let visible = options.first(where:{ $0 != typed }) else { return nil }
+        let option = visible.lowercased()
+        guard model.spellingCandidate(typed.lowercased(),preview:option),
+              !protectsSpelling(typed), !protectsSpelling(visible),
+              personal[Self.normalized(typed)] == nil, personal[Self.normalized(visible)] == nil,
+              !draft.contains(typed), !memory.contains(typed,visible),
+              !systemRecognizes(typed), systemRecognizes(option) else { return nil }
+        return option
+    }
+
     // Reuse the completions already on screen. No dictionary scan or model
     // inference runs at touch-down. A repeated phrase is a stronger cue.
     private func likelyLetter() -> (Character?,Double) {
@@ -777,7 +794,10 @@ final class Typing: ObservableObject {
                 }
                 if clean && partial == typed && !Predictor.protectedCase(typed) {
                     if key != "\n" { history = recent+[typed] }
-                    let recognized = (!restoringApostrophe && model.recognizes(typed)) || personal[Self.normalized(typed)] != nil
+                    let proposed = proposal(typed,previous:previous)
+                    let confirmed = proposed == nil ? dictionaryRepair(model) : nil
+                    let recognized = confirmed == nil && ((!restoringApostrophe && model.recognizes(typed)) ||
+                        personal[Self.normalized(typed)] != nil)
                     if recognized {
                         if key != "\n", typed == literalKeys, !field.literal {
                             completedSwipe = swipeBeforeTaps
@@ -790,10 +810,10 @@ final class Typing: ObservableObject {
                         if nextTap == nil { learn(typed) }
                         learnRetypedSwipe(typed)
                     }
-                    if let next = proposal(typed,previous:previous),
+                    if let next = proposed ?? confirmed,
                        !memory.contains(typed,next), context() == before {
                         let corrected = format(next,upper:typed.first?.isUppercase == true)
-                        if recognized || systemRecognizes(typed) {
+                        if recognized || (confirmed == nil && systemRecognizes(typed)) {
                             if next.contains(" ") { splitOffer = corrected }
                         } else {
                             let original = typed
@@ -1343,7 +1363,7 @@ final class Typing: ObservableObject {
         if !confirm && retry == nil && suffix == typed && !committed {
             learnRetypedSwipe(word)
             if suffix == word, let text = snapshot,
-               let alternative = proposal(typed,previous:tokens(text).0) {
+               let alternative = proposal(typed,previous:tokens(text).0) ?? model.flatMap(dictionaryRepair) {
                 memory.remember(typed,alternative)
             }
             // A deliberate swap or missed key is not a calibration sample.

@@ -61,7 +61,7 @@ for file in args.runs:
             fields = line.rstrip().split("\t")
             if args.openings or args.contextual:
                 if len(fields) == 8:
-                    highlighted[key] = fields.pop(4).lower()
+                    highlighted[key] = (fields.pop(4).lower(), fields[-2].lower())
                 tag, blank, raw, previous, answer, preview, reversible = fields
                 assert reversible == "true"
             else:
@@ -102,7 +102,10 @@ for key, observations in queries.items():
                     c["typos"] += count
                     c["fixed"] += count * (answer in gold)
                     if highlights[i]:
-                        shown = highlights[i][key]
+                        shown, center = highlights[i][key]
+                        c["right center"] += count * (center in gold)
+                        c["right center left literal"] += count * (center in gold and answer == typed)
+                        c["right center wrong edit"] += count * (center in gold and answer not in gold and answer != typed)
                         c["right highlight"] += count * (shown in gold)
                         c["right highlight left literal"] += count * (shown in gold and answer == typed)
                         c["right highlight wrong edit"] += count * (shown in gold and answer not in gold and answer != typed)

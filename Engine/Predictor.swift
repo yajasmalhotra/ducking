@@ -5152,6 +5152,60 @@ extension Predictor {
         return hasSpellingRival(a,except:preview,budget:2) ? nil : preview
     }
 
+    // A rare subtitle spelling can be a real word or a recurring typo.
+    // Only a candidate already in the bar can reach the system check.
+    func spellingCandidate(_ raw:String, preview:String) -> Bool {
+        guard (7...14).contains(raw.utf8.count), (7...14).contains(preview.utf8.count),
+              !known.contains(raw), terms[raw] == nil, personal[raw] == nil,
+              (recognized[raw] ?? .max) >= 12000, !Self.shorthand.contains(raw),
+              !Self.deliberateOnly.contains(raw), !Self.fragments.contains(raw),
+              !Self.clippedNegatives.contains(raw), !raw.hasSuffix("in"),
+              spoken[preview] != nil, ordinaryTapWord(preview), personal[preview] == nil,
+              !Self.shorthand.contains(preview), !Self.fragments.contains(preview),
+              !Self.deliberateOnly.contains(preview), preview != raw,
+              preview.utf8.count == raw.utf8.count || preview.utf8.count == raw.utf8.count+1,
+              !preview.hasPrefix(raw), preview.prefix(2) == raw.prefix(2),
+              preview.last == raw.last else { return false }
+        let a = Array(raw.utf8), b = Array(preview.utf8)
+        guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
+              let i = a.indices.first(where:{ a[$0] != b[$0] }) else { return false }
+        for j in 2..<a.count where a[j] == a[j-1] && a[j] == a[j-2] { return false }
+        // Short words have more near neighbors. For short spellings
+        // outside the ranked list require both an unseen sequence and a
+        // clear two-edit neighborhood, including potential inflections.
+        let rareEntry = recognized[raw] != nil
+        if !rareEntry && a.count < 9 && language?.spelling?.unusual(a) == nil { return false }
+        if !rareEntry && supplementalSpelling(raw) { return false }
+
+        // Compare the mismatching span, keeping both ends anchored.
+        var end = a.count
+        while end > i && a[end-1] == b[end-1+b.count-a.count] { end -= 1 }
+        if a.count != b.count {
+            // Keep the suffix intact. Supplying a new letter in a
+            // familiar spelling risks rewriting an informal pronunciation.
+            let repeated = b[i] == b[i-1]
+            guard end == i, a.count-i >= (repeated ? 2 : 3),
+                  !rareEntry || repeated else { return false }
+        } else if end-i == 1 {
+            guard i+3 < a.count, "aeiou".utf8.contains(a[i]), "aeiou".utf8.contains(b[i]) else { return false }
+        } else if !(end-i == 2 && a[i] == b[i+1] && a[i+1] == b[i]) {
+            // A double consonant moved to the wrong syllable.
+            guard rareEntry else { return false }
+            func singleRun(_ bytes:[UInt8]) -> [UInt8]? {
+                guard let j = bytes.indices.dropFirst().first(where:{ bytes[$0] == bytes[$0-1] }),
+                      !"aeiouy".utf8.contains(bytes[j]) else { return nil }
+                var copy = bytes
+                copy.remove(at:j)
+                return copy
+            }
+            guard let shortened = singleRun(a), shortened == singleRun(b) else { return false }
+        }
+        // Restoring a missing key can mask a second error, including
+        // an omitted plural ending. Search beyond the closest inflection.
+        let budget = !rareEntry && (a.count < 9 || a.count != b.count) ? 2 : 1
+        return !hasSpellingRival(a,except:preview,budget:budget,source:raw)
+    }
+
     // A missing or extra contact in a double consonant can leave every
     // local spelling sequence familiar. Require the visible choice to fix
     // only that run, with at least two letters of evidence on each side.
@@ -5178,9 +5232,9 @@ extension Predictor {
     }
 
     // Check even uncommon spellings outside the visible suggestions.
-    private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int) -> Bool {
+    private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int, source:String? = nil) -> Bool {
         func rival(_ word:String) -> Bool {
-            guard abs(a.count-word.utf8.count) <= budget, word != preview else { return false }
+            guard abs(a.count-word.utf8.count) <= budget, word != preview, word != source else { return false }
             // Compare in place. Materializing every competing word here
             // can allocate thousands of temporary arrays on Space.
             var text = word

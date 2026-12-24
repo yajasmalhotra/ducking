@@ -22,11 +22,15 @@ def controls():
                 break
 
 
-def compare(before, after, contextual=False):
+def compare(before, after, contextual=False, highlight=False):
     groups = defaultdict(Counter)
     with before.open() as a, after.open() as b:
         for left, right in zip(a, b, strict=True):
             x, y = (line.rstrip("\n").split("\t") for line in (left, right))
+            if highlight:
+                assert len(x) in (8, 9) and len(x) == len(y)
+                x.pop(-4)
+                y.pop(-4)
             assert len(x) in (7, 8, 9) and x[:-3] == y[:-3]
             kind, target, raw, prefix = x[:4]
             assert (contextual or prefix == "_") and raw.islower()
@@ -61,11 +65,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contextual", action="store_true", help="Compare lowercase runs with preceding text")
     parser.add_argument("--controls", action="store_true")
+    parser.add_argument("--highlight", action="store_true", help="Both runs used --record-highlight")
     parser.add_argument("runs", type=Path, nargs="*")
     args = parser.parse_args()
-    if args.controls and not args.runs and not args.contextual:
+    if args.controls and not args.runs and not args.contextual and not args.highlight:
         controls()
     elif not args.controls and len(args.runs) == 2:
-        compare(*args.runs, contextual=args.contextual)
+        compare(*args.runs, contextual=args.contextual, highlight=args.highlight)
     else:
         parser.error("Specify --controls or provide two Space.swift runs")

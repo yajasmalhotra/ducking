@@ -1,12 +1,30 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 // Replay isolated lowercase words through the editor, including the tap
 // preview, Space, immediate Delete and the user's second Space. The target
 // column never enters the editor. Earlier context is read-only host text.
 @main struct SpaceReplay {
-    static func main() {
+    @MainActor static func main() {
+        #if os(iOS)
+        // simctl spawn uses a different working directory and stdin.
+        // A disposable simulator supplies the same en_US check as UIKit.
+        let url = URL(fileURLWithPath:CommandLine.arguments[1])
+        precondition(freopen(CommandLine.arguments[2],"r",stdin) != nil)
+        #else
         let url = URL(fileURLWithPath:"Engine/model.tsv")
+        #endif
         let editor = Typing(url:url,defaults:nil)
+        #if os(iOS)
+        let checker = UITextChecker()
+        editor.systemRecognizes = { word in
+            UITextChecker.hasLearnedWord(word) ||
+                checker.rangeOfMisspelledWord(in:word,range:NSRange(location:0,length:word.utf16.count),
+                    startingAt:0,wrap:false,language:"en_US").location == NSNotFound
+        }
+        #endif
         var text = ""
         editor.context = { text }
         editor.insert = { text += $0 }

@@ -1,5 +1,30 @@
 # Ducking keyboard benchmarks
 
+## Build 86 · Correcting the visible suggestion on Space
+
+[Paired iOS editor replays](Human/README.md#ios-spelling-agreement) against c571697. Both versions ran with UIKit's English spell checker in the iOS 27.3 simulator. Earlier Mac runs omitted that check, so the Build 85 baseline here differs from the one below.
+
+A rare spelling in subtitle data used to block a correction even if the keyboard displayed the intended word. The new fallback requires a fully tapped word of 7–14 letters, a frequent visible alternative, a plausible internal spelling error and no close rival. It checks that iOS rejects the input and accepts the alternative. It never requests ranked guesses from UIKit. An offline editor without a system dictionary skips this step.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) replay | Build 85 | Build 86 |
+|---|---:|---:|
+| Corrected out of 12,899 typos after a preceding word | 2,671 | 2,821 |
+| Wrong replacements of those typos | 69 | 69 |
+| False changes to 260,639 correct words | 0 | 0 |
+| Correct center suggestion left unchanged out of 7,721 | 5,057 | 4,907 |
+| Correct active highlight left unchanged out of 6,989 | 4,325 | 4,294 |
+| Corrected out of 4,352 automatically capitalized opening typos | 775 | 777 |
+| Wrong replacements of those opening typos | 43 | 43 |
+| False changes to 139,073 correct openings | 0 | 0 |
+
+All 150 additional contextual repairs matched the center suggestion. Of these, 31 were actively highlighted and 119 were displayed beside the quoted spelling without a highlight. The latter group comprised recurring misspellings of tomorrow, separate and occurred. The gains cover 24 distinct misspellings across 49 distinct word and context pairs, weighted by occurrence. The test split accounted for 87 of the additional fixes. No previous fixes were lost. Five contextual cases with a correct highlight still received a different wrong replacement in both builds.
+
+The new rule left the results unchanged on 590 screened dictionary entries, including 15 existing false corrections, and on 1,506 clean words, 255 texting terms and 1,062 lowercase terms. A broader trial had introduced false edits. Rechecking possible inflections prevented three errors on the development draw. Of 126,452 generated rows from two additional seeds, 655 passed the initial pattern screen. Replaying those rows produced no changed words. These simulations are a check on regressions, with no measured benefit on that sample.
+
+Across alternating runs of 3,722 mobile inputs, Space took 0.79–0.90 ms at the 95th percentile in Build 85 and 0.85–0.86 ms in Build 86. Cold starts and machine load varied. These are warm simulator editor measurements and exclude rendering, the proxy to a host app and physical hardware.
+
+The signed iPhone build, simulator build and Swift suite passed. The Release keyboard in a separate simulator host corrected “tommorow” at the beginning of a sentence and “seperate” after a preceding word. Delete restored the exact original, and a second Space kept the rejected spelling. The double-consonant host test passed in the same run.
+
 ## Build 85 · Double letters and suggestions left unchanged
 
 [Paired editor replays](Human/README.md#double-consonants-and-highlighted-suggestions) against 7abe90d. Ducking can now accept the highlighted suggestion on Space when a frequent word's internal double consonant got one or three taps. This path requires at least two letters on each side, a complete run of verified taps and no competing spelling within one edit. It leaves manual capitals, protected spellings, stretched vowels and longer runs alone.

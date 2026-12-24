@@ -2198,6 +2198,59 @@ do {
         if manual { editor.toggleShift() }
         for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
     }
+    let accepted = Set(["tomorrow","separate","occurred","definitely","something","recommend",
+                        "experience","suspicious"])
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) }
+    for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
+                              ("that ","occured","occurred"), ("will ","definately","definitely")] {
+        opening(raw,prefix:prefix)
+        let original = text
+        expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)
+        editor.tap(" ")
+        expect(text == prefix+word+" ","system spelling agreement "+raw)
+        editor.backspace()
+        expect(text == original,"restore original after system spelling agreement")
+        editor.tap(" ")
+        expect(text == original+" ","respect rejected system spelling")
+        opening(raw,prefix:prefix)
+        editor.tap(" ")
+        expect(text == original+" ","retain spelling after rejection across sessions")
+        editor.resetPreferences()
+    }
+    opening("seperate",prefix:"please ")
+    editor.choose("seperate")
+    opening("seperate",prefix:"please ")
+    editor.tap(" ")
+    expect(text == "please seperate ","honor explicit choice of quoted spelling")
+    editor.resetPreferences()
+    for raw in ["recommand","someting","SEPERATE","ToMMorow","definite","tomorrow",
+                "experince","supicious","exprience"] {
+        opening(raw,prefix:"try ")
+        editor.tap(" ")
+        expect(text == "try "+raw+" ","keep protected system input "+raw)
+    }
+    editor.systemRecognizes = { _ in true }
+    opening("seperate",prefix:"please ")
+    editor.tap(" ")
+    expect(text == "please seperate ","system accepts both spellings")
+    editor.systemRecognizes = { _ in false }
+    opening("seperate",prefix:"please ")
+    editor.tap(" ")
+    expect(text == "please seperate ","no system dictionary means no override")
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) }
+    editor.capitalize = false
+    opening("tommorow",manual:true)
+    editor.tap(" ")
+    expect(text == "Tommorow ","manual Shift protects uncommon spelling")
+    var overrides = Preferences()
+    overrides.words = ["seperate"]
+    editor.apply(overrides)
+    opening("seperate",prefix:"please ")
+    editor.tap(" ")
+    expect(text == "please seperate ","personal spelling wins over system agreement")
+    editor.apply(Preferences())
+    editor.systemRecognizes = { _ in false }
+    editor.capitalize = true
     for (prefix,raw,word) in [("","diffferent","Different"), ("a ","posssible","possible"),
                               ("","suposed","Supposed"), ("was ","chalenge","challenge")] {
         opening(raw,prefix:prefix)

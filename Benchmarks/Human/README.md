@@ -1977,6 +1977,45 @@ The generator takes the first occurrence of each distinct 6–13 letter word con
 
 `--record-highlight` captures the actual highlighted suggestion before Space. The second visible slot may contain a suggestion with no highlight. The mobile report separates correct highlights left unchanged from those followed by a wrong replacement. Measurements replay the shared editor with no iOS spell checker or typing history.
 
+### iOS spelling agreement
+
+Compare Build 86 with c571697. This uses the UIKit checker in the iOS 27.3 simulator. A Mac replay without UIKit cannot exercise this fallback. Use an absolute scratch directory `d`, the pinned mobile file `mobile` and a booted disposable English simulator `id`. The command-line editor does not require enabling the keyboard. The separate host UI test does.
+
+```sh
+mkdir -p "$d/85"
+git archive c571697 Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/85" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$d/85"/Engine/*.swift "$d/85"/Shared/*.swift Benchmarks/Human/Space.swift -o "$d/ios85"
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Space.swift -o "$d/ios86"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" > "$d/contextual"
+python3 Benchmarks/Human/mobile.py --openings "$mobile" > "$d/start"
+python3 Benchmarks/Human/spelling_controls.py --dictionary /usr/share/dict/words > "$d/dictionary"
+awk 'NR%5==1' "$d/contextual" > "$d/timing"
+for seed in 867403 867557; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/new.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --endpoint-motion > "$d/edge.$seed"
+done
+python3 Benchmarks/Human/spelling_controls.py --inputs "$d"/new.867* "$d"/edge.867* > "$d/holdout"
+for tag in 85 86; do
+    for f in dictionary holdout contextual; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/start" --record-highlight --sentence > "$d/start.$tag"
+done
+for f in dictionary holdout; do
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.85" "$d/$f.86"
+done
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/contextual.85" "$d/contextual.86"
+python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/start.85" "$d/start.86"
+for tag in 85 86 86 85; do
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/timing" --record-highlight --timing > /dev/null
+done
+```
+
+The screen enumerates possible edits of frequent words and includes every matching raw spelling from the supplied dictionary or replay. It deliberately includes more substitutions than the keyboard permits. No intended word is used for filtering replay rows. Seeds 867152 and 867241 informed development. The final two draws were generated after freezing the candidate. Use the same English text and [motion generator](#first-and-last-letter-errors) as above.
+
+The mobile scorer distinguishes the second displayed option from the actively highlighted option. A quoted literal can have a visible alternative without an active highlight. Both columns are captured before Space. User-learned spellings, locale and OS version can change UIKit decisions. The mobile data is weighted by occurrence, and the shared editor uses simulated taps. The iOS host test `testSystemSpellingAgreement` exercises corrections and undo in the installed extension.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run

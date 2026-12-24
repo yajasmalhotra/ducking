@@ -4,6 +4,8 @@ An English keyboard for iOS 26 and later. Ducking learns where you tap, uses nea
 
 Try typing **good morning** several times. The next time you type **good mor**, a tap just over the N/M boundary can land on N. You can still type M by tapping its center. Change this under **Personalize keyboard → Tap areas → Adaptive tap areas**.
 
+On iPhone, Space can apply a suggested spelling such as **tomorrow** after typing **tommorow**. For uncommon spellings Ducking checks whether iOS recognizes the alternative and rejects the input. Tap the quoted original to keep it, or press Delete immediately to undo the correction. Ducking remembers that choice.
+
 The extension uses UIKit’s keyboard-style input view for its backdrop, translucent keycaps and SF Symbols. The Mac preview and dark calibration screen use SwiftUI Liquid Glass. Light calibration uses a gray backdrop for contrast. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
 
 Type **PatchPilot** and tap the quoted spelling. You can now swipe it in the same draft or type **pat** to see a completion. For an uncertain gesture the name can appear alongside the ordinary word. Choosing it teaches Ducking your motion. This requires both learning switches in **Personalize keyboard → Swipe predictions**.

@@ -175,6 +175,22 @@ final class KeyboardUITests: XCTestCase {
                        file:file,line:line)
     }
 
+    func testSystemSpellingAgreement() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("tommorow ")
+        expectText(field,"Tomorrow ")
+        tap(408,797)
+        expectText(field,"Tommorow")
+        enter(" ")
+        expectText(field,"Tommorow ")
+        app.buttons["Clear"].tap()
+        enter("please seperate ")
+        expectText(field,"please separate ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"please seperate",ignoreCase:true)
+    }
+
     func testDoubleConsonants() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
