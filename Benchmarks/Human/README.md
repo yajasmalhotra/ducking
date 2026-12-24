@@ -1769,6 +1769,37 @@ python3 Benchmarks/Human/mobile.py "$d/phone.jsonl" "$d/mobile.before" "$d/mobil
 
 The scorer drops removed messages, honors alternate answers and weights repeated messages by count. Each distinct typed token and preceding typed word goes to the Swift corrector once, with case preserved and no target. The scoring step uses lowercase output. An unchanged typo is a miss, a wrong replacement of a typo is a misfix, and changing a correct word to an unacceptable one is a false correction. Prompt IDs divisible by five form the development group. Both groups have been inspected and should be treated as regression checks. No corpus examples are used to fit weights. This measures immediate word correction with centered taps and a blank profile. It excludes Apple's spell-check veto, the gesture recognizer, user choices, and multiword or later suggestions.
 
+### Spelling search and two suggested alternatives
+
+For Build 78 use 2cb3f75 as the base and the same benchmark source for both binaries. Run each binary with its own checkout as the working directory so the engine loads the matching resources. Use the commands above to create the input files and compile the binaries, then run
+
+```sh
+python3 Training/autocorrect.py test stress 569213 > "$d/check.tsv"
+for file in test.tsv rnd.tsv check.tsv test.motion english.tsv english.motion mobile.tsv; do
+    (cd "$base" && "$d/before" < "$d/$file" > "$d/$file.before")
+    "$d/after" < "$d/$file" > "$d/$file.after"
+    if [ "$file" != mobile.tsv ]; then
+        python3 Benchmarks/compare_autocorrect.py "$d/$file.before" "$d/$file.after"
+    fi
+done
+python3 Benchmarks/Human/mobile.py "$d/phone.jsonl" "$d/mobile.tsv.before" "$d/mobile.tsv.after"
+(cd "$base" && "$d/before" --suggestions < "$d/mobile.tsv" > "$d/bar.before")
+"$d/after" --suggestions < "$d/mobile.tsv" > "$d/bar.after"
+python3 Benchmarks/Human/mobile.py --suggestions "$d/phone.jsonl" "$d/bar.before" "$d/bar.after"
+```
+
+The suggestion replay scores the first two predictor alternatives after removing the literal input. It uses one preceding word and excludes editor formatting, user history, iOS vocabulary and emoji. A hit counts once even when several alternatives are acceptable.
+
+To regenerate the spelling section of the bundled context model, use the pinned million-word source from the longer swipe vocabulary. The generator checks the SHA-256 before reading ranks.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/david47k/top-english-wordlists/b7585f32cee8e140001054ad5b0bbf373245c360/top_english_words_lower_1000000.txt -o "$d/million.txt"
+python3 Training/spelling.py "$d/million.txt" --output "$d/regenerated.txt"
+cmp Engine/context.txt "$d/regenerated.txt"
+```
+
+The three-letter rank table takes 17,576 bytes. The four-letter spelling table uses one bit per possible sequence, including word boundaries, for 66,431 bytes. Both are serialized as Base64 in the existing context file.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run

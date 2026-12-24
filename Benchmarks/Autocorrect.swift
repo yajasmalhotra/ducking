@@ -4,9 +4,17 @@ import Foundation
         let url=URL(fileURLWithPath:"Engine/model.tsv")
         let p=Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
         let profile=TouchProfile()
+        let suggestions = CommandLine.arguments.contains("--suggestions")
         while let row=readLine() {
             let f=row.split(separator:"\t").map(String.init)
             let raw=f[2], left=f[3]=="_" ? "" : f[3]
+            if suggestions {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let choices = p.suggest(raw,after:left,phrasePrefix:left.isEmpty ? [] : [left])
+                let shown = choices.filter { $0 != raw }.prefix(2).joined(separator:"|")
+                print(row,shown,DispatchTime.now().uptimeNanoseconds-start,separator:"\t")
+                continue
+            }
             let letters = Array(raw.lowercased())
             var points = letters.compactMap { Layout.centers[$0] }
             if f.count == 5 {

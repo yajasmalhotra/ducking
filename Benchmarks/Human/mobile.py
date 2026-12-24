@@ -8,6 +8,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
+parser.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
 args = parser.parse_args()
 digest = hashlib.sha256(args.data.read_bytes()).hexdigest()
 if digest != "3dd30c30eaf9871ce14506013645f71768211ee4d59393e2534b99a946077c3b":
@@ -52,6 +53,15 @@ for key, observations in queries.items():
             for section in (split, "all"):
                 c = totals[section, i]
                 c["words"] += count
+                if args.suggestions:
+                    if typed not in gold:
+                        c["typos"] += count
+                        found = not gold.isdisjoint(answer.split("|"))
+                        was_found = not gold.isdisjoint(original.split("|"))
+                        c["first"] += count * (answer.split("|")[0] in gold)
+                        c["either"] += count * found
+                        c["lost"] += count * (was_found and not found)
+                    continue
                 if typed in gold:
                     c["false"] += count * (answer not in gold)
                     c["new false"] += count * (answer not in gold and original in gold)

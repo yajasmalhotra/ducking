@@ -140,6 +140,11 @@ final class KeyboardUITests: XCTestCase {
         check("it flowed ")
         tap(408,797)
         check("it flpwedd")
+        app.buttons["Clear"].tap()
+        enter("oct is neatest tonigjt ")
+        check("oct is neatest tonight ")
+        tap(408,797)
+        check("oct is neatest tonigjt")
     }
 
     func testConfirmNewName() throws {

@@ -47,6 +47,21 @@ private struct DetailIndex {
         data = bytes
     }
 
+    // Exact membership in the longer swipe vocabulary. Do not expand
+    // entire buckets into strings to check a possible inflection.
+    func contains(_ bytes:[UInt8]) -> Bool {
+        guard (6...14).contains(bytes.count), bytes.allSatisfy({ (97...122).contains($0) }) else { return false }
+        let bucket = Int(bytes[0]-97)*26 + Int(bytes[bytes.count-1]-97)
+        var code = UInt64(bytes.count) << 60
+        for i in 1..<(bytes.count-1) { code |= UInt64(bytes[i]-97) << (5*(i-1)) }
+        return data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            for i in offsets[bucket]..<offsets[bucket+1] {
+                if raw.loadUnaligned(fromByteOffset:Self.header+i*16,as:UInt64.self) == code.littleEndian { return true }
+            }
+            return false
+        }
+    }
+
     // Search the file-backed vocabulary for an ordered set of key
     // activations. Reject impossible spellings before decoding any text.
     func aligned(_ nearby:[(bucket:Int,cost:Double)], masks:KeySequence.Reading.Masks,
@@ -4108,6 +4123,22 @@ final class Predictor {
     }
 
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = []) -> [String] {
+        let options = rankedSuggestions(input,after:previous,phrasePrefix:phrasePrefix)
+        guard (5...14).contains(input.utf8.count), !recognizes(input), personal[input] == nil,
+              !Self.clippedNegatives.contains(input), !Self.shorthand.contains(input),
+              contractionsByLetters[input] == nil, !supplementalSpelling(input),
+              !options.contains(where:{ $0.hasPrefix(input) }) else { return options }
+        if supportedInflection(input) { return [input]+options.prefix(2) }
+        guard let repair = neighboringSpelling(input) else { return options }
+        if !repair.automatic && options.contains(repair.word) { return options }
+        var result = options.filter { $0 != repair.word }
+        result.insert(repair.word,at:repair.automatic ? 0 : min(1,result.count))
+        return Array(result.prefix(3))
+    }
+
+    // The tap scorer was trained with the original ranked shortlist.
+    // Extra spelling suggestions must not change its rank features.
+    private func rankedSuggestions(_ input:String, after previous:String, phrasePrefix:[String]) -> [String] {
         if input.isEmpty, !previous.isEmpty, let language {
             return nextWords(previous,prefix:phrasePrefix,language:language)
         }
@@ -4477,7 +4508,7 @@ extension Predictor {
         let left = previous.lowercased()
         let state = language?.encode(previous:left,prefix:[left])
         var rows = [(String,[Double])]()
-        let choices = suggest(s,after:left)
+        let choices = rankedSuggestions(s,after:left,phrasePrefix:[])
         for (rank,entry) in choices.enumerated() {
             let word = entry.lowercased(), b = Array(word)
             guard known.contains(word), ordinaryTapWord(word), !Self.shorthand.contains(word),
@@ -4580,18 +4611,123 @@ extension Predictor {
         return false
     }
 
+    // Restrict extra protection to inflections supported both by an
+    // ordinary stem and an exact, independently attested full spelling.
+    private func supportedInflection(_ s:String) -> Bool {
+        guard (6...14).contains(s.utf8.count) else { return false }
+        for suffix in ["er","est","ly","less","ful","ness","able","ed","ing","s"] where s.hasSuffix(suffix) {
+            let stem = String(s.dropLast(suffix.count))
+            if suffix == "ing", stem.hasSuffix("e"), !stem.hasSuffix("ee") { continue }
+            if stem.count >= 4 && (known.contains(stem) || recognized[stem] != nil) {
+                return detailIndex?.contains(Array(s.utf8)) == true
+            }
+        }
+        return false
+    }
+
+    // Optimal string alignment counts xy → y?x as three edits. A typist
+    // can reverse the two letters and insert a key between them in two.
+    private static func interruptedSwap(_ a:[Character], _ b:[Character]) -> Bool {
+        guard abs(a.count-b.count) == 1 else { return false }
+        let (short,long) = a.count < b.count ? (a,b) : (b,a)
+        for i in short.indices where short[i] != long[i] {
+            return i+1 < short.count && short[i] == long[i+2] && short[i+1] == long[i] &&
+                   short[(i+2)...].elementsEqual(long[(i+3)...])
+        }
+        return false
+    }
+
+    // A single edit must disrupt every unseen window. Search the overlap,
+    // extending one letter to the left for a transposition. The indices
+    // include a boundary marker at -1 and another at the end.
+    private func neighboringSpelling(_ raw:String) -> (word:String,automatic:Bool)? {
+        guard (5...14).contains(raw.utf8.count), let spelling = language?.spelling else { return nil }
+        var bytes = Array(raw.utf8)
+        guard bytes.allSatisfy({ (97...122).contains($0) }),
+              let span = spelling.unusual(bytes),
+              span.last <= span.first+4 else { return nil }
+        for i in 2..<bytes.count where bytes[i] == bytes[i-1] && bytes[i] == bytes[i-2] { return nil }
+        var winner:String?
+        func consider(_ candidate:[UInt8], plausible:Bool = true) -> Bool {
+            let word = String(decoding:candidate,as:UTF8.self)
+            guard known.contains(word) || recognized[word] != nil || terms[word] != nil else { return true }
+            guard winner == nil || winner == word, plausible, ordinaryTapWord(word),
+                  !Self.deliberateOnly.contains(word), !Self.shorthand.contains(word),
+                  !Self.fragments.contains(word),
+                  (recognized[word] ?? .max) < 12000 || known.contains(word) else { return false }
+            winner = word
+            return true
+        }
+        for i in max(0,span.last-1)...min(bytes.count-1,span.first+3) {
+            if i+1 < bytes.count && bytes[i] != bytes[i+1] {
+                bytes.swapAt(i,i+1)
+                guard consider(bytes) else { return nil }
+                bytes.swapAt(i,i+1)
+            }
+            guard i >= span.last else { continue }
+            let letter = bytes[i], point = Self.keys[Int(letter-97)]
+            bytes.remove(at:i)
+            guard consider(bytes) else { return nil }
+            bytes.insert(letter,at:i)
+            for j in Self.keys.indices where UInt8(j+97) != letter {
+                bytes[i] = UInt8(j+97)
+                guard consider(bytes,plausible:Self.keys[j].distance(point) < 1.2) else { return nil }
+            }
+            bytes[i] = letter
+            if i > span.last {
+                bytes.insert(0,at:i)
+                for c in UInt8(97)...122 {
+                    bytes[i] = c
+                    guard consider(bytes) else { return nil }
+                }
+                bytes.remove(at:i)
+            }
+        }
+        guard let winner else { return nil }
+        // A compound typo can land one key away from a different word.
+        // Keep a suggestion, but leave Space literal when another plausible
+        // interpretation survives outside the three displayed suggestions.
+        // Changing length or altering a short word needs stronger evidence.
+        let required = bytes.count < 7 || winner.utf8.count != bytes.count ? 3 : 2
+        var ambiguous = span.count < required
+        if !ambiguous {
+            let chars = Array(raw)
+            tapWords(chars) { other in
+                guard !ambiguous, other.text != winner,
+                      abs(other.letters.count-chars.count) <= 2 else { return }
+                if Self.tapDistance(chars,other.letters,limit:2) <= 2 ||
+                   Self.interruptedSwap(chars,other.letters) { ambiguous = true }
+            }
+        }
+        return (winner,!ambiguous)
+    }
+
     func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,
                     memory:EditMemory? = nil, next:String = "") -> String? {
         let s = input.lowercased()
         guard !Self.shorthand.contains(s), personal[s] == nil, !supplementalSpelling(s) else { return nil }
         if let repair = contractionsByLetters[s], !Self.protectedCase(input) { return repair }
-        if let direct = simpleCorrection(input,after:previous,taps:taps,profile:profile) { return direct }
+        if let direct = simpleCorrection(input,after:previous,taps:taps,profile:profile) {
+            guard language?.spelling?.protects(s,against:direct) != true, !supportedInflection(s) else { return nil }
+            return direct
+        }
         // The neural pass can abstain. Never widen silent edits to proper
         // names, deliberate case, existing words or expressive repeats.
         guard let model = language?.typingChoice, input == s, s.utf8.count >= 5,
               !recognizes(s), !Self.protectedCase(s), !Self.clippedNegatives.contains(s) else { return nil }
         let chars = Array(s)
         for i in 2..<chars.count where chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
+        if let result = rankedCorrection(s,chars:chars,previous:previous,taps:taps,profile:profile,
+                                         memory:memory,next:next,model:model) {
+            return supportedInflection(s) ? nil : result
+        }
+        guard let repair = neighboringSpelling(s), repair.automatic else { return nil }
+        return repair.word
+    }
+
+    private func rankedCorrection(_ s:String, chars:[Character], previous:String,
+                                  taps:[TouchProfile.Tap], profile:TouchProfile, memory:EditMemory?,
+                                  next:String, model:SwipeDecision) -> String? {
         var best = -Double.infinity, runner = best, winner:String?
         let candidates = tapCandidates(s,previous:previous,taps:taps,profile:profile)
         for (word,x) in candidates {
@@ -5346,6 +5482,46 @@ private struct NeighborSwipe {
     }
 }
 
+// Compact evidence for spelling plausibility, independent of the
+// conversational vocabulary. A zero marks the start or end of a word.
+private struct SpellingEvidence: Decodable {
+    let short, windows:Data
+
+    func protects(_ raw:String, against word:String) -> Bool {
+        guard short.count == 26*26*26, raw.utf8.count == 3, word.utf8.count == 3 else { return false }
+        func rank(_ text:String) -> Int {
+            var index = 0
+            for c in text.utf8 {
+                guard (97...122).contains(c) else { return 255 }
+                index = index*26+Int(c-97)
+            }
+            return Int(short[index])
+        }
+        let source = rank(raw)
+        // For an attested three-letter spelling require the alternative
+        // to have a rank number at least eight times smaller.
+        return source != 255 && source-rank(word) < 24
+    }
+
+    // Return starts of the first and last unattested four-letter sequences.
+    // A single substituted key must be able to explain both.
+    func unusual(_ input:[UInt8]) -> (first:Int,last:Int,count:Int)? {
+        guard windows.count == (27*27*27*27+7)/8 else { return nil }
+        var code = 0, first = 0, last = 0, count = 0
+        for i in 0...input.count {
+            let c = i == input.count ? 0 : Int(input[i])-96
+            guard (0...26).contains(c) else { return nil }
+            code = (code % (27*27*27))*27+c
+            if i >= 2 && windows[code/8] & (1 << (code%8)) == 0 {
+                if count == 0 { first = i-3 }
+                last = i-3
+                count += 1
+            }
+        }
+        return count == 0 ? nil : (first,last,count)
+    }
+}
+
 private struct SwipeDecision: Decodable {
     let weights: [[Double]]
     let bias: Double
@@ -5827,6 +6003,7 @@ private final class SwipeLanguage {
 
     private final class Parameters: Decodable {
         let window: Window?
+        let spelling: SpellingEvidence?
         let roles: Roles?
         let doubles: [String:DoubleLetter]?
         let bridge: Parameters?
@@ -5851,6 +6028,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
+    let spelling: SpellingEvidence?
     let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice: SwipeDecision?
 
     convenience init?(directory:URL) {
@@ -5907,6 +6085,7 @@ private final class SwipeLanguage {
         neighbors = p.neighbors
         shortChoice = p.shortChoice
         typingChoice = p.typingChoice
+        spelling = p.spelling
         fluency = p.fluency
         roles = p.roles
         doubles = (p.doubles ?? [:]).filter { key, pair in

@@ -1,5 +1,36 @@
 # Ducking keyboard benchmarks
 
+## Build 78 · Typed spelling recovery
+
+[Paired replays](Human/README.md#spelling-search-and-two-suggested-alternatives) against 2cb3f75. The new search checks unusual four-letter sequences for a single neighboring tap, repeated or missed key, or reversal. When another plausible word is within two edits in the tap index, the new search can offer a candidate without applying it. The original scorer still runs first for automatic edits.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) with centered taps | Build 77 | Build 78 |
+|---|---:|---:|
+| Automatic fixes out of 39,643 typos | 7,663 | 7,745 |
+| Wrong replacements of typos | 461 | 459 |
+| False edits out of 1,465,887 valid inputs | 602 | 0 |
+| First suggested alternative correct | 19,081 | 19,209 |
+| Either of two alternatives correct | 21,549 | 21,835 |
+
+There were 92 new automatic fixes, 10 previous fixes left unchanged as typed and no newly wrong automatic replacements. The two alternatives gained 288 hits and lost two. All 602 earlier false edits came from just five spellings when counting case variants separately. Repetition and inspection of both splits make this a regression check. Real-world false corrections remain possible.
+
+| Additional tests | Trials | Correct before → after | Wrong replacements before → after |
+|---|---:|---:|---:|
+| Single error | 1,491 | 837 → 852 | 17 → 16 |
+| Compound | 1,432 | 321 → 325 | 19 → 19 |
+| Clean, slang, acronyms, terms and names | 3,347 | 3,347 → 3,347 | 0 → 0 |
+| Neighbor plus internal repeat or swap, simulated contacts | 9,820 | 7,332 → 7,332 | 8 → 8 |
+| Random pair, seed 418529 | 16,440 | 3,741 → 3,752 | 192 → 192 |
+| Error plus repeated final letter, same seed | 14,259 | 7,346 → 7,351 | 24 → 24 |
+| Random pair, fresh seed 569213 | 16,481 | 3,703 → 3,710 | 165 → 164 |
+| Error plus repeated final letter, fresh seed | 14,261 | 7,321 → 7,324 | 24 → 24 |
+| macOS dictionary, centered | 190,088 | 189,741 → 189,761 | 347 → 327 |
+| macOS dictionary, jittered | 190,088 | 189,681 → 189,711 | 407 → 377 |
+
+The extra 64 informal controls were preserved. The fresh seed generated new errors over the same target vocabulary after the rules were frozen. One previous automatic fix became an abstention. On that batch, median and 95th percentile correction times on the development Mac were 165 and 283 µs before, 180 and 300 µs after. Other builds were active. These numbers exclude the editor and UI. The bundled model grew by 112,049 bytes. Regeneration produced a byte-identical file.
+
+The independent iOS simulator host test typed “oct is neatest tonigjt” with the keyboard extension. Space corrected the last word to “tonight” and Delete restored the typed spelling. The same test exercised “ig”, “idk”, a compound typo and rejection of an apostrophe repair.
+
 ## Build 77 · Adaptive tap areas
 
 [Paired simulation](Human/README.md#adaptive-tap-areas) against ad12f5c. The first two motion seeds helped evaluate the boundary policy. The third used a new draw. The visible layout and sampled points are identical in both builds.

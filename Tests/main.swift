@@ -178,6 +178,32 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    for raw in ["Oct","oct","aps","neatest","IDK","ig","realllly","TONIGJT","toNigjt"] {
+        expect(typeLine(raw+" ") == raw+" ","preserve an intentional spelling "+raw)
+    }
+    expect(typeLine("teh ") == "the ","a frequent transposition can beat a short spelling")
+    _ = typeLine("tonigjt")
+    expect(typing.highlightedOption == "tonight" && typing.displayedOptions.first == "tonigjt",
+           "show the proposed neighbor and the literal")
+    typing.tap(" ")
+    expect(text == "tonight ","restore a neighboring key")
+    typing.backspace()
+    expect(text == "tonigjt","restore the typed word on delete")
+    expect(typeLine("tonigjt ") == "tonigjt ","respect rejection on a broader search")
+    expect(typeLine("overwhleming ") == "overwhelming ","reverse an internal pair outside the core vocabulary")
+    _ = typeLine("enforcment")
+    expect(typing.displayedOptions.contains("enforcement"),"offer the missing letter")
+    for raw in ["twitcdh","whatsoeer","expexted"] {
+        _ = typeLine("")
+        for c in raw { typing.tap(String(c),at:Layout.centers[c]) }
+        typing.tap(" ")
+        expect(text == raw+" ","do not silently resolve ambiguous centered taps "+raw+" → "+text)
+    }
+    // Without touch coordinates the existing scorer has no penalty for
+    // landing at the center of the neighboring key.
+    expect(typeLine("expexted ") == "expected ","retain the original no-touch repair")
+}
+do {
     expect(typeLine("samrtlly ") == "smartly ","transposition plus repeated tap")
     expect(typeLine("flwoedd ") == "flowed ","final bounce after transposition")
     expect(typing.undoLast(),"undo compound correction")
