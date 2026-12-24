@@ -19,6 +19,10 @@ import SwiftUI
 
 extension Board {
     @MainActor func exercise(_ w:CGFloat, _ h:CGFloat) async {
+        if CommandLine.arguments.contains("--refresh") {
+            await exerciseLabels(w,h)
+            return
+        }
         var actual = "", expected = ""
         typing.context = { actual }
         typing.insert = { actual += $0 }
@@ -120,5 +124,58 @@ extension Board {
         guard !Task.isCancelled else { return }
         let result = failures.isEmpty ? "PASS" : failures.joined(separator:", ")
         try? result.write(to:URL.cachesDirectory.appending(path:"panels.txt"),atomically:true,encoding:.utf8)
+    }
+}
+
+// Count SwiftUI view construction in the temporary simulator source.
+// These counts are independent of the number of frames the GPU draws.
+@MainActor enum FaceTrace {
+    static var frames = [Int:CGRect]()
+    static func aligned(_ w:CGFloat, _ h:CGFloat) -> Bool {
+        guard let first = frames[0] else { return false }
+        for (y,count) in [10,9,7].enumerated() {
+            for x in 0..<count {
+                guard let frame = frames[10*y+x],
+                      abs(frame.width-w) < 1, abs(frame.height-h) < 1,
+                      abs(frame.midY-first.midY-CGFloat(y)*h) < 1,
+                      abs(frame.midX-first.midX-(CGFloat(x)+CGFloat(10-count)/2)*w) < 1 else { return false }
+            }
+        }
+        return true
+    }
+    static var updates = 0, labels = 0
+    static func board() { updates += 1 }
+    static func label() { labels += 1 }
+}
+
+extension Board {
+    @MainActor func exerciseLabels(_ w:CGFloat, _ h:CGFloat) async {
+        func settle() async { try? await Task.sleep(for:.milliseconds(80)) }
+        try? await Task.sleep(for:.milliseconds(750))
+        let start = FaceTrace.updates, initial = FaceTrace.labels
+        for i in 0..<20 {
+            typing.options = i.isMultiple(of:2) ? ["the","and","to"] : ["in","of","for"]
+            await settle()
+        }
+        let updates = FaceTrace.updates-start, labels = FaceTrace.labels-initial
+        var result = "board=\(updates) labels=\(labels)"
+        if !FaceTrace.aligned(w,h) { result += " misaligned" }
+        // A frozen view that ignores real changes is not a speedup.
+        for change in 0..<6 {
+            let before = FaceTrace.labels
+            switch change {
+            case 0: typing.shift.toggle()
+            case 1: typing.symbols = true
+            case 2: typing.alternate = true
+            case 3: typing.symbols = false
+            case 4: trackpad = true
+            default: trackpad = false
+            }
+            await settle()
+            if !FaceTrace.aligned(w,h) { result += " misaligned" }
+            if FaceTrace.labels-before < 26 { result += " missed=\(change)" }
+        }
+        guard !Task.isCancelled else { return }
+        try? result.write(to:URL.cachesDirectory.appending(path:"refresh.txt"),atomically:true,encoding:.utf8)
     }
 }

@@ -178,6 +178,63 @@ private struct KeyPreview: View {
     }
 }
 
+private func keyFace(label:String,icon:Bool,fill:Color,portraitExtension:Bool) -> some View {
+    Group {
+        if icon { Image(systemName:label).font(.system(size:21,weight:.regular)) }
+        else { Text(label).font(.system(size:label.count > 1 ? 17 : (label.first?.isLowercase == true ? 25 : 22))) }
+    }
+    .frame(maxWidth:.infinity,maxHeight:.infinity)
+    .environment(\.symbolVariants,.none)
+    .contentTransition(.identity)
+    .background(fill,in:RoundedRectangle(cornerRadius:7.5,style:.continuous))
+    .padding(.horizontal,TapGrid.horizontal).padding(.top,TapGrid.vertical)
+    .padding(.bottom,portraitExtension ? 7 : TapGrid.vertical)
+    .contentShape(Rectangle())
+}
+
+// Prediction publication, fading bubbles and moving swipe trails should
+// not rebuild 26 labels. Keep the live UIKit surface and previews outside
+// this layer. Only the accessibility action needs the editor reference.
+private struct LetterFaces: View, Equatable {
+    struct Layout: Equatable {
+        let rows:[String]
+        let w,h:CGFloat
+        let shift,blank,portrait,calibrating:Bool
+        let target:Character?
+        let pressed:String?
+        let key,ink,accent,accentInk:Color
+    }
+
+    let typing:Typing
+    let layout:Layout
+
+    static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.typing === rhs.typing && lhs.layout == rhs.layout
+    }
+
+    var body:some View {
+        let l = layout
+        // EquatableView needs one layout root to keep all positions in
+        // the same coordinate space.
+        ZStack(alignment:.topLeading) {
+            ForEach(l.rows.indices,id:\.self) { y in
+                let row = Array(l.rows[y])
+                ForEach(row.indices,id:\.self) { x in
+                    let s = String(row[x])
+                    let active = l.target == row[x] || l.pressed == s
+                    keyFace(label:l.blank ? "" : (l.shift ? s.uppercased() : s),icon:false,
+                            fill:active ? l.accent : l.key,portraitExtension:l.portrait)
+                        .foregroundStyle(active ? l.accentInk : l.ink)
+                        .frame(width:l.w,height:l.h)
+                        .position(x:(Double(x)+(11-Double(row.count))/2)*l.w,y:(Double(y)+0.5)*l.h)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { if !l.calibrating { typing.tap(s) } }
+                }
+            }
+        }
+    }
+}
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
@@ -264,18 +321,8 @@ struct Board: View {
         return typing.alternate ? ["[]{}#%^*+=","_\\|~<>€£¥",".,?!'•…"] : ["1234567890","-/:;()$&@",".,?!'\"+"]
     }
     private func tile(_ label: String, icon: Bool = false, fill: Color? = nil) -> some View {
-        Group {
-            if icon { Image(systemName:label).font(.system(size:21,weight:.regular)) }
-            else { Text(label).font(.system(size:label.count > 1 ? 17 : (label.first?.isLowercase == true ? 25 : 22))) }
-        }
-        .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .environment(\.symbolVariants,.none)
-        .contentTransition(.identity)
-        .background(fill == nil || fill == key ? keyFill : (fill ?? key),
-                    in:RoundedRectangle(cornerRadius:7.5,style:.continuous))
-        .padding(.horizontal,TapGrid.horizontal).padding(.top,TapGrid.vertical)
-        .padding(.bottom,portraitExtension ? 7 : TapGrid.vertical)
-        .contentShape(Rectangle())
+        keyFace(label:label,icon:icon,fill:fill == key ? keyFill : (fill ?? keyFill),
+                portraitExtension:portraitExtension)
     }
     private func tapGrid(_ w:CGFloat, _ h:CGFloat) -> TapGrid {
         TapGrid(width:w,height:h,areas:typing.preferences.tapAreas,rows:rows)
@@ -468,21 +515,12 @@ struct Board: View {
 
     private func grid(_ w:CGFloat, _ h:CGFloat) -> some View {
         ZStack(alignment:.topLeading) {
-            ForEach(0..<3,id:\.self) { y in
-                let row = Array(rows[y])
-                let pressedKey = trail.last.map { letter(at:$0,width:w,height:h) }
-                ForEach(row.indices,id:\.self) { x in
-                    let s = String(row[x])
-                    let pressed = pressedKey == s
-                    let highlighted = target == row[x] || (pressed && (bubble == nil || !typing.preferences.previews))
-                    tile(trackpad ? "" : (typing.shift ? s.uppercased() : s),fill:highlighted ? accent : key)
-                        .foregroundStyle(highlighted ? colors.actionText : ink)
-                        .frame(width:w,height:h)
-                        .position(x:(Double(x)+(11-Double(row.count))/2)*w,y:(Double(y)+0.5)*h)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { if !calibrating { typing.tap(s) } }
-                }
-            }
+            let pressed = bubble == nil || !typing.preferences.previews
+                ? trail.last.map { letter(at:$0,width:w,height:h) } : nil
+            LetterFaces(typing:typing,layout:.init(rows:rows,w:w,h:h,shift:typing.shift,blank:trackpad,
+                portrait:portraitExtension,calibrating:calibrating,target:target,pressed:pressed,
+                key:keyFill,ink:ink,accent:accent == key ? keyFill : accent,accentInk:colors.actionText))
+                .equatable()
             #if !os(iOS)
             if typing.preferences.swipeSensitivity != .off && trail.count > 3 && bubble == nil && choices.isEmpty && !typing.symbols && !typing.field.literal && !calibrating {
                 Path { path in path.addLines(Array(trail.suffix(55))) }

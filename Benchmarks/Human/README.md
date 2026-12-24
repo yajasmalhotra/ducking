@@ -2246,3 +2246,31 @@ for mode in --normal --reduce; do
     grep -qx PASS "$d/panels.$mode" || exit 1
 done
 ```
+
+## Letter label updates
+
+The preview fixture can count how many times SwiftUI evaluates the label builder for the three letter rows. It mounts the real board with no predictive model, alternates two sets of suggestions 20 times at requested 80 ms intervals and records the board and label counts. It then toggles Shift, switches through numbers and alternate symbols, restores letters and enters and leaves cursor mode. All six transitions must rebuild the labels. The fixture checks the dimensions and relative positions of all 26 frames on each layout, allowing less than one point for rounding.
+
+On a disposable 440 × 956 point simulator, set `id` to the simulator identifier and `d` to an absolute scratch directory. The optional path to `build-preview-probe.sh` chooses a previous board implementation while keeping the same harness.
+
+```sh
+git show fb184c3:Shared/Board.swift > "$d/before.swift"
+app=local.ducking.PreviewProbe
+for version in before after; do
+    board="$d/before.swift"
+    if test "$version" = after; then board=Shared/Board.swift; fi
+    probe=$(bash Benchmarks/Human/build-preview-probe.sh "$board")
+    xcrun simctl install "$id" "$probe"
+    output="$(xcrun simctl get_app_container "$id" "$app" data)/Library/Caches/refresh.txt"
+    if test -e "$output"; then mv "$output" "$d/previous.$version"; fi
+    xcrun simctl launch --terminate-running-process "$id" "$app" --refresh
+    sleep 7
+    mv "$output" "$d/labels.$version"
+    cat "$d/labels.$version"
+    echo
+done
+grep -Eq '^board=([2-9][0-9]|[1-9][0-9]{2,}) labels=[1-9][0-9]*$' "$d/labels.before"
+grep -Eq '^board=([2-9][0-9]|[1-9][0-9]{2,}) labels=0$' "$d/labels.after"
+```
+
+Counts can vary across runs. One prediction change may trigger multiple SwiftUI updates. This measures construction of label views, not the number of frames displayed or the time from tap to insertion.

@@ -1,5 +1,26 @@
 # Ducking keyboard benchmarks
 
+## Build 95 · Reuse unchanged letter labels
+
+The [letter label fixture](Human/README.md#letter-label-updates) alternated two sets of suggestions 20 times. On the 440 × 956 simulator the previous board rebuilt letter labels 988 times across 38 board updates. The new board rebuilt them zero times across 37 updates. The initial render is excluded. All six subsequent changes to Shift, symbols and trackpad mode refreshed all 26 letters. A deliberately broken layout failed the key-position check. This counts SwiftUI work and does not measure GPU frames, battery life or tap latency.
+
+### First-opening investigation
+
+Temporary instrumentation in a separate simulator build showed the keyboard process surviving three launches of the host. In four separate process starts the predictor was ready 61–64 ms after editor initialization. The touch grid registered 182–184 ms after initialization. These are internal timestamps on the previous implementation. Registration can precede visible presentation. An experiment deferring the spelling checker shifted work to later in the opening and was discarded.
+
+The final comparison used uninstrumented Release extensions and the [host guide probe](Human/README.md#keyboard-reappearance). Each trial terminated the test host, installed one keyboard, then launched the host with two repeat openings. Order was 94, 95, 95, 94, 95, 94, 94, 95. Each measurement starts at focus. The same simulator used dark appearance, standard text and a 75 point system footer throughout.
+
+| Host guide measurement | Samples per build | Build 94 median | Build 95 median |
+|---|---:|---:|---:|
+| First request for final height | 4 | 583.1 ms | 579.3 ms |
+| First opening within 1 pt of final height | 4 | 592.7 ms | 589.1 ms |
+| Largest rise between samples on first opening | 4 | 224.5 pt | 224.3 pt |
+| Repeat opening within 1 pt of final height | 8 | 422.2 ms | 418.2 ms |
+
+Every initial opening reported 75, 299 and 347 points in sequence. The first trial took 1,225 ms to settle, and the other seven took 568–595 ms. The small differences between medians do not establish a startup speedup. The first-opening jump remains visible in the host measurements.
+
+Both Release builds passed, including local iPhone signature verification. The full regression suite passed. On the 440-point simulator the installed extension passed mode switches, adaptive tap boundaries, key previews, swipe insertion and typed repairs. In dark-mode recordings the most common keycap edges on four sampled horizontal lines agreed within one point of Build 94.
+
 ## Build 94 · Switching panels
 
 In the [402 × 253 point fixture](Human/README.md#panel-changes), the spacebar's touch frame previously moved up 8.25 points and grew from 50 to 51.25 points on entering emoji. It now keeps the same position and height. In a synthetic interrupted hold, the driver requested ABC 35 ms after starting Delete, with a 120 ms repeat delay. The old handlers deleted six characters by the end of the test. The new handlers deleted one and cleared the repeat task. Both normal and forced Reduce Motion paths passed. A temporary full-width variant on a 756 point iPad mini simulator also kept its 56 point bottom row fixed. This test bypasses UIKit touch delivery.
