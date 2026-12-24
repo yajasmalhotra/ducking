@@ -2381,12 +2381,14 @@ do {
     }
     let accepted = Set(["tomorrow","separate","occurred","definitely","something","recommend",
                         "experience","suspicious","hopefully","expected","carrying",
-                        "movement","purposes","overdue","formal","minister"])
+                        "movement","purposes","overdue","formal","minister",
+                        "competitive","beautiful","separately","religion","spacecraft","articles"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
                               ("","hopefylly","Hopefully"), ("were ","expecred","expected"),
-                              ("be ","carryibg","carrying")] {
+                              ("be ","carryibg","carrying"), ("be ","competitve","competitive"),
+                              ("so ","beatiful","beautiful"), ("reported ","separatly","separately")] {
         opening(raw,prefix:prefix)
         let original = text
         expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)
@@ -2408,11 +2410,27 @@ do {
     expect(text == "please seperate ","honor explicit choice of quoted spelling")
     editor.resetPreferences()
     for raw in ["recommand","someting","SEPERATE","ToMMorow","definite","tomorrow",
-                "experince","supicious","exprience","movemdnt","purpoees","overdye","fotmal","minidter"] {
+                "experince","supicious","exprience","movemdnt","purpoees","overdye","fotmal","minidter",
+                "reigion","spaecraft","COMPETITVE","CompetitVE","competit"] {
         opening(raw,prefix:"try ")
         editor.tap(" ")
         expect(text == "try "+raw+" ","keep protected system input "+raw)
     }
+    opening("artcles",prefix:"an ")
+    expect(editor.highlightedOption == "articles","show the plural candidate")
+    editor.tap(" ")
+    expect(text == "an artcles ","keep the literal when a singular ending competes")
+    opening("artcles",prefix:"try ")
+    editor.tap(" ")
+    expect(text == "try articles ","retain an existing contextual plural repair")
+    editor.resetPreferences()
+    opening("competitve",prefix:"be ")
+    expect(editor.highlightedOption == "competitive","highlight the missing vowel")
+    editor.choose("competitve")
+    opening("competitve",prefix:"be ")
+    editor.tap(" ")
+    expect(text == "be competitve ","keep an explicitly chosen spelling after a missed key")
+    editor.resetPreferences()
     opening("expecred",prefix:"were ")
     editor.choose("expecred")
     opening("expecred",prefix:"were ")
@@ -2420,6 +2438,9 @@ do {
     expect(text == "were expecred ","respect literal choice for a neighboring-key typo")
     editor.resetPreferences()
     editor.systemRecognizes = { _ in true }
+    opening("competitve",prefix:"be ")
+    editor.tap(" ")
+    expect(text == "be competitve ","preserve a learned missing-vowel spelling")
     opening("expecred",prefix:"were ")
     editor.tap(" ")
     expect(text == "were expecred ","respect a system spelling despite the neighbor match")
@@ -2436,8 +2457,11 @@ do {
     editor.tap(" ")
     expect(text == "Tommorow ","manual Shift protects uncommon spelling")
     var overrides = Preferences()
-    overrides.words = ["seperate"]
+    overrides.words = ["seperate","competitve"]
     editor.apply(overrides)
+    opening("competitve",prefix:"be ")
+    editor.tap(" ")
+    expect(text == "be competitve ","personal spelling wins over a missing-vowel match")
     opening("seperate",prefix:"please ")
     editor.tap(" ")
     expect(text == "please seperate ","personal spelling wins over system agreement")

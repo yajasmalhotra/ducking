@@ -207,6 +207,24 @@ final class KeyboardUITests: XCTestCase {
                        file:file,line:line)
     }
 
+    func testMissingKeyRepair() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("be competitve ")
+        expectText(field,"be competitive ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"be competitve",ignoreCase:true)
+        enter(" ")
+        expectText(field,"be competitve ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("law enforcment ")
+        expectText(field,"law enforcement ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        // Both region and religion are plausible.
+        enter("the reigion ")
+        expectText(field,"the reigion ",ignoreCase:true)
+    }
+
     func testNeighboringKeyRepair() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

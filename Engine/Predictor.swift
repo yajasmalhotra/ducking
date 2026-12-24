@@ -5301,11 +5301,12 @@ extension Predictor {
             (a.count == word.utf8.count && reorderedTriple(raw) == word)
     }
 
-    // A centered contact can still be a slip onto the next key. The
-    // changed key must explain every unfamiliar four-letter sequence.
-    // Require more intact letters on either side when only one is rare.
+    // A highlighted repair can fill a gap or correct a centered contact
+    // on a neighboring key. Require agreement with the system dictionary
+    // in the editor and check plausible two-slip readings off the bar.
     func keySlipCandidate(_ raw:String, preview:String) -> Bool {
-        guard (6...14).contains(raw.utf8.count), raw.utf8.count == preview.utf8.count,
+        let missing = preview.utf8.count == raw.utf8.count + 1
+        guard (6...14).contains(raw.utf8.count), missing || raw.utf8.count == preview.utf8.count,
               raw.first == preview.first, raw.last == preview.last, raw != preview,
               (recognized[preview] ?? .max) < 12000, ordinaryTapWord(preview),
               personal[preview] == nil, !Self.shorthand.contains(preview),
@@ -5315,12 +5316,29 @@ extension Predictor {
               !raw.hasSuffix("in"), personal[raw] == nil else { return false }
         let a = Array(raw.utf8), b = Array(preview.utf8)
         guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
-              let i = a.indices.first(where:{ a[$0] != b[$0] }),
-              Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2,
-              a[(i+1)...].elementsEqual(b[(i+1)...]),
-              let span = language?.spelling?.unusual(a), span.first+3 >= i, span.last <= i,
-              span.count >= 2 || (a.count >= 7 && i >= 2 && i+2 < a.count),
-              detailIndex?.contains(a) == false, !supplementalSpelling(raw) else { return false }
+              let i = a.indices.first(where:{ a[$0] != b[$0] }) else { return false }
+        let span = language?.spelling?.unusual(a)
+        if missing {
+            guard i >= 2, a.count-i >= 2, a[i...].elementsEqual(b[(i+1)...]) else { return false }
+            // Every unfamiliar sequence must cross the missing contact.
+            if let span {
+                guard span.first+3 >= i, span.last < i else { return false }
+            } else if a.count < 7 { return false }
+            // Outside common spoken words, only restore a vowel in a
+            // consonant cluster. Without an unseen sequence, require
+            // at least three consecutive consonants around the gap.
+            if spoken[preview] == nil {
+                func consonant(_ c:UInt8) -> Bool { !"aeiou".utf8.contains(c) }
+                guard !consonant(b[i]), consonant(a[i-1]), consonant(a[i]),
+                      span != nil || consonant(a[i-2]) || consonant(a[i+1]) else { return false }
+            }
+        } else {
+            guard Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2,
+                  a[(i+1)...].elementsEqual(b[(i+1)...]),
+                  let span, span.first+3 >= i, span.last <= i,
+                  span.count >= 2 || (a.count >= 7 && i >= 2 && i+2 < a.count) else { return false }
+        }
+        guard detailIndex?.contains(a) == false, !supplementalSpelling(raw) else { return false }
         for j in 2..<a.count where a[j] == a[j-1] && a[j] == a[j-2] { return false }
         return !hasSpellingRival(a,except:preview,budget:2,mode:.competing)
     }

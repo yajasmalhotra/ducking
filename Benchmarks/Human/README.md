@@ -2099,6 +2099,34 @@ Each single-slip pair starts with a selected word and its preceding word. Both t
 
 Seed 883721 and the earlier compound inputs from Build 86 informed development. The other five seeds were held out. Test the installed extension using `testNeighboringKeyRepair` on a fresh keyboard fixture.
 
+## Missing letters on Space
+
+Use the simulator, mobile dataset, and compilation steps from [iOS spelling agreement](#ios-spelling-agreement) with reference ae431df. Call the two executables `ios95` and `ios96`. Score the contextual and opening mobile inputs as in that section. Use the same English sentences as in [neighboring keys on first use](#neighboring-keys-on-first-use).
+
+```sh
+python3 Benchmarks/Human/spelling_controls.py --omit --dictionary /usr/share/dict/words > "$d/dict96"
+for seed in 962131 963251; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --omit --seed "$seed" > "$d/omit.$seed"
+done
+for seed in 887419 887883 888127 888451 963007 963047 963109 963113; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/double.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --endpoint-motion --seed "$seed" > "$d/edge.$seed"
+done
+for prefix in 88 963; do
+    python3 Benchmarks/Human/spelling_controls.py --omit --inputs "$d"/double."$prefix"* "$d"/edge."$prefix"* > "$d/mixed.$prefix"
+done
+for f in dict96 omit.962131 omit.963251 mixed.88 mixed.963; do
+    for tag in 95 96; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.95" "$d/$f.96"
+done
+```
+
+Each omission pair keeps the previous word, the hand bias, and all other tap coordinates identical. The generator selects an internal position uniformly from a 7–13 letter target and drops that contact. The dictionary and compound screens include unranked spellings obtainable by dropping one internal contact from a top 12,000 word. These screens use only the raw input. Both include potential cases that the implementation excludes. The seeds starting with 963 were drawn after freezing the candidate. They are fresh trials from the same sentence pool and may repeat words seen during development.
+
+Run `testMissingKeyRepair` on the installed keyboard for an independent test through the host text field.
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

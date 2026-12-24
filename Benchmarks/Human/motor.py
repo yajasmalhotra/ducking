@@ -8,6 +8,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("sentences", type=Path)
 parser.add_argument("--seed", type=int, default=593617)
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--omit", action="store_true",
+                  help="Skip one internal contact while retaining the other clean tap coordinates")
 mode.add_argument("--single-slip", action="store_true",
                   help="One internal neighboring key, paired with the same word and touch noise")
 mode.add_argument("--endpoint-motion", action="store_true",
@@ -107,7 +109,18 @@ def single_slip(word):
     return raw, ",".join(clean), ",".join(miss)
 
 
-for left,word in rng.sample(samples, 4000 if args.single_slip else 16000):
+if args.omit:
+    samples = [(left, word) for left, word in samples if len(word) >= 7]
+for left,word in rng.sample(samples, 4000 if args.single_slip or args.omit else 16000):
+    if args.omit:
+        index = rng.randrange(1, len(word)-1)
+        bias = rng.uniform(-.10, .10), rng.uniform(-.08, .08)
+        taps = [",".join(f"{x + min(.49, max(-.49, bias[axis] + rng.gauss(0, .11))):.3f}"
+                         for axis, x in enumerate(centers[c])) for c in word]
+        print("clean", word, word, left, ",".join(taps), sep="\t")
+        del taps[index]
+        print("omit", word, word[:index] + word[index+1:], left, ",".join(taps), sep="\t")
+        continue
     if args.single_slip:
         raw, clean, miss = single_slip(word)
         print("clean", word, word, left, clean, sep="\t")

@@ -1,5 +1,34 @@
 # Ducking keyboard benchmarks
 
+## Build 96 · Missed taps inside a word
+
+[Paired iOS 27.3 simulator replays](Human/README.md#missing-letters-on-space) against ae431df. When the editor would leave a word unchanged, it can now fill one internal gap if the highlighted word keeps at least two letters on each side. The spelling must be unknown, iOS must agree with the change, and no plausible competing spelling within two typing slips can remain. For less common targets, only a missing vowel in a group of consonants qualifies. There are no per-example spelling overrides.
+
+| Recorded [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) occurrences | Build 95 | Build 96 |
+|---|---:|---:|
+| Fixed out of 12,899 typos after another word | 2,849 | 2,856 |
+| Correct highlight left unchanged out of 6,989 after another word | 4,266 | 4,259 |
+| Fixed out of 4,352 sentence-opening typos | 779 | 781 |
+| Wrong replacements of typos across both sets | 112 | 112 |
+| False changes to 399,712 valid occurrences | 0 | 0 |
+
+The nine additional fixes span six distinct input and context pairs. All matched the active highlight. Five of the seven additional contextual fixes were in the test split. No correct fixes were lost.
+
+| Simulated contacts | Build 95 | Build 96 |
+|---|---:|---:|
+| Fixed out of 4,000 internal omissions used in development | 723 | 746 |
+| Fixed out of 4,000 fresh internal omissions | 723 | 736 |
+| Wrong replacements across the two omission sets | 73 | 73 |
+| False changes across 8,000 paired clean spellings | 1 | 1 |
+
+The clean error in both builds changed lowercase “asturian” to “austrian” after “the”. The simulator's English checker rejected both “asturian” and “Asturian”. The generator reuses a sentence pool, so the fresh trials can repeat target words. Neither the recorded nor simulated sets estimate accuracy on a particular person's phone.
+
+A prototype allowed any missing letter for all eligible ranks. It added three false replacements on 332 dictionary controls. The final version changed none of the baseline outputs on those 332 controls or 729 screened compound trials. The baseline still made nine wrong dictionary changes. The editor checked Delete and a second Space for every replacement in the 38,025 replay rows. All passed.
+
+With Xcode idle, 3,722 contextual inputs were replayed in order 95, 96, 96, 95, 96, 95, 95, 96. Median Space time across runs stayed at 0.139 ms. The median of the four 95th percentiles rose from 0.269 to 0.286 ms. The 99th percentiles ranged from 0.374 to 0.381 ms before and 0.390 to 0.479 ms after. These are simulator editor costs, excluding keyboard presentation and the host text proxy.
+
+The Swift suite, both Release builds and local iPhone signature check passed. Four installed extension tests passed on the 440-point simulator. In the new test, Space repaired “be competitve” and “law enforcment”, Delete and a second Space kept the rejected spelling, and “the reigion” remained unchanged.
+
 ## Build 95 · Reuse unchanged letter labels
 
 The [letter label fixture](Human/README.md#letter-label-updates) alternated two sets of suggestions 20 times. On the 440 × 956 simulator the previous board rebuilt letter labels 988 times across 38 board updates. The new board rebuilt them zero times across 37 updates. The initial render is excluded. All six subsequent changes to Shift, symbols and trackpad mode refreshed all 26 letters. A deliberately broken layout failed the key-position check. This counts SwiftUI work and does not measure GPU frames, battery life or tap latency.
