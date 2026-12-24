@@ -10,6 +10,7 @@ parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
 parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--contextual", action="store_true", help="Replay 6–14 letter lowercase words after a typed word in Space.swift")
 mode.add_argument("--openings", action="store_true", help="Score title-cased first words through Space.swift --sentence")
 mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
 mode.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
@@ -33,7 +34,10 @@ with args.data.open() as source:
                 if typed.isascii() and typed.isalpha() and typed.istitle() and len(typed) >= 2:
                     queries[typed.lower(), left][split, gold] += row["count"]
                 break
-            if args.prefixes:
+            if args.contextual:
+                if left != "_" and typed.isascii() and typed.isalpha() and typed.islower() and 6 <= len(typed) <= 14:
+                    queries[typed, left][split, gold] += row["count"]
+            elif args.prefixes:
                 if typed.isalpha() and typed.lower() in gold:
                     completion = frozenset([typed.lower()])
                     for end in range(1, len(typed)):
@@ -53,7 +57,7 @@ for file in args.runs:
     with file.open() as source:
         for line, key in zip(source, queries, strict=True):
             fields = line.rstrip().split("\t")
-            if args.openings:
+            if args.openings or args.contextual:
                 tag, blank, raw, previous, answer, preview, reversible = fields
                 assert reversible == "true"
             else:
@@ -98,6 +102,8 @@ for key, stats in sorted(totals.items()):
     print(*key, dict(stats))
 if args.prefixes:
     assert totals["all", 0]["words"] == 4459062
+elif args.contextual:
+    assert (len(queries), totals["all", 0]["words"], totals["all", 0]["typos"]) == (18607, 273538, 12899)
 elif args.openings:
     assert (totals["all", 0]["words"], totals["all", 0]["typos"]) == (143425, 4352)
 else:

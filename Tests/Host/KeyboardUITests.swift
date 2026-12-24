@@ -164,19 +164,46 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"if theu ")
     }
 
+    // The extension and this host run in separate processes. A tap can
+    // return before the host publishes its new accessibility value.
+    private func expectText(_ field:XCUIElement, _ expected:String, ignoreCase:Bool = false,
+                            file:StaticString = #filePath, line:UInt = #line) {
+        let predicate = NSPredicate(format:ignoreCase ? "value ==[c] %@" : "value == %@",expected)
+        let update = XCTNSPredicateExpectation(predicate:predicate,object:field)
+        let result = XCTWaiter.wait(for:[update],timeout:2)
+        XCTAssertEqual(result,.completed,"Expected \(expected.debugDescription), got \(String(describing:field.value))",
+                       file:file,line:line)
+    }
+
+    func testEndpointRepairs() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hcildrren ")
+        expectText(field,"Children ")
+        tap(408,797)
+        expectText(field,"Hcildrren")
+        enter(" ")
+        expectText(field,"Hcildrren ")
+        app.buttons["Clear"].tap()
+        enter("and bloockign ")
+        expectText(field,"and blocking ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"and bloockign",ignoreCase:true)
+    }
+
     func testAutomaticInitial() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
         // Undo persists a case-insensitive veto across host launches.
         // Use a different spelling from the mid-sentence typing test.
         enter("confidebxe")
-        XCTAssertEqual(field.value as? String,"Confidebxe")
+        expectText(field,"Confidebxe")
         enter(" ")
-        XCTAssertEqual(field.value as? String,"Confidence ")
+        expectText(field,"Confidence ")
         tap(408,797)
-        XCTAssertEqual(field.value as? String,"Confidebxe")
+        expectText(field,"Confidebxe")
         enter(" ")
-        XCTAssertEqual(field.value as? String,"Confidebxe ")
+        expectText(field,"Confidebxe ")
     }
 
     func testCompoundTyping() throws {

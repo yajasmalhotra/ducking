@@ -22,14 +22,14 @@ def controls():
                 break
 
 
-def compare(before, after):
+def compare(before, after, contextual=False):
     groups = defaultdict(Counter)
     with before.open() as a, after.open() as b:
         for left, right in zip(a, b, strict=True):
             x, y = (line.rstrip("\n").split("\t") for line in (left, right))
-            assert len(x) in (7, 8) and x[:-3] == y[:-3]
+            assert len(x) in (7, 8, 9) and x[:-3] == y[:-3]
             kind, target, raw, prefix = x[:4]
-            assert prefix == "_" and raw.islower()
+            assert (contextual or prefix == "_") and raw.islower()
             old, new = x[-3].lower(), y[-3].lower()
             c = groups[kind]
             c["inputs"] += 1
@@ -40,21 +40,32 @@ def compare(before, after):
             c["wrong after"] += new not in (target, raw)
             c["added wrong"] += new not in (target, raw, old)
             c["changed"] += x[-3] != y[-3]
+            if len(x) == 9:
+                # The comparison above also verifies that adaptive tap
+                # targets produced the same pre-Space text in each run.
+                typed = x[-4].lower()
+                c["remapped"] += typed != raw
+                c["wrong replacement before"] += old not in (typed, target)
+                c["wrong replacement after"] += new not in (typed, target)
+                c["new wrong replacement"] += new not in (typed, target, old)
+                c["lost correct taps"] += typed == target and new != target and old == target
             c["new preview mismatch"] += new != old and new != raw and y[-3] != y[-2]
             c["failed undo"] += y[-1] != "true"
-            c["lost initial capital"] += not y[-3][0].isupper()
+            if not contextual:
+                c["lost initial capital"] += not y[-3][0].isupper()
     for kind, stats in groups.items():
         print(kind, dict(stats))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--contextual", action="store_true", help="Compare lowercase runs with preceding text")
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("runs", type=Path, nargs="*")
     args = parser.parse_args()
-    if args.controls and not args.runs:
+    if args.controls and not args.runs and not args.contextual:
         controls()
     elif not args.controls and len(args.runs) == 2:
-        compare(*args.runs)
+        compare(*args.runs, contextual=args.contextual)
     else:
         parser.error("Specify --controls or provide two Space.swift runs")

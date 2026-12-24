@@ -1,5 +1,43 @@
 # Ducking keyboard benchmarks
 
+## Build 84 · Adaptive tap areas and two-error words
+
+### How much do adaptive tap areas help?
+
+[Same-build comparison](Human/README.md#adaptive-tap-areas) with the setting off and on. Both runs use the same three seeds and key positions. Only the shared hit boundaries move. Automatic corrections remain enabled in both committing runs.
+
+| Simulation | Fixed | Adaptive | Improved | Regressed |
+|---|---:|---:|---:|---:|
+| Wrong letters in 70,127 taps before Space | 1,039 | 788 | 268 | 17 |
+| Wrong words in 12,600 separate trials with Space | 419 | 337 | 84 | 2 |
+| Wrong words with consistent directional drift, 2,100 trials | 157 | 95 | 63 | 1 |
+| Wrong texting abbreviations, 2,100 trials | 38 | 35 | 3 | 0 |
+
+The final two rows are subsets of the second. Both settings got all 12,540 centered taps right. Adaptation introduced 14 errors on otherwise correctly tapped words before Space. In the separate committing runs both settings lost the same three of 11,632 words whose raw taps spelled the intended word. These simulations test the tradeoff at shared boundaries. They do not measure a specific person's improvement.
+
+On the iOS 27.3 simulator, the installed extension initially gave M for a tap 2.25 points inside M after “good mor”. After four repetitions of “good morning”, the same tap gave N. A center tap still gave M.
+
+### When one of two errors is at the start or end
+
+[Editor replays](Human/README.md#first-and-last-letter-errors) against 2b2e23e. After existing corrections abstain, a complete run of 7–14 tapped letters can use the highlighted candidate if just one end changed. Ducking checks for unusual letter sequences, two plausible typing slips and competing spellings in the vocabulary and personal dictionary. This runs at a word boundary and adds no model data.
+
+| Input | Correct, 83 → 84 | Wrong replacements, 83 → 84 |
+|---|---:|---:|
+| 15,798 simulated two-error words, seed 845513 | 545 → 1,266 | 238 → 238 |
+| 15,798 fresh simulated two-error words, seed 846187 | 478 → 1,196 | 271 → 271 |
+| 31,596 paired correctly spelled controls | 31,593 → 31,593 | 3 → 3 |
+| 6,452 mixed opening errors with a changed first or last letter, seed 835891 | 14 → 340 | 70 → 70 |
+| 12,899 [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) typos with preceding context | 2,663 → 2,666 | 70 → 70 |
+| 260,639 correct mobile words with preceding context | 260,639 → 260,639 | 0 → 0 |
+
+Wrong replacements count changes from the actual text immediately before Space to an incorrect word. Unchanged typos are misses. On the fresh draw, adaptive touch areas changed the literal input on 257 trials before Space, identically in both builds. The extra 433 first-letter fixes and 285 last-letter fixes all matched the preview and passed Delete and re-Space. No prior fixes were lost. Most simulated two-error words still went unfixed.
+
+The mobile replay weighted 18,607 distinct word and context pairs by occurrence count. All three additional fixes were in the test split. This is a small gain on recorded text with simulated center taps. The generated errors deliberately concentrate on the new behavior.
+
+Both builds retained 1,506 clean openings, 255 informal spellings and 1,062 terms. Manual Shift results matched byte for byte on 5,746 trials. On the 1,432 compound opening trials, fixes went from 169 to 172 with the same 13 wrong replacements. All 22,793 unusual dictionary controls stayed identical across versions, including the same four false changes on centered taps and five on scattered taps. Neither version changed any of the 1,301 names.
+
+In two optimized Mac runs per version, the Space handler's 95th percentile on 3,722 sampled mobile inputs was 0.54–0.57 ms before and 0.54 ms after. On 3,739 inputs preselected to exercise the extra search it was 0.63–0.93 ms before and 0.98–0.99 ms after. Machine load varied. These measurements exclude UI rendering and iPhone hardware.
+
 ## Build 83 · Autocorrect at the start of a sentence
 
 [Editor replays](Human/README.md#automatic-sentence-capitalization) against c62106c. Build 82 skipped the extended search when automatic Shift capitalized the first letter. Ducking now checks whether it supplied that capital for a complete tapped word. A second pass on unknown words of 6–14 letters requires an unusual spelling sequence, agreement with the highlighted suggestion and a check for competing spellings, including words with a different first letter. The search reuses the existing vocabulary and models.

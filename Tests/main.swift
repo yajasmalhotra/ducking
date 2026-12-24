@@ -2198,6 +2198,47 @@ do {
         if manual { editor.toggleShift() }
         for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
     }
+    for (prefix,raw,word) in [("","hcildrren","Children"),
+                              ("and ","bloockign","blocking"),
+                              ("for ","exxampl","example")] {
+        opening(raw,prefix:prefix)
+        let original = text
+        expect(editor.highlightedOption == word,"preview an endpoint repair "+raw)
+        editor.tap(" ")
+        expect(text == prefix+word+" ","apply two errors at either end "+raw)
+        editor.backspace()
+        expect(text == original,"restore the exact endpoint error "+raw)
+        editor.tap(" ")
+        expect(text == original+" ","respect the declined endpoint edit "+raw)
+        editor.resetPreferences()
+    }
+    editor.capitalize = false
+    for raw in ["minytee","beauyifull","stduie","luggnagg","HCILDRREN","hCildrren"] {
+        opening(raw)
+        editor.tap(" ")
+        expect(text == raw+" ","protect ambiguous word or explicit casing "+raw)
+    }
+    opening("hcildrren",manual:true)
+    editor.tap(" ")
+    expect(text == "Hcildrren ","protect a manual Shift at the first letter")
+    editor.systemRecognizes = { $0 == "bloockign" }
+    opening("bloockign",prefix:"and ")
+    editor.tap(" ")
+    expect(text == "and bloockign ","host spelling vetoes an endpoint edit")
+    editor.systemRecognizes = { _ in false }
+    var custom = Preferences()
+    custom.words = ["bloockign"]
+    editor.apply(custom)
+    opening("bloockign",prefix:"and ")
+    editor.tap(" ")
+    expect(text == "and bloockign ","personal spelling vetoes an endpoint edit")
+    editor.capitalize = true
+    custom.words = ["hcildren"]
+    editor.apply(custom)
+    opening("hcildrren")
+    editor.tap(" ")
+    expect(text == "Hcildrren ","nearby personal entry vetoes a competing endpoint edit")
+    editor.apply(Preferences())
     for prefix in ["","Next. ","A new line\n"] {
         opening("tehcnolpgy",prefix:prefix)
         expect(editor.highlightedOption == "Technology" && editor.literal == "Tehcnolpgy",

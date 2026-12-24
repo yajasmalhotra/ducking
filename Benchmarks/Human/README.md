@@ -1924,6 +1924,38 @@ Every row starts with an empty document. The editor gets lowercase taps. In sent
 
 The control filter uses the existing four-letter window table, independent of either editor's output. It selects all words with at least one unobserved sequence, a prerequisite for the added correction path. The name group uses capitalized dictionary entries and includes words other than personal names. The first two draws and spelling controls informed safeguards. Seed 835891 was replayed after freezing the candidate. All three use simulated taps. KeyboardUITests/testAutomaticInitial also checks the installed keyboard with actual capitalization in a separate app.
 
+### First and last letter errors
+
+Compare Build 84 with 2b2e23e using the same Space.swift harness for both. Set `d` to an absolute scratch directory, use the CC0 English sentences from [compound taps](#compound-taps-and-mobile-typing) and set `mobile` to the pinned Typing37k-clean JSONL.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 VECLIB_MAXIMUM_THREADS=1
+mkdir -p "$d/83"
+git archive 2b2e23e Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/83" -xf -
+swiftc -O -j 2 "$d/83"/Engine/*.swift "$d/83"/Shared/*.swift Benchmarks/Human/Space.swift -o "$d/oldEditor"
+swiftc -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Space.swift -o "$d/newEditor"
+for seed in 845513 846187; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --endpoint-motion > "$d/end.$seed"
+    for editor in oldEditor newEditor; do
+        "$d/$editor" --record-taps < "$d/end.$seed" > "$d/end.$seed.$editor"
+    done
+    python3 Benchmarks/Human/openings.py --contextual "$d/end.$seed.oldEditor" "$d/end.$seed.newEditor"
+done
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" > "$d/contextual"
+awk 'NR%5==1' "$d/contextual" > "$d/timing"
+for editor in oldEditor newEditor; do
+    "$d/$editor" < "$d/contextual" > "$d/contextual.$editor"
+done
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/contextual.oldEditor" "$d/contextual.newEditor"
+for editor in oldEditor newEditor newEditor oldEditor; do
+    "$d/$editor" --timing < "$d/timing" > /dev/null
+done
+```
+
+The motion generator chooses the intended word and positions before introducing a slip at one end and an independent interior error. Each trial also has a correctly spelled control. Both use simulated coordinates with drift and jitter. Seed 846187 was drawn after freezing the candidate. The editor gets the preceding word when available. It never receives the target. The comparison requires identical text immediately before Space. A wrong replacement changes that text to something other than the target. This separates mistakes at Space from taps the adaptive boundaries already redirected.
+
+The mobile subset includes lowercase ASCII words of 6–14 letters with one preceding typed word. It uses center taps, counts repeated observations and accepts the dataset's alternative spellings. Timing covers only the editor's Space handler. To check capitals, manual Shift and unusual dictionary words, repeat [the sentence-opening tests](#automatic-sentence-capitalization) with the two editors above.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run

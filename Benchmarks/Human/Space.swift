@@ -24,6 +24,9 @@ import Foundation
             RunLoop.main.run(until:Date().addingTimeInterval(0.01))
         }
         precondition(!editor.options.isEmpty)
+        let recordTaps = CommandLine.arguments.contains("--record-taps")
+        let timing = CommandLine.arguments.contains("--timing")
+        var durations = [UInt64]()
         var clock = 100.0
         while let line = readLine() {
             let f = line.split(separator:"\t").map(String.init)
@@ -47,7 +50,9 @@ import Foundation
             let preview = editor.displayedOptions
             let typed = text
             clock += 0.10
+            let start = timing ? DispatchTime.now().uptimeNanoseconds : 0
             editor.tap(" ",now:clock)
+            if timing { durations.append(DispatchTime.now().uptimeNanoseconds-start) }
             precondition(text.hasPrefix(prefix) && text.last == " ")
             let word = String(text.dropFirst(prefix.count).dropLast())
             var reversible = true
@@ -58,7 +63,17 @@ import Foundation
                 editor.tap(" ",now:clock)
                 reversible = reversible && text == typed+" "
             }
-            print(line,word,preview.dropFirst().first ?? "_",reversible,separator:"\t")
+            var input = line
+            if recordTaps {
+                precondition(!points.isEmpty && typed.hasPrefix(prefix))
+                input += "\t"+typed.dropFirst(prefix.count)
+            }
+            print(input,word,preview.dropFirst().first ?? "_",reversible,separator:"\t")
+        }
+        if !durations.isEmpty {
+            durations.sort()
+            let ms = [0.5,0.95,0.99].map { Double(durations[Int(Double(durations.count)*$0)]) / 1e6 }
+            FileHandle.standardError.write(Data("Space ms p50 p95 p99 \(ms)\n".utf8))
         }
     }
 }

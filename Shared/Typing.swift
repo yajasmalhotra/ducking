@@ -614,9 +614,11 @@ final class Typing: ObservableObject {
         if let repair = model.apostropheRepair(word) { return repair }
         if let split = model.splitRun(word) { return split }
         let opening = automaticOpening(word)
+        let tapped = field == .normal && !capsLock && (6...14).contains(word.utf8.count) &&
+            word == typed && typed == literalKeys && typed == tappedRun &&
+            taps.count == word.utf8.count && (opening || word == word.lowercased())
         return model.correction(word,after:opening ? "" : previous,taps:taps,profile:profile,
-                                memory:useHabits ? memory:nil,
-                                openingPreview:opening ? highlightedOption : nil)
+                                memory:useHabits ? memory:nil, tapPreview:tapped ? highlightedOption : nil)
     }
     // Reuse the completions already on screen. No dictionary scan or model
     // inference runs at touch-down. A repeated phrase is a stronger cue.
