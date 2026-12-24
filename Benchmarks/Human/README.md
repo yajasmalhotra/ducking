@@ -1645,3 +1645,32 @@ for group in dev test regular wide messages-check current; do
     done
 done
 ```
+
+## Compact turns and fast release slips
+
+Build 73 uses a 12-unit neural classifier at lift. It sees position relative to both ends at fixed fractions of contact time, motion onset, travel, peak step and the area between the stroke and its chord. It only intervenes on late-starting fast slips or sustained compact turns in Balanced mode at a word boundary with one finger. The training data comes from the phase simulator. No user text or coordinates are stored by the classifier.
+
+Run on macOS from the repository root with NumPy installed. The earlier baseline for this change is 534d2e0. In both runs use the same input files, resources and --rows option with Intent.swift.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0 PYTHONDONTWRITEBYTECODE=1 VECLIB_MAXIMUM_THREADS=1
+d=$(mktemp -d)
+swiftc -O -j 2 -D DUCKING_TRAIN_TRAJECTORY Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/features"
+python3 Training/phase.py --simulate | "$d/features" | python3 Training/trajectory.py > "$d/weights.swift"
+grep -A14 'private static let trajectoryBias' Engine/Personal.swift | diff - "$d/weights.swift"
+swiftc -O -j 2 Engine/*.swift Benchmarks/Human/Intent.swift -o "$d/intent"
+swiftc -O -j 2 Engine/*.swift Benchmarks/{ThumbReplay,Specificity}.swift -o "$d/traces"
+for seed in 7393 58217 49001 315207; do
+    "$d/traces" "$seed" --motion | "$d/intent" --rows > "$d/$seed.rows"
+done
+for split in dev check; do
+    python3 Benchmarks/Human/intent.py "$split" | "$d/intent" --rows > "$d/$split.rows"
+done
+python3 Benchmarks/Human/fast.py --seed 729691 | "$d/intent" --rows > "$d/fast.rows"
+python3 Benchmarks/Human/release.py --seed 133157 | "$d/intent" --rows > "$d/release.rows"
+python3 Benchmarks/Human/release.py --seed 715381 --still | "$d/intent" --rows > "$d/still.rows"
+python3 Benchmarks/Human/fast.py --seed 96384 --still | "$d/intent" --rows > "$d/fast-still.rows"
+python3 Benchmarks/Human/fast.py --seed 486513 | "$d/intent" --rows > "$d/fast-fresh.rows"
+```
+
+For public contacts use the --intent converter in [Tap and swipe intent](#tap-and-swipe-intent). One-letter prompts are only proxies for taps. Some of the baseline misses were used to refine the thresholds, including three public test swipes, so all public comparisons here are regression checks. The second two specificity seeds and final fast seed above are fresh draws of the same prompts.

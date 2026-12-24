@@ -2824,10 +2824,35 @@ do {
     for invalid in [[0.01,0.03], [0.01,0.03,0.03,0.07], [0.01,0.03,0.02,0.07],
                     [0.01,0.03,0.05,0.09], [0.01,0.03,Double.nan,0.07]] {
         expect(SwipeIntent.phases(we,times:invalid,duration:0.09) == nil,"ignore invalid sample times")
+        expect(SwipeIntent.trajectory(we,times:invalid,duration:0.09,moving:0.06) == nil,"ignore invalid trajectory timestamps")
     }
     var bounded = SwipeMotion()
     for i in 1...500 { bounded.observe(start:we[0],point:we[2],at:Double(i)/1000) }
     expect(bounded.times.count == 40,"bound timing storage on long gestures")
+}
+do {
+    // Two synthetic contacts after skipping sub-point motion. The return
+    // toward the starting point is part of a word, the late slide is a tap.
+    let turn = [Point(1.861,1.147),Point(1.882,1.128),Point(1.779,1.158),
+                Point(1.562,1.258),Point(1.407,1.569),Point(1.252,1.622),
+                Point(1.153,1.653),Point(1.130,1.671),Point(1.199,1.680),
+                Point(1.641,1.680),Point(1.706,1.685),Point(1.750,1.690),
+                Point(1.725,1.673)]
+    let times = (1...11).map { 0.2367*Double($0)/14 }
+    func curve(_ mode:SwipeSensitivity, mid:Bool = false, overlap:Bool = false) -> Bool {
+        mode.accepts(turn,duration:0.2367,midWord:mid,rollover:overlap,
+                     movingFor:0.2367-times[2],times:times)
+    }
+    expect(curve(.balanced) && expanded.swipe(turn,after:"that",phrasePrefix:["that"]).first == "was",
+           "recover a compressed three-letter turn")
+    expect(!curve(.low) && !curve(.off) && !curve(.balanced,mid:true) && !curve(.balanced,overlap:true),
+           "keep compact turn recovery out of overlapping taps and low sensitivity")
+    let lateSlide = [Point(5.948,1.547),Point(5.960,1.518),Point(5.961,1.540),
+                     Point(5.955,1.554),Point(6.032,1.456),Point(6.209,1.229),
+                     Point(6.479,0.979),Point(6.861,0.776),Point(7.292,0.561),Point(7.850,0.445)]
+    let lateTimes = [1,2,3,5,6,7,8,9].map { 0.07017*Double($0)/10 }
+    expect(!SwipeSensitivity.balanced.accepts(lateSlide,duration:0.07017,midWord:false,
+            movingFor:0.07017-lateTimes[4],times:lateTimes),"late H release stays a tap")
 }
 do {
     // Same H and I, same 50 ms contact, different motion at lift.

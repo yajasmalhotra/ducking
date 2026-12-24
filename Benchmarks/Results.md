@@ -1,5 +1,22 @@
 # Ducking keyboard benchmarks
 
+## Build 73 · Touch intent at lift
+
+Compared with 534d2e0 using [timestamped replay](Human/README.md#compact-turns-and-fast-release-slips). The model was fitted on 78,362 synthetic contacts. These numbers isolate the timing change. The earlier ranking and vocabulary changes are present on both sides.
+
+| Group | Cases | Before | After |
+|---|---:|---:|---:|
+| Compressed three-key turns, correct first word | 2,000 | 1,364 | 1,483 |
+| Original short-word replay, correct first word | 1,536 | 1,461 | 1,470 |
+| Fresh short-word replay, correct first word | 1,536 | 1,476 | 1,482 |
+| Fresh fast swipes, correct first word | 3,200 | 2,873 | 2,873 |
+| Fresh matched slips mistaken for swipes | 3,200 | 424 | 384 |
+| Overlapping or mid-word taps mistaken for swipes | 4,000 | 0 | 0 |
+
+Of 133 newly accepted three-key turns, 119 produced the requested word and 14 produced a wrong word instead of remaining a tap. No previously correct swipes were lost in these comparisons. The original short replay still rejected 15 gestures. On public FUTO dev and test contacts the final decisions matched the baseline row for row. The test set influenced guard design, so this demonstrates regression safety on those inputs, not an independent accuracy improvement.
+
+On the synthetic check split the median of three optimized Mac timing runs rose from 379 to 425 ns per decision. This measures tracking and acceptance only. Real device latency and false triggers during daily typing remain unmeasured.
+
 ## Swipe specificity
 
 Run `swiftc -O Engine/*.swift Benchmarks/{ThumbReplay,Specificity}.swift -o /tmp/specificity` from the project root with MACOSX_DEPLOYMENT_TARGET=26.0. Pass seeds 7393 and 58217 separately. Each group has 24 traces per phrase per seed. The synthetic offset is shared across each stroke. Compare the first comma-delimited output with the target ignoring case. Blank guesses count as misses. Add --motion to emit timestamps for Human/Intent.swift instead.

@@ -564,6 +564,70 @@ enum SwipeIntent {
         return values
     }
 
+    // Compare the path with its chord in time, including stationary gaps.
+    // Normalize by reach so almost-closed turns retain their geometry.
+    static func trajectory(_ path:[Point], times:[Double], duration:Double, moving:Double) -> [Double]? {
+        let n = path.count-1
+        guard n >= 4, times.count == n-1, (0.04...0.36).contains(duration), moving > 0 else { return nil }
+        let a = path[0], b = path[n]
+        var reach = 0.0
+        for point in path { reach = max(reach,point.distance(a)) }
+        guard reach > 0.36 else { return nil }
+        let chord = a.distance(b)
+        let dx = b.x-a.x, dy = b.y-a.y
+        var samples = [a], time = 0.0, next = 1
+        samples.reserveCapacity(9)
+        for i in 1...n {
+            let t = i == n ? 1 : times[i-1]/duration
+            guard t > time, t <= 1 else { return nil }
+            let u = path[i-1], v = path[i]
+            while next < 8, Double(next)/8 <= t {
+                let f = (Double(next)/8-time)/(t-time)
+                samples.append(Point(u.x+f*(v.x-u.x),u.y+f*(v.y-u.y)))
+                next += 1
+            }
+            time = t
+        }
+        samples.append(b)
+        var x = [duration, moving/duration, min(2,reach), chord/reach]
+        var travel = 0.0, area = 0.0, peak = 0.0, mean = 0.0
+        for i in 1...8 {
+            let p = samples[i]
+            let step = p.distance(samples[i-1])/reach
+            let across = abs((p.x-a.x)*dy-(p.y-a.y)*dx)/(reach*reach)
+            travel += step
+            mean += (Double(i)-0.5)*step/8
+            peak = max(peak,step)
+            area += across
+            if i == 2 || i == 4 || i == 6 || i == 7 {
+                x += [p.distance(a)/reach,p.distance(b)/reach,step]
+            } else if i == 8 { x.append(step) }
+        }
+        guard travel > 0 else { return nil }
+        x += [travel,mean/travel,peak,area/8]
+        return x
+    }
+
+    static func trajectoryScore(_ x:[Double]) -> Double {
+        evaluate(x,bias:trajectoryBias,weights:trajectoryWeights)
+    }
+
+    private static let trajectoryBias = -0.15763941
+    private static let trajectoryWeights: [[Double]] = [
+        [0.00037724707,0.00011488594,-4.4065796e-05,-0.00010063032,0.00016927541,-0.00028552485,0.00034031538,0.00018002208,-9.9947269e-05,0.00040192884,2.8244702e-05,9.1263679e-05,-0.00027391022,-9.597346e-05,0.000244217,-0.00014242911,0.000244217,0.00011557755,1.1393707e-05,0.00012282088,-0.00037106358,-0.00015278782,-3.3820492e-05],
+        [-1.3850527,-0.63973816,0.59586892,-1.1584593,-2.6205492,-1.1591999,1.9543618,0.86231698,0.54878559,0.013720971,1.7725481,-2.8012045,0.0092159778,0.82480435,-3.2003128,-0.67965998,-3.2003128,-0.39357947,1.1697338,-0.78751625,2.3025159,2.5208435,1.6113011],
+        [1.0250471,1.4691748,-0.16348318,0.48733425,2.1955462,-0.35471865,-0.95898683,-0.5168586,-1.4422418,1.1877924,-2.5566492,2.1979004,-2.0742139,-1.3924437,2.3779139,0.34370823,2.3779139,-0.28866199,-0.86367193,-4.057333,-1.8700227,4.1192981,-1.815779],
+        [-0.62817946,0.50118301,0.092406373,-0.15882323,-0.47159247,1.4664725,0.13672882,0.32217304,1.2413357,-0.086410408,0.24156304,-0.74970778,1.1787331,0.32777988,-1.3183395,0.325369,-1.3183395,-0.095622331,0.10472325,-0.54855721,1.593145,-2.078885,0.65087875],
+        [0.00019303586,4.6490267e-05,2.5128829e-05,-1.827083e-05,7.2967847e-06,-8.2340332e-05,5.9754692e-05,4.5648004e-05,-4.6890191e-05,0.00020092168,-2.3008691e-05,-9.9202758e-06,-0.00019779477,-3.3841167e-05,-2.1199808e-06,1.8477539e-05,-2.1199808e-06,6.110187e-07,-5.4022522e-05,9.3819342e-06,-0.00017027787,8.7824553e-05,2.3796588e-05],
+        [0.18544152,0.070758633,0.011619778,-0.041216978,0.027782702,-0.046529113,0.017561746,0.032260233,-0.011212372,-0.030037692,0.0033607707,-0.025041355,0.0051573008,-0.029083006,-0.0050638138,-0.13316679,-0.0050638138,-0.013452282,-0.070156736,-0.051373289,-0.038569552,0.11313206,0.0053098768],
+        [1.7500469,0.8359415,-1.5883953,0.62293705,3.0519476,-2.3776323,-1.0140305,-1.6551471,-0.94872422,-5.5752894,0.15628809,1.21647,4.9887534,0.82218496,0.55293969,1.9179155,0.55293969,-0.015406985,-2.2276047,0.18751897,-3.5109187,3.2858273,-1.5953311],
+        [-1.5070253,0.72641597,0.010771439,-0.12313178,-1.0984368,1.5842321,-1.1283374,0.22888593,2.3413684,-0.19080353,0.47853841,-0.6264611,2.5795383,0.6455731,-2.0020908,2.8597975,-2.0020908,-0.088330843,0.75416525,-1.0170802,2.8540714,-3.8621607,1.087005],
+        [0.72504767,0.26534834,0.33857152,0.61238307,0.19452397,-0.27975526,-0.52253066,-0.32122415,-0.77424363,-1.6607578,-1.2459724,0.99303595,-3.6358274,-0.63274209,1.5913691,-0.78791069,1.5913691,-0.49695998,0.61324841,-1.7408474,0.91646008,2.2137243,-1.0335416],
+        [3.3229928,1.0464318,0.99351144,-0.27956532,-0.78190657,-0.54091033,2.2487399,0.86682606,0.45212448,0.42470752,0.4043514,-1.049965,0.95106611,0.29067213,-1.4507991,0.63426569,-1.4507991,0.099924178,-0.16779996,1.1266532,1.2149648,-2.4013142,0.97065526],
+        [-0.36878141,-0.85760597,0.94783465,0.48793222,-0.72976589,1.4614048,-0.9764595,-0.55779494,-0.35691804,2.2607471,-1.1364418,0.89245777,-3.7268134,-0.89341134,2.029394,-2.1976027,2.029394,-0.19685465,1.4810438,-0.79946123,-0.84186202,-0.57783996,-1.2204285],
+        [-4.2098389e-05,-1.9378181e-05,1.2956362e-05,3.5112206e-06,-1.0936495e-05,2.5482331e-05,-4.2391693e-05,-2.2108528e-05,1.6658568e-05,-5.0077817e-05,-2.7786223e-06,4.0387148e-06,3.0857611e-05,2.0777167e-06,6.1672789e-06,1.6793085e-06,6.1672789e-06,3.0733841e-07,3.5893008e-05,2.3591551e-05,-4.7505894e-05,-5.115552e-05,-9.7204742e-06],
+    ]
+
     static func phaseScore(_ x:[Double]) -> Double {
         evaluate(x,bias:phaseBias,weights:phaseWeights)
     }
@@ -622,6 +686,19 @@ enum SwipeSensitivity: String, Codable, CaseIterable {
         }
         guard path.count >= 4 else { return false }
         let low = self == .low
+        // Limit the trajectory model to short, timestamped single-finger
+        // contacts. Late straight slips and sustained turns have opposite
+        // evidence. Leave all other decisions to the existing classifiers.
+        if !low, !midWord, !rollover, let movingFor, !times.isEmpty,
+           ((duration < 0.095 && movingFor < 0.5*duration) ||
+            (duration >= 0.13 && movingFor >= 0.55*duration && start.distance(end) < 0.82)),
+           let x = SwipeIntent.trajectory(path,times:times,duration:duration,moving:movingFor) {
+            let reach = x[2], travel = x[17], meanTime = x[18], area = x[20]
+            if duration < 0.095, travel < 1.35, meanTime > 0.61,
+               SwipeIntent.trajectoryScore(x) < -2.5 { return false }
+            if duration >= 0.13, reach >= 0.44,
+               travel > 1.45, area > 0.04, SwipeIntent.trajectoryScore(x) > 2 { return true }
+        }
         if !low, !midWord, !rollover, !times.isEmpty, let movingFor,
            let decision = Self.timedIntent(path,times:times,duration:duration,moving:movingFor) {
             return decision

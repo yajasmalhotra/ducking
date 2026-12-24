@@ -30,7 +30,12 @@ import Foundation
                 }
                 path.append(point)
             }
-            #if DUCKING_TRAIN_PHASE
+            #if DUCKING_TRAIN_TRAJECTORY
+            if let x = SwipeIntent.trajectory(path,times:motion.times,duration:duration,
+                                              moving:motion.movingTime(until:duration)) {
+                print(kind,x.map { String($0) }.joined(separator:" "))
+            }
+            #elseif DUCKING_TRAIN_PHASE
             if let x = SwipeIntent.phases(path,times:motion.times,duration:duration) {
                 print(kind,x.map { String($0) }.joined(separator:" "))
             }
