@@ -1,5 +1,26 @@
 # Ducking keyboard benchmarks
 
+## Build 97 · Uncommon typed spellings
+
+[Paired simulator replays](Human/README.md#uncommon-typed-spellings) against 8cf87ef. Some automatic corrections ignored exact matches in the extended vocabulary. For instance, “the asturian” became “the austrian”. The keyboard now checks the existing packed word and frequency band before applying a repair. Multiple edits to an exact match require confirmation. An input in the first 150,000 printed words also takes precedence over a replacement outside the first 12,000 conversational words. A single slip toward a common word can still be repaired, as in “have recieved”. This adds no word list to the app.
+
+| Input group | Build 96 false changes | Build 97 false changes |
+|---|---:|---:|
+| 29,148 lowercase dictionary spellings after “the” | 84 | 71 |
+| 3,431 distinct spellings in their first sentence context | 5 | 3 |
+| 8,000 clean words in the paired omission tests | 1 | 0 |
+| 399,712 valid mobile word occurrences | 0 | 0 |
+
+The first two groups only include exact matches in the extended vocabulary. Some entries are archaic. Groups overlap, so their improvements cannot be added. The sentence cases recovered were “asturian” and “scheerer”. The remaining three errors were “fronte”, “shands” and “tempel”. The [mobile replay](https://huggingface.co/datasets/MostLime/typing37k-clean) retained 3,637 correct fixes and 112 wrong replacements of 17,251 typo occurrences.
+
+A first pass also suppressed highlights for multi-edit alternatives. It lost 174 correct contextual highlights. Keeping these alternatives eligible for highlighting restored the original 6,989 correct highlights after a preceding word and 2,056 at sentence start. On clean dictionary and sentence spellings, 988 and 177 competing highlights were removed respectively. The alternative stayed in the center.
+
+Screening 506,176 earlier compound and clean trials yielded 7,064 exact vocabulary matches. Screening a fresh draw of 317,210 mixed and clean trials yielded 5,414 matches. The two keyboards produced identical text on these subsets. Across both, three correct suggestions lost their highlight (“squadrons”, “clarissa” and “tierney”), but all three stayed in the center. On the 8,000 simulated omissions the same 1,482 repairs and 73 wrong replacements remained.
+
+An early version lost one learned repair in 7,357 scripted repeated-choice cases. The final version respects repeated acceptance when the scorer proposes the same correction. It produced identical text to Build 96 on all 7,357 cases. A manual selection of an eligible spelling repair can now be reversed with Delete even with history disabled. Undo after a learned repair still prevents a repeat change.
+
+With Xcode idle, eight runs of the same 3,722 inputs in order 96, 97, 97, 96, 97, 96, 96, 97 gave median Space times of 0.139 and 0.140 ms. The median 95th percentile was 0.271 and 0.275 ms respectively. These are simulator editor times and exclude rendering and host proxy overhead. Both Release builds, local device signature verification and the full Swift suite passed. On the installed simulator extension, Space kept “the asturian”, a tap selected “the austrian”, Delete restored the original and “have recieved” corrected to “have received”. The separate repeated-choice test confirmed learning and rejection across fields.
+
 ## Build 96 · Missed taps inside a word
 
 [Paired iOS 27.3 simulator replays](Human/README.md#missing-letters-on-space) against ae431df. When the editor would leave a word unchanged, it can now fill one internal gap if the highlighted word keeps at least two letters on each side. The spelling must be unknown, iOS must agree with the change, and no plausible competing spelling within two typing slips can remain. For less common targets, only a missing vowel in a group of consonants qualifies. There are no per-example spelling overrides.

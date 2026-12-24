@@ -2254,6 +2254,59 @@ func tapMessage(_ editor:Typing,_ message:String) {
 }
 do {
     let editor = fresh()
+    editor.resetPreferences()
+    func typeAfter(_ left:String,_ spelling:String) {
+        editor.endSession()
+        text = left+" "
+        editor.refresh()
+        for c in spelling { editor.tap(String(c),at:Layout.centers[c]) }
+    }
+    for (left,word,alternative) in [("the","asturian","austrian"),("also","scheerer","scherer"),
+                                     ("the","dilatant","distant"),("the","inexcitable","inevitable")] {
+        typeAfter(left,word)
+        expect(editor.displayedOptions.contains(alternative),"keep the competing suggestion for "+word)
+        if word == "asturian" || word == "scheerer" {
+            expect(editor.highlightedOption == nil,"avoid highlighting a competing uncommon name")
+        }
+        editor.tap(" ")
+        expect(text == left+" "+word+" ","preserve extended spelling "+word)
+    }
+    typeAfter("the","asturian")
+    editor.choose("austrian")
+    expect(text == "the austrian ","allow intentional replacement of an extended spelling")
+    editor.backspace()
+    expect(text == "the asturian","undo a deliberate replacement of an extended spelling")
+    editor.resetPreferences()
+    var settings = Preferences()
+    settings.learnFromTyping = false
+    editor.apply(settings)
+    typeAfter("the","asturian")
+    editor.choose("austrian")
+    editor.backspace()
+    expect(text == "the asturian","undo an explicit spelling pick without learning")
+    editor.apply(Preferences())
+    typeAfter("have","recieved")
+    expect(editor.highlightedOption == "received","keep highlighting a common transposition")
+    editor.tap(" ")
+    expect(text == "have received ","an extended entry can still be a common typo")
+    editor.resetPreferences()
+    for _ in 0..<2 {
+        typeAfter("The","exercices")
+        expect(editor.displayedOptions.contains("exercise"),"offer an alternative for an attested spelling")
+        editor.choose("exercise")
+    }
+    typeAfter("The","exercices")
+    editor.tap(" ")
+    expect(text == "The exercise ","two deliberate choices outweigh an ambiguous print match")
+    editor.backspace()
+    expect(text == "The exercices","undo a learned correction of a printed spelling")
+    typeAfter("The","exercices")
+    editor.tap(" ")
+    expect(text == "The exercices ","rejection takes priority over a learned repair")
+    editor.resetPreferences()
+}
+do {
+    let editor = fresh()
     tapMessage(editor,"im")
     expect(editor.highlightedOption == "I'm" && editor.displayedOptions.first == "im",
            "offer the first-person contraction beside the literal")

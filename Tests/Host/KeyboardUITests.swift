@@ -207,6 +207,40 @@ final class KeyboardUITests: XCTestCase {
                        file:file,line:line)
     }
 
+    func testExtendedSpelling() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("the asturian ")
+        expectText(field,"the asturian ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("the asturian")
+        tap(220,634)
+        expectText(field,"the austrian ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"the asturian",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("have recieved ")
+        expectText(field,"have received ",ignoreCase:true)
+    }
+
+    func testExtendedPractice() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        for _ in 0..<2 {
+            enter("the exercices")
+            tap(220,634)
+            expectText(field,"the exercise ",ignoreCase:true)
+            app.buttons["Clear"].tap()
+        }
+        enter("the exercices ")
+        expectText(field,"the exercise ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"the exercices",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("the exercices ")
+        expectText(field,"the exercices ",ignoreCase:true)
+    }
+
     func testMissingKeyRepair() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

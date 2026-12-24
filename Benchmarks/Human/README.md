@@ -2127,6 +2127,35 @@ Each omission pair keeps the previous word, the hand bias, and all other tap coo
 
 Run `testMissingKeyRepair` on the installed keyboard for an independent test through the host text field.
 
+## Uncommon typed spellings
+
+Follow [iOS spelling agreement](#ios-spelling-agreement) with reference 8cf87ef and executables `ios96` and `ios97`. Replay the contextual and sentence-opening mobile data as in that section. Reuse the two paired omission files from [missing letters on Space](#missing-letters-on-space) and the same English sentences. Use an empty scratch directory for the numbered motion files.
+
+```sh
+python3 Benchmarks/Human/extended.py --dictionary /usr/share/dict/words > "$d/webster"
+python3 Benchmarks/Human/extended.py --sentences "$d/english.txt" > "$d/natural"
+for seed in 887419 887883 888127 888451 963007 963047 963109 963113 970337 970463 970613 970687; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/double.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --endpoint-motion > "$d/edge.$seed"
+done
+for seed in 970337 970463 970613 970687; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --omit > "$d/missed.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --single-slip > "$d/slip.$seed"
+done
+for prefix in 88 963; do
+    python3 Benchmarks/Human/extended.py --inputs "$d"/double."$prefix"* "$d"/edge."$prefix"* > "$d/ext.$prefix"
+done
+python3 Benchmarks/Human/extended.py --inputs "$d"/*.970* > "$d/fresh"
+for f in webster natural ext.88 ext.963 fresh omit.962131 omit.963251; do
+    for tag in 96 97; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.96" "$d/$f.97"
+done
+```
+
+The controls intersect the shipped packed vocabulary with lowercase dictionary entries or words from public English sentences. Dictionary entries follow “the”. Sentence entries use the first observed preceding word for each distinct spelling, including empty context. These deliberately stress uncommon words and contain some historical spellings. The compound and mixed replays filter by the raw spelling alone. Seeds beginning with 970 were drawn after choosing the spelling rule. All simulations draw from the same sentence pool and may share words. The installed keyboard test `testExtendedSpelling` also exercises explicit selection and Delete, which these Space replays skip. Use `testExtendedPractice` on a fresh keyboard to check two explicit picks followed by automatic correction, rejection and a new field. For a larger learning comparison, repeat [the selection replay](#repeated-correction-choices) with the same two executables, forming the pick file from the unmodified Build 96 contextual run.
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

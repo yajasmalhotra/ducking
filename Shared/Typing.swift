@@ -640,8 +640,9 @@ final class Typing: ObservableObject {
         word == typed && typed == tappedRun && typed == literalKeys &&
         word.first?.isUppercase == true && word.dropFirst().allSatisfy { $0.isLowercase && $0.isASCII }
     }
-    private var canLearnRepair:Bool {
-        useHabits && field == .normal && !capsLock && !skipCorrection &&
+    private var canLearnRepair:Bool { useHabits && tappedSpelling }
+    private var tappedSpelling:Bool {
+        field == .normal && !capsLock && !skipCorrection &&
         (6...14).contains(typed.utf8.count) && typed == literalKeys && typed == tappedRun &&
         taps.count == typed.utf8.count && (typed == typed.lowercased() || automaticOpening(typed)) &&
         literal == typed && systemOffer == nil && systemCompletion == nil &&
@@ -649,13 +650,12 @@ final class Typing: ObservableObject {
     }
     private func eligibleRepair(_ word:String) -> Bool {
         personal[Self.normalized(word)] == nil && !protectsSpelling(word) &&
-        model?.learnableRepair(typed.lowercased(),word.lowercased()) == true &&
-        !memory.contains(typed,word)
+        model?.learnableRepair(typed.lowercased(),word.lowercased()) == true
     }
     private func preferredRepair() -> String? {
         guard memory.hasRepairs, canLearnRepair,
               let pick = memory.preferredRepair(typed,among:Array(displayedOptions.dropFirst())),
-              eligibleRepair(pick) else { return nil }
+              eligibleRepair(pick), !memory.contains(typed,pick) else { return nil }
         return pick
     }
     private func proposal(_ word:String, previous:String) -> String? {
@@ -1003,9 +1003,9 @@ final class Typing: ObservableObject {
         }
         var count = 1
         if before == snapshot, !field.literal {
-            // Only spelling and phrase corrections carry a rejection pair.
-            // Paste, emoji, punctuation and previous deletions also use Undo.
-            if let change = undo, !change.from.isEmpty, undoLast() { return 0 }
+            // A spelling or phrase edit is reversible even if it can't
+            // teach a rejection. Other Undo actions have no edit label.
+            if let change = undo, !change.edit.isEmpty, undoLast() { return 0 }
             if justSwiped, committed, !replacing.isEmpty, before.hasSuffix(replacing), canReplace() {
                 count = replacing.count
             }
@@ -1478,8 +1478,12 @@ final class Typing: ObservableObject {
         }
         let picked = !committed && !skipCorrection && suffix == typed && options.contains(word)
         let contraction = picked && typed == literalKeys && model?.contractionOption(typed) == word
-        let vote = tracked && picked && displayedOptions.dropFirst().contains(word) &&
-            eligibleRepair(word) && !systemRecognizes(typed)
+        // A correction selected from the bar can displace a valid rare
+        // word. Keep Delete reversible independently of learning. Prefix
+        // completions and arbitrary next-word picks remain ordinary text.
+        let spellingPick = picked && tappedSpelling && displayedOptions.dropFirst().contains(word) &&
+            eligibleRepair(word)
+        let vote = tracked && spellingPick && !memory.contains(typed,word) && !systemRecognizes(typed)
         let teachTypo = useHabits && picked && !contraction && !vote &&
             typed.count >= 5 && typed == typed.lowercased() &&
             !word.lowercased().hasPrefix(typed) && model?.recognizes(typed) == false &&
@@ -1494,8 +1498,9 @@ final class Typing: ObservableObject {
         if tracked, picked, snapshot?.hasSuffix(replacing) == true {
             memory.recordRepair(suffix,as:vote ? word : nil)
         }
-        if contraction || shortRepair, snapshot?.hasSuffix(replacing) == true {
-            undo = (suffix,replacing,shortKey ?? suffix,word)
+        if contraction || shortRepair || spellingPick, snapshot?.hasSuffix(replacing) == true {
+            let rejection = contraction || shortRepair || vote ? (shortKey ?? suffix) : ""
+            undo = (suffix,replacing,rejection,word)
             if let key = shortKey, !memory.contains(key,word) {
                 let tag = memory.contains("seen:"+key,word) ? "accepted:" : "seen:"
                 memory.remember(tag+key,word)

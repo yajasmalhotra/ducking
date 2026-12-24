@@ -32,6 +32,7 @@ private struct DetailIndex {
     private let data: Data
     private let offsets: [Int]
     private static let header = 4+677*4
+    static let upperHalfEnd:UInt8 = 125  // 150,000 of the 300,000 source words
 
     init?(directory:URL) {
         guard let bytes = try? Data(contentsOf:directory.appendingPathComponent("detail.bin"),options:.alwaysMapped),
@@ -47,18 +48,24 @@ private struct DetailIndex {
         data = bytes
     }
 
-    // Exact membership in the longer swipe vocabulary. Do not expand
-    // entire buckets into strings to check a possible inflection.
-    func contains(_ bytes:[UInt8]) -> Bool {
-        guard (6...14).contains(bytes.count), bytes.allSatisfy({ (97...122).contains($0) }) else { return false }
+    func contains(_ bytes:[UInt8]) -> Bool { rankBand(bytes) != nil }
+
+    // Each band spans 1,200 source ranks (Training/detail.py). Read
+    // the existing byte beside the packed spelling without loading
+    // the extended vocabulary into the keyboard's heap.
+    func rankBand(_ bytes:[UInt8]) -> UInt8? {
+        guard (6...14).contains(bytes.count), bytes.allSatisfy({ (97...122).contains($0) }) else { return nil }
         let bucket = Int(bytes[0]-97)*26 + Int(bytes[bytes.count-1]-97)
         var code = UInt64(bytes.count) << 60
         for i in 1..<(bytes.count-1) { code |= UInt64(bytes[i]-97) << (5*(i-1)) }
         return data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
             for i in offsets[bucket]..<offsets[bucket+1] {
-                if raw.loadUnaligned(fromByteOffset:Self.header+i*16,as:UInt64.self) == code.littleEndian { return true }
+                let offset = Self.header+i*16
+                if raw.loadUnaligned(fromByteOffset:offset,as:UInt64.self) == code.littleEndian {
+                    return raw[offset+11]
+                }
             }
-            return false
+            return nil
         }
     }
 
@@ -4369,6 +4376,13 @@ final class Predictor {
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = [],
                  contacts:([TouchProfile.Tap],TouchProfile)? = nil) -> [String] {
         let options = spellingSuggestions(input,after:previous,phrasePrefix:phrasePrefix)
+        // A competing uncommon name stays selectable. Keep highlighting
+        // promising multi-edit repairs even when Space needs confirmation.
+        if (6...14).contains(input.utf8.count), let best = options.first,
+           !best.hasPrefix(input), uncommonTarget(best),
+           let band = detailIndex?.rankBand(Array(input.utf8)), band < DetailIndex.upperHalfEnd {
+            return [input] + options.filter { $0 != input }.prefix(2)
+        }
         // An uncommon name completion can outrank the repair Space is
         // about to apply. Keep both visible when the phrase favors the fix.
         if let (taps,profile) = contacts, (6...14).contains(input.utf8.count),
@@ -4901,6 +4915,25 @@ extension Predictor {
         return false
     }
 
+    private func uncommonTarget(_ word:String) -> Bool {
+        (recognized[word] ?? .max) >= 12000
+    }
+
+    // Books contain real names and specialist vocabulary, but also
+    // common typos. Keep one-slip repairs to familiar words. When the
+    // exact spelling is in the upper half of the printed frequency
+    // list, a second uncommon word is weak evidence even one slip away.
+    private func protectsExtendedWord(_ input:String, against alternative:String, memory:EditMemory?) -> Bool {
+        guard (6...14).contains(input.utf8.count) else { return false }
+        let bytes = Array(input.utf8)
+        guard let band = detailIndex?.rankBand(bytes) else { return false }
+        let ambiguous = (band < DetailIndex.upperHalfEnd && uncommonTarget(alternative)) ||
+            !Self.nearbyEdits(bytes,Array(alternative.utf8),mode:.any,budget:1)
+        // The scorer can already promote a repair after two explicit
+        // selections. An exact print match must not cancel that evidence.
+        return ambiguous && memory?.contains("accepted:"+input,alternative) != true
+    }
+
     // Unwind one extra tap or adjacent reversal. A second, neighboring
     // key error must agree with the actual contact, except when the last
     // key bounced and the shortened spelling has only one possible repair.
@@ -5173,7 +5206,8 @@ extension Predictor {
         guard !Self.shorthand.contains(s), personal[s] == nil, !supplementalSpelling(s) else { return nil }
         if let repair = contractionsByLetters[s], !Self.protectedCase(input) { return repair }
         if let direct = simpleCorrection(input,after:previous,taps:taps,profile:profile) {
-            guard language?.spelling?.protects(s,against:direct) != true, !supportedInflection(s) else { return nil }
+            guard language?.spelling?.protects(s,against:direct) != true, !supportedInflection(s),
+                  !protectsExtendedWord(s,against:direct,memory:memory) else { return nil }
             return direct
         }
         // The neural pass can abstain. Never widen silent edits to proper
@@ -5207,7 +5241,9 @@ extension Predictor {
             return repair
         }
         if let repair = extendedCorrection(s,chars:chars,previous:previous,taps:taps,profile:profile,
-                                           memory:memory,next:next,model:model) { return repair }
+                                           memory:memory,next:next,model:model) {
+            return protectsExtendedWord(s,against:repair,memory:memory) ? nil : repair
+        }
         guard let preview else { return nil }
         return doubleLetterRepair(s,preview:preview) ?? endpointRepair(s,preview:preview)
     }
