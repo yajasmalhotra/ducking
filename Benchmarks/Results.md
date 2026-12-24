@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 98 · Missing letters in uncommon spellings
+
+[Paired editor runs](Human/README.md#missing-letters-in-uncommon-spellings) against 42e7d8f. A misspelling like “suprised” can occur often enough in books to enter the extended vocabulary. The bar highlighted “surprised” while Space preserved the original. If the main scorer abstains, the editor can now restore one internal letter in a rare printed spelling of at least seven letters. It requires a highlighted common word or inflection, agreement from the iOS spelling checker and no close rival. A recognized name, a personal spelling or rejection still vetoes this fallback. The change uses the existing index and adds no word list.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) occurrences | Build 97 | Build 98 |
+|---|---:|---:|
+| Corrected after a preceding word, out of 12,899 typos | 2,856 | 2,909 |
+| Correct highlight but unchanged on Space, out of 6,989 | 4,259 | 4,206 |
+| Corrected at sentence start, out of 4,352 typos | 781 | 781 |
+| Wrong replacements across both groups | 112 | 112 |
+| False changes to 399,712 valid words | 0 | 0 |
+
+Of the 53 additional repairs, 44 were “suprised”, three “ocurred”, two each “infomation” and “immediatly”, one “resonable” and one “aproach”. That is six distinct input spellings. The development split gained 13 and the test split gained 40. These recordings informed development. Suggestions and highlights were unchanged. Ambiguous “suprising” still requires a tap because “uprising” is also one edit away.
+
+On 8,000 simulated omissions, correct replacements rose from 1,482 to 1,488. Wrong replacements stayed at 73 and the 8,000 clean controls had zero false changes. The earlier 7,064 compound and clean cases with exact printed matches were unchanged. The previous mixed sample gained 17 correct repairs. A fresh draw of 317,230 simulated trials yielded 5,334 exact matches, with 12 additional correct repairs and no other output changes. Six of its 4,186 clean cases still changed incorrectly, repeated occurrences of “shands” and “tempel”. The dictionary and sentence controls retained 71 false changes in 29,148 spellings and three in 3,431 respectively.
+
+On the 401 generated word pairs where both spellings occur in print, the keyboard chose the generator’s intended word 128 times, up from 112. The shorter form may be intentional. This diagnostic cannot establish real-world accuracy. The simulations reuse sentences and overlap, so gains across groups cannot be added.
+
+Of the 4,206 missed contextual repairs with a correct highlight, 2,047 differ by a single substitution. The mobile scorer now estimates what would happen if Space applied every currently skipped highlight of that shape. On the same contextual replay, that would also change 268 valid words and introduce 265 wrong replacements of other typos. This is a diagnostic only. No blanket substitution rule ships.
+
+Eight alternating runs of 3,722 contextual inputs gave median Space times of 0.142 ms before and 0.137 ms after. Median 95th percentiles were 0.281 and 0.266 ms. These are simulator editor times. They exclude rendering and host communication, and the small differences do not establish a speedup on hardware.
+
+Both Release builds, local iPhone signature verification and the full Swift suite passed. The installed simulator extension passed four host tests covering missed taps, the new repair, learned corrections and typed edits. Space corrected “am suprised”, Delete restored the original, a quoted “immediatly” persisted in a new field and “retuning” stayed intact.
+
 ## Build 97 · Uncommon typed spellings
 
 [Paired simulator replays](Human/README.md#uncommon-typed-spellings) against 8cf87ef. Some automatic corrections ignored exact matches in the extended vocabulary. For instance, “the asturian” became “the austrian”. The keyboard now checks the existing packed word and frequency band before applying a repair. Multiple edits to an exact match require confirmation. An input in the first 150,000 printed words also takes precedence over a replacement outside the first 12,000 conversational words. A single slip toward a common word can still be repaired, as in “have recieved”. This adds no word list to the app.

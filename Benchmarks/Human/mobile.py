@@ -128,6 +128,15 @@ for key, observations in queries.items():
                         c["either"] += count * found
                         c["lost"] += count * (was_found and not found)
                     continue
+                # Counterfactual for unresolved single substitutions. Count
+                # the downside on valid inputs as well as existing typos.
+                if highlights[i] and answer == typed:
+                    shown = highlights[i][key][0]
+                    if (shown != "_" and len(shown) == len(typed)
+                            and sum(a != b for a, b in zip(typed, shown)) == 1):
+                        c["substitution would fix"] += count * (typed not in gold and shown in gold)
+                        c["substitution would spoil valid"] += count * (typed in gold and shown not in gold)
+                        c["substitution would misfix"] += count * (typed not in gold and shown not in gold)
                 if typed in gold:
                     c["false"] += count * (answer not in gold)
                     c["new false"] += count * (answer not in gold and original in gold)

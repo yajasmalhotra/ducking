@@ -5339,10 +5339,11 @@ extension Predictor {
 
     // A highlighted repair can fill a gap or correct a centered contact
     // on a neighboring key. Require agreement with the system dictionary
-    // in the editor and check plausible two-slip readings off the bar.
-    func keySlipCandidate(_ raw:String, preview:String) -> Bool {
+    // in the editor and check competing spellings outside the bar.
+    func keySlipCandidate(_ raw:String, preview:String, acceptsTitle: () -> Bool) -> Bool {
         let missing = preview.utf8.count == raw.utf8.count + 1
-        guard (6...14).contains(raw.utf8.count), missing || raw.utf8.count == preview.utf8.count,
+        guard let detailIndex, (6...14).contains(raw.utf8.count),
+              missing || raw.utf8.count == preview.utf8.count,
               raw.first == preview.first, raw.last == preview.last, raw != preview,
               (recognized[preview] ?? .max) < 12000, ordinaryTapWord(preview),
               personal[preview] == nil, !Self.shorthand.contains(preview),
@@ -5354,29 +5355,54 @@ extension Predictor {
         guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
               let i = a.indices.first(where:{ a[$0] != b[$0] }) else { return false }
         let span = language?.spelling?.unusual(a)
+        let printedOmission:Bool
         if missing {
             guard i >= 2, a.count-i >= 2, a[i...].elementsEqual(b[(i+1)...]) else { return false }
             // Every unfamiliar sequence must cross the missing contact.
             if let span {
                 guard span.first+3 >= i, span.last < i else { return false }
             } else if a.count < 7 { return false }
-            // Outside common spoken words, only restore a vowel in a
-            // consonant cluster. Without an unseen sequence, require
-            // at least three consecutive consonants around the gap.
-            if spoken[preview] == nil {
+            let band = detailIndex.rankBand(a)
+            printedOmission = band != nil
+            if let band {
+                // Printed variants often share every four-letter sequence
+                // with real words. Only restore one internal letter when
+                // the input is rare and the suggestion is conversational.
+                guard band >= DetailIndex.upperHalfEnd, a.count >= 7,
+                      commonForm(preview), !recognizes(preview+"s"),
+                      !preview.hasSuffix("s") || !recognizes(String(preview.dropLast())) else { return false }
+            } else if spoken[preview] == nil {
+                // For other less common targets require a missing vowel
+                // in a consonant cluster.
                 func consonant(_ c:UInt8) -> Bool { !"aeiou".utf8.contains(c) }
                 guard !consonant(b[i]), consonant(a[i-1]), consonant(a[i]),
                       span != nil || consonant(a[i-2]) || consonant(a[i+1]) else { return false }
             }
         } else {
+            printedOmission = false
             guard Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2,
                   a[(i+1)...].elementsEqual(b[(i+1)...]),
                   let span, span.first+3 >= i, span.last <= i,
-                  span.count >= 2 || (a.count >= 7 && i >= 2 && i+2 < a.count) else { return false }
+                  span.count >= 2 || (a.count >= 7 && i >= 2 && i+2 < a.count),
+                  !detailIndex.contains(a) else { return false }
         }
-        guard detailIndex?.contains(a) == false, !supplementalSpelling(raw) else { return false }
+        guard !supplementalSpelling(raw) else { return false }
         for j in 2..<a.count where a[j] == a[j-1] && a[j] == a[j-2] { return false }
+        // A common alternative to a rare printed form can beat a
+        // two-slip reading, but never an equally close competitor,
+        // an inflection checked above or a system-recognized name.
+        if printedOmission {
+            return !hasSpellingRival(a,except:preview,budget:1,mode:.competing) && !acceptsTitle()
+        }
         return !hasSpellingRival(a,except:preview,budget:2,mode:.competing)
+    }
+
+    private func commonForm(_ word:String) -> Bool {
+        if spoken[word] != nil { return true }
+        let ending = word.hasSuffix("ing") ? 3 : word.hasSuffix("ed") ? 2 : 0
+        guard ending > 0 else { return false }
+        let stem = String(word.dropLast(ending))
+        return spoken[stem] != nil || spoken[stem+"e"] != nil
     }
 
     func spellingCandidate(_ raw:String, preview:String) -> Bool {

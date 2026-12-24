@@ -2435,13 +2435,16 @@ do {
     let accepted = Set(["tomorrow","separate","occurred","definitely","something","recommend",
                         "experience","suspicious","hopefully","expected","carrying",
                         "movement","purposes","overdue","formal","minister",
-                        "competitive","beautiful","separately","religion","spacecraft","articles"])
+                        "competitive","beautiful","separately","religion","spacecraft","articles",
+                        "surprised","immediately","information","returning","interest","surprising"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
                               ("","hopefylly","Hopefully"), ("were ","expecred","expected"),
                               ("be ","carryibg","carrying"), ("be ","competitve","competitive"),
-                              ("so ","beatiful","beautiful"), ("reported ","separatly","separately")] {
+                              ("so ","beatiful","beautiful"), ("reported ","separatly","separately"),
+                              ("am ","suprised","surprised"), ("come ","immediatly","immediately"),
+                              ("What ","infomation","information")] {
         opening(raw,prefix:prefix)
         let original = text
         expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)
@@ -2464,7 +2467,7 @@ do {
     editor.resetPreferences()
     for raw in ["recommand","someting","SEPERATE","ToMMorow","definite","tomorrow",
                 "experince","supicious","exprience","movemdnt","purpoees","overdye","fotmal","minidter",
-                "reigion","spaecraft","COMPETITVE","CompetitVE","competit"] {
+                "reigion","spaecraft","COMPETITVE","CompetitVE","competit","suprising","intrest","SUPRISED"] {
         opening(raw,prefix:"try ")
         editor.tap(" ")
         expect(text == "try "+raw+" ","keep protected system input "+raw)
@@ -2490,7 +2493,20 @@ do {
     editor.tap(" ")
     expect(text == "were expecred ","respect literal choice for a neighboring-key typo")
     editor.resetPreferences()
+    opening("suprised",prefix:"am ")
+    editor.choose("suprised")
+    opening("suprised",prefix:"am ")
+    editor.tap(" ")
+    expect(text == "am suprised ","respect a quoted rare spelling across sessions")
+    editor.resetPreferences()
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Suprised" }
+    opening("suprised",prefix:"am ")
+    editor.tap(" ")
+    expect(text == "am suprised ","keep a lowercase spelling recognized as a name")
     editor.systemRecognizes = { _ in true }
+    opening("retuning",prefix:"the ")
+    editor.tap(" ")
+    expect(text == "the retuning ","respect a valid alternative to returning")
     opening("competitve",prefix:"be ")
     editor.tap(" ")
     expect(text == "be competitve ","preserve a learned missing-vowel spelling")
@@ -2510,8 +2526,11 @@ do {
     editor.tap(" ")
     expect(text == "Tommorow ","manual Shift protects uncommon spelling")
     var overrides = Preferences()
-    overrides.words = ["seperate","competitve"]
+    overrides.words = ["seperate","competitve","suprised"]
     editor.apply(overrides)
+    opening("suprised",prefix:"am ")
+    editor.tap(" ")
+    expect(text == "am suprised ","respect personal spelling even with a highlighted alternative")
     opening("competitve",prefix:"be ")
     editor.tap(" ")
     expect(text == "be competitve ","personal spelling wins over a missing-vowel match")

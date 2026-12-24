@@ -2156,6 +2156,31 @@ done
 
 The controls intersect the shipped packed vocabulary with lowercase dictionary entries or words from public English sentences. Dictionary entries follow “the”. Sentence entries use the first observed preceding word for each distinct spelling, including empty context. These deliberately stress uncommon words and contain some historical spellings. The compound and mixed replays filter by the raw spelling alone. Seeds beginning with 970 were drawn after choosing the spelling rule. All simulations draw from the same sentence pool and may share words. The installed keyboard test `testExtendedSpelling` also exercises explicit selection and Delete, which these Space replays skip. Use `testExtendedPractice` on a fresh keyboard to check two explicit picks followed by automatic correction, rejection and a new field. For a larger learning comparison, repeat [the selection replay](#repeated-correction-choices) with the same two executables, forming the pick file from the unmodified Build 96 contextual run.
 
+## Missing letters in uncommon spellings
+
+Use [uncommon typed spellings](#uncommon-typed-spellings) with reference 42e7d8f and executables `ios97` and `ios98`. Repeat the same mobile, vocabulary and simulated typing runs. To enumerate ambiguous spellings and sample additional motion, run the following in the same scratch setup.
+
+```sh
+python3 Benchmarks/Human/extended.py --omissions > "$d/printed"
+for seed in 980337 980463 980613 980687; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/double.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --endpoint-motion > "$d/edge.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --omit > "$d/missed.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --single-slip > "$d/slip.$seed"
+done
+python3 Benchmarks/Human/extended.py --inputs "$d"/*.980* > "$d/extra"
+for f in printed extra; do
+    for tag in 97 98; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.97" "$d/$f.98"
+done
+```
+
+The enumeration drops an internal letter from an 8–15 letter word among the top 12,000, leaving at least two letters on each side. It keeps only spellings found in the extended vocabulary. Every query follows “the”. The assumed target comes from the generator, and a real writer could mean the shorter spelling. The motion sample uses fresh seeds on the same sentences as earlier runs. Only the raw input spelling determines inclusion. Run `testPrintedOmission` on a fresh installed keyboard for the interaction with Delete, a quoted spelling and a later field.
+
+The mobile scorer also counts unchanged inputs for which the highlight differs by one substitution. It separately reports potential repairs, changes to valid inputs and wrong replacements of typos. For timing, take every fifth row of the generated contextual file starting at row one. Run the resulting 3,722 rows with the same flags in order 97, 98, 98, 97, 98, 97, 97, 98. Compare the medians of each build’s four reported percentiles.
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

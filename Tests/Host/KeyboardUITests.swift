@@ -241,6 +241,27 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"the exercices ",ignoreCase:true)
     }
 
+    func testPrintedOmission() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("am suprised ")
+        expectText(field,"am surprised ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"am suprised",ignoreCase:true)
+        enter(" ")
+        expectText(field,"am suprised ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("come immediatly")
+        tap(70,634)
+        expectText(field,"come immediatly ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("come immediatly ")
+        expectText(field,"come immediatly ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("the retuning ")
+        expectText(field,"the retuning ",ignoreCase:true)
+    }
+
     func testMissingKeyRepair() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
