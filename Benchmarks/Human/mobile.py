@@ -8,6 +8,8 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
+parser.add_argument("--audit-highlights", action="store_true",
+                    help="Group unapplied highlights by edit type and count the cost of accepting them")
 parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--practice", action="store_true", help="Score scripted repeated selections from Space.swift --practice")
@@ -16,6 +18,8 @@ mode.add_argument("--openings", action="store_true", help="Score title-cased fir
 mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
 mode.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
 args = parser.parse_args()
+if args.audit_highlights and (not args.runs or not (args.contextual or args.openings)):
+    parser.error("--audit-highlights needs --contextual or --openings and a --record-highlight replay")
 digest = hashlib.sha256(args.data.read_bytes()).hexdigest()
 if digest != "3dd30c30eaf9871ce14506013645f71768211ee4d59393e2534b99a946077c3b":
     raise ValueError("Expected the pinned Typing37k-clean JSONL")
@@ -104,6 +108,52 @@ for file in args.runs:
     runs.append(answers)
     assert not highlighted or len(highlighted) == len(queries)
     highlights.append(highlighted)
+
+
+# Compare each untouched spelling with the preview actually shown.
+# A completion can be welcome in the bar yet harmful on Space.
+def change_type(raw, highlight):
+    if highlight.startswith(raw):
+        return "completion"
+    if highlight.replace("'", "") == raw:
+        return "apostrophe"
+    if len(raw) == len(highlight):
+        changes = [i for i, (a, b) in enumerate(zip(raw, highlight)) if a != b]
+        if len(changes) == 1:
+            return "substitute"
+        if len(changes) == 2:
+            i, j = changes
+            if i + 1 == j and raw[i:j+1][::-1] == highlight[i:j+1]:
+                return "swap"
+    if abs(len(raw) - len(highlight)) == 1:
+        long, short = sorted((raw, highlight), key=len, reverse=True)
+        if any(long[:i] + long[i+1:] == short for i in range(len(long))):
+            return "insert" if len(raw) < len(highlight) else "delete"
+    return "other"
+
+
+def audit_highlights(run, highlights):
+    decisions = defaultdict(Counter)
+    for key, observations in queries.items():
+        raw = key[0].lower()
+        shown = highlights[key][0]
+        if run[key] != raw or shown in ("_", raw):
+            continue
+        group = change_type(raw, shown)
+        for (_, gold), count in observations.items():
+            if raw in gold:
+                result = "valid alternative" if shown in gold else "spoil"
+            else:
+                result = "fix" if shown in gold else "wrong"
+            decisions[group][result] += count
+    return decisions
+
+if args.audit_highlights:
+    for i, run in enumerate(runs):
+        if not highlights[i]:
+            parser.error("--audit-highlights requires --record-highlight for each replay")
+        for edit, stats in sorted(audit_highlights(run, highlights[i]).items()):
+            print("unapplied", i, edit, dict(stats))
 
 totals = defaultdict(Counter)
 for key, observations in queries.items():

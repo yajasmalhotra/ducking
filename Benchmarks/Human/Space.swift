@@ -38,6 +38,17 @@ import UIKit
         // Each row starts with empty memory and uses independent fields.
         let practice = CommandLine.arguments.contains("--practice")
         settings.learnFromTyping = practice
+        let calibrated = CommandLine.arguments.contains("--calibrated")
+        if calibrated {
+            var sample = Calibration()
+            for (i,c) in Calibration.text.enumerated() {
+                let key = Layout.centers[c]!
+                let dx = key.x < 5 ? 0.17 : -0.12
+                sample.accept(Point(key.x+dx,key.y+0.06),now:Double(i)*0.09)
+            }
+            precondition(sample.finished)
+            settings.calibrate(sample.profile)
+        }
         editor.apply(settings)
         editor.refresh()
         let timeout = Date().addingTimeInterval(10)
@@ -65,8 +76,14 @@ import UIKit
             let attempts = practice ? 2 : 0
             if practice { editor.resetTypingHabits() }
             for trial in 0...attempts {
-                editor.endSession()
-                editor.resetTouchLearning()
+                if calibrated {
+                    // This editor has no defaults, so every trial starts
+                    // from the same calibration regardless of earlier taps.
+                    editor.beginSession(settings)
+                } else {
+                    editor.endSession()
+                    editor.resetTouchLearning()
+                }
                 text = prefix
                 if trial == 0 { editor.resetPreferences() } else { editor.refresh() }
                 if manual { editor.toggleShift(now:clock) }

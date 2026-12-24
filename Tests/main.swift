@@ -598,6 +598,54 @@ let expanded = Predictor(base:bundled)
 expect(bundled.verifyStrokeStorage(),"compact spelling filter retains swipe geometry, bonuses and stride")
 #endif
 do {
+    // Reference alignment deliberately retains the whole matrix and
+    // consults the profile at every cell, even across the keyboard.
+    func fullFit(_ raw:String, _ word:String, _ taps:[TouchProfile.Tap], _ profile:TouchProfile) -> Double {
+        let a = Array(raw), b = Array(word)
+        var costs = Array(repeating:Array(repeating:0.0,count:b.count+1),count:a.count+1)
+        for i in 0...a.count { costs[i][0] = Double(i) }
+        for j in 0...b.count { costs[0][j] = Double(j) }
+        for i in a.indices {
+            let tap = taps.count == a.count ? taps[i] : TouchProfile.Tap(point:Layout.centers[a[i]]!,fast:false)
+            for j in b.indices {
+                let target = profile.center(b[j],fast:tap.fast,origin:tap.origin)!
+                let penalty = a[i] == b[j] ? 0 : min(2,tap.point.distance(target))
+                var best = min(costs[i][j]+penalty, costs[i+1][j]+1, costs[i][j+1]+1)
+                if i > 0 && j > 0 && a[i] == b[j-1] && a[i-1] == b[j] {
+                    best = min(best,costs[i-1][j-1]+0.75)
+                }
+                costs[i+1][j+1] = best
+            }
+        }
+        return costs[a.count][b.count]
+    }
+    var trained = TouchProfile()
+    let letters = Calibration.text
+    for i in 0..<24 {
+        let shifted = letters.map { c -> TouchProfile.Tap in
+            let p = Layout.centers[c]!
+            return .init(point:Point(p.x+0.37,p.y-0.14),fast:i%3 != 0,origin:Point(2,1))
+        }
+        trained.learn(shifted,word:letters)
+    }
+    for profile in [TouchProfile(),trained] {
+        var tested = 0
+        for raw in ["wrold","hellp","tommorow","reciever","securitt","enviornment","keybaord","tehcnolpgy"] {
+            let taps = raw.enumerated().map { i,c -> TouchProfile.Tap in
+                let p = Layout.centers[c]!
+                return .init(point:Point(p.x+0.24,p.y),fast:i%3 != 0,origin:Point(2,1))
+            }
+            for samples in [taps,[]] {
+                for (word,x) in bundled.tapCandidates(raw,previous:"the",taps:samples,profile:profile) {
+                    expect(x[4] == fullFit(raw,word,samples,profile),"preserve full tap alignment for \(raw) and \(word)")
+                    tested += 1
+                }
+            }
+        }
+        expect(tested >= 8,"exercise tap alignment with and without contact coordinates")
+    }
+}
+do {
     let first = Predictor(base:bundled)
     first.setPersonal(["Patchpilot","Wouldnt"])
     let second = Predictor(base:bundled)

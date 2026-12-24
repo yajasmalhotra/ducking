@@ -700,26 +700,38 @@ final class Predictor {
     }
     // Prefix completions and corrections must share at least one endpoint.
     // Merge in vocabulary order so tied scores keep the same winner.
-    private func tapWords(_ chars:[Character], _ visit:(Word)->Void) {
+    private func tapWords(_ chars:[Character], limit:Int, completions:Bool = false,
+                          _ visit:(Word)->Void) {
         guard let first = chars.first, let last = chars.last else {
             words.forEach(visit)
             return
         }
         let a = starting[first] ?? [], b = chars.count > 1 ? ending[last] ?? [] : []
-        var i = 0, j = 0
-        while i < a.count || j < b.count {
-            let x = i < a.count ? a[i] : Int32.max
-            let y = j < b.count ? b[j] : Int32.max
-            visit(words[Int(min(x,y))])
-            if x <= y { i += 1 }
-            if y <= x { j += 1 }
+        // Check the distinct letters before copying a Word or comparing
+        // its characters. A swap changes neither set. An interrupted swap
+        // adds one letter. A completion can add any number but lose none.
+        let mask = Word.letterMask(chars)
+        words.withUnsafeBufferPointer { entries in
+            var i = 0, j = 0
+            while i < a.count || j < b.count {
+                let x = i < a.count ? a[i] : Int32.max
+                let y = j < b.count ? b[j] : Int32.max
+                let index = Int(min(x,y))
+                if x <= y { i += 1 }
+                if y <= x { j += 1 }
+                let other = entries[index].mask
+                let missing = mask & ~other
+                let fits = (completions && missing == 0) ||
+                    (missing.nonzeroBitCount <= limit && (other & ~mask).nonzeroBitCount <= limit)
+                if fits { visit(entries[index]) }
+            }
         }
     }
-    private func rank(_ previous: String, chars:[Character], _ cost: (Word)->Double?) -> [Word] {
+    private func rank(_ previous: String, chars:[Character], edits:Int = 0, _ cost: (Word)->Double?) -> [Word] {
         let context = pairs[previous.lowercased()]
         let limit = language != nil && chars.count >= 3 ? 8 : 3
         var best = [(Word,Double)]()
-        tapWords(chars) { word in
+        tapWords(chars,limit:edits,completions:true) { word in
             guard let distance = cost(word) else { return }
             let score = distance - word.prior*0.065 - (context?[word.text] ?? 0)*0.19
             if best.count == limit && best[limit-1].1 <= score { return }
@@ -4492,7 +4504,6 @@ final class Predictor {
         let exact = recognizes(s)
         let shortcut = Self.shorthand.contains(s)
         let term = known.contains(s) ? nil : terms[s]
-        let mask = Word.letterMask(chars)
         let limit = chars.count >= 5 ? 2 : 1
         let baseline:[Word]
         if shortcut || term != nil {
@@ -4500,18 +4511,13 @@ final class Predictor {
         } else if chars.isEmpty && previous.isEmpty {
             baseline = openingWords
         } else {
-            baseline = rank(previous,chars:chars) { word in
+            baseline = rank(previous,chars:chars,edits:limit) { word in
                 if chars.isEmpty { return 0 }
-                let missing = mask & ~word.mask
-                guard missing.nonzeroBitCount <= limit else { return nil }
-                // A completion may add arbitrarily many distinct letters.
-                // Test it before bounding the reverse direction.
-                if missing == 0 && word.letters.starts(with:chars) {
+                if word.letters.starts(with:chars) {
                     if word.letters.count == chars.count { return -2 }
                     return 0.17*Double(word.letters.count-chars.count)
                 }
-                guard chars.count >= 2, abs(chars.count-word.letters.count) <= limit,
-                      (word.mask & ~mask).nonzeroBitCount <= limit else { return nil }
+                guard chars.count >= 2, abs(chars.count-word.letters.count) <= limit else { return nil }
                 let edits = Self.tapDistance(chars,word.letters,limit:limit)
                 guard edits <= limit else { return nil }
                 let nearby = edits == 1 && chars.count == word.letters.count && zip(chars,word.letters).allSatisfy { a,b in
@@ -4619,6 +4625,7 @@ struct TouchProfile: Codable {
             y += (dy-y)/count
         }
     }
+    static let maximumOffset = 0.24
     private var offsets = [String:Mean]()
     private func buckets(_ letter: Character, _ center: Point, _ fast: Bool, _ origin: Point?) -> [String] {
         let side = center.x < 5 ? "left" : "right"
@@ -4645,6 +4652,7 @@ struct TouchProfile: Codable {
     }
     func center(_ c: Character, fast: Bool, origin: Point? = nil) -> Point? {
         guard let base = Layout.centers[c] else { return nil }
+        if offsets.isEmpty { return base }
         var x = 0.0, y = 0.0
         for id in buckets(c,base,fast,origin) {
             guard let m = offsets[id] else { continue }
@@ -4652,7 +4660,7 @@ struct TouchProfile: Codable {
             x += (m.x-x)*weight
             y += (m.y-y)*weight
         }
-        let scale = 1/max(1,hypot(x,y)/0.24)
+        let scale = 1/max(1,hypot(x,y)/Self.maximumOffset)
         return Point(base.x+x*scale,base.y+y*scale)
     }
     // Use the learned offset at the endpoints only. Interior swipe samples
@@ -4869,31 +4877,44 @@ extension Predictor {
         for (rank,entry) in choices.enumerated() {
             let word = entry.lowercased(), b = Array(word)
             guard known.contains(word), ordinaryTapWord(word), !Self.shorthand.contains(word),
-                  b.count >= 4, Self.tapDistance(a,b,limit:2) <= 2,
-                  b.allSatisfy({ Layout.centers[$0] != nil }) else { continue }
-            var prior = [Double](), last = (0...b.count).map(Double.init)
+                  b.count >= 4 else { continue }
+            let edits = Self.tapDistance(a,b,limit:2)
+            guard edits <= 2 else { continue }
+            let keys = b.compactMap { Layout.centers[$0] }
+            guard keys.count == b.count else { continue }
+            // Keep the two prior rows for a possible transposition. Reuse
+            // the oldest buffer once all transitions out of it are done.
+            var last = (0...b.count).map(Double.init)
+            var prior = [Double](repeating:0,count:b.count+1)
+            var row = [Double](repeating:0,count:b.count+1)
             for i in a.indices {
-                var row = [Double(i+1)]
+                row[0] = Double(i+1)
                 let tap = taps.count == a.count ? taps[i] : nil
                 let point = tap?.point ?? Layout.centers[a[i]]!
                 for j in b.indices {
-                    let center = profile.center(b[j],fast:tap?.fast ?? false,origin:tap?.origin) ?? Layout.centers[b[j]]!
-                    let delta = a[i] == b[j] ? 0 : min(2,point.distance(center))
+                    let delta:Double
+                    if a[i] == b[j] { delta = 0 }
+                    else if point.distance(keys[j]) > 2 + TouchProfile.maximumOffset {
+                        // Even a fully shifted center cannot lower the capped cost.
+                        delta = 2
+                    } else {
+                        let center = profile.center(b[j],fast:tap?.fast ?? false,origin:tap?.origin) ?? keys[j]
+                        delta = min(2,point.distance(center))
+                    }
                     var cost = min(last[j+1]+1,row[j]+1,last[j]+delta)
                     if i > 0, j > 0, a[i] == b[j-1], a[i-1] == b[j] {
                         cost = min(cost,prior[j-1]+0.75)
                     }
-                    row.append(cost)
+                    row[j+1] = cost
                 }
-                prior = last
-                last = row
+                swap(&prior,&last)
+                swap(&last,&row)
             }
             let fit = last[b.count]
-            let edits = Double(Self.tapDistance(a,b,limit:2))
             let phrase = state.flatMap { language?.evidence(word,after:$0) } ?? 0
             let prefix = zip(a,b).prefix(while:{ $0.0 == $0.1 }).count
             let suffix = zip(a.reversed(),b.reversed()).prefix(while:{ $0.0 == $0.1 }).count
-            let x:[Double] = [Double(rank), Double(a.count),Double(b.count-a.count),edits,fit,
+            let x:[Double] = [Double(rank), Double(a.count),Double(b.count-a.count),Double(edits),fit,
                 Double(prefix),Double(suffix),a.first == b.first ? 1:0,a.last == b.last ? 1:0,
                 spoken[word] ?? 0, pairs[left]?[word] ?? 0,min(6,max(-6,phrase)),
                 language?.classLift(word,after:left) ?? 0,Double(choices.count)]
@@ -5124,7 +5145,7 @@ extension Predictor {
         var ambiguous = !reversal && (span?.count ?? 0) < required
         if !ambiguous {
             let chars = Array(raw)
-            tapWords(chars) { other in
+            tapWords(chars,limit:2) { other in
                 guard !ambiguous, other.text != winner,
                       abs(other.letters.count-chars.count) <= 2 else { return }
                 if Self.tapDistance(chars,other.letters,limit:2) <= 2 ||
@@ -5163,7 +5184,7 @@ extension Predictor {
         // apparent match for its stem. Include unanchored rivals as vetoes.
         let chars = Array(input)
         var conflict = false
-        tapWords(chars) { rival in
+        tapWords(chars,limit:2) { rival in
             guard !conflict, rival.text != winner, abs(rival.letters.count-chars.count) <= 2 else { return }
             let distance = Self.tapDistance(chars,rival.letters,limit:2)
             guard distance <= 2 || Self.interruptedSwap(chars,rival.letters) else { return }
@@ -5743,7 +5764,7 @@ extension Predictor {
         // Check outside the truncated suggestion strip too. After a final
         // repeated tap compare the stem against every one-edit competitor.
         var ambiguous = false
-        tapWords(stem) { other in
+        tapWords(stem,limit:limit) { other in
             guard !ambiguous, other.text != winner, abs(other.letters.count-stem.count) <= limit,
                   bounce || (other.letters.first == stem.first && other.letters.last == stem.last)
             else { return }
@@ -5833,7 +5854,7 @@ extension Predictor {
         let context = pairs[previous.lowercased()] ?? [:]
         var best = -Double.infinity, runner = best, result: String?
         var choices = [(Word,Double)]()
-        tapWords(chars) { word in
+        tapWords(chars,limit:1) { word in
             let w = word.letters
             guard w.count >= 2, Self.tapDistance(chars,w,limit:1) == 1, known.contains(word.text) else { return }
             let pair = context[word.text] ?? 0

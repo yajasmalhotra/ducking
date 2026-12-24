@@ -1,5 +1,61 @@
 # Ducking keyboard benchmarks
 
+## Build 105 · Tap scoring and calibration
+
+[Paired replays](Human/README.md#tap-scoring-and-calibration) against 2e0c352. The editor checks which letters are present before loading a possible spelling. It preserves prefix completions and vocabulary order. To score taps it reuses three rows of alignment costs and only looks up a learned key center when it could affect the result. Calibration can move a center by at most 0.24 key units and the distance penalty stops at 2. Tests compared the scores directly with the full alignment matrix for both fresh and shifted profiles, with and without contact coordinates.
+
+The 72,260 contact rows, 20,964 mobile rows and 7,415 additional calibrated trials matched Build 104 byte for byte. Calibration affected 660 of the 1,693 boundary rows compared with an empty profile. On continuous text and error fixtures, the editors agreed after each of 51,925 taps on text, suggestions, Shift and undo availability. This checks for changed behavior, including existing mistakes.
+
+| Simulator editor time in ms, median / p95 / p99 | Build 104 | Build 105 |
+|---|---:|---:|
+| Centered, Letter | 0.065 / 0.141 / 0.217 | 0.062 / 0.123 / 0.176 |
+| Centered, Last tap | 0.063 / 0.110 / 0.162 | 0.062 / 0.103 / 0.124 |
+| Centered, Space | 0.143 / 0.284 / 0.406 | 0.131 / 0.211 / 0.289 |
+| Boundary, Letter | 0.064 / 0.127 / 0.191 | 0.062 / 0.117 / 0.163 |
+| Boundary, Last tap | 0.078 / 0.128 / 0.158 | 0.077 / 0.124 / 0.144 |
+| Boundary, Space | 0.194 / 0.348 / 0.401 | 0.136 / 0.308 / 0.342 |
+| Centered with calibration, Letter | 0.063 / 0.131 / 0.188 | 0.063 / 0.125 / 0.178 |
+| Centered with calibration, Last tap | 0.062 / 0.107 / 0.151 | 0.063 / 0.104 / 0.125 |
+| Centered with calibration, Space | 0.206 / 0.282 / 0.363 | 0.195 / 0.233 / 0.304 |
+| Boundary with calibration, Letter | 0.064 / 0.126 / 0.178 | 0.063 / 0.117 / 0.164 |
+| Boundary with calibration, Last tap | 0.074 / 0.127 / 0.160 | 0.072 / 0.119 / 0.145 |
+| Boundary with calibration, Space | 0.204 / 0.339 / 0.404 | 0.150 / 0.307 / 0.354 |
+
+Four alternating runs per build and condition, taking medians of the percentiles. Each run used 3,722 centered inputs or 1,693 inputs with a tap reassigned near a key boundary in the original test. On boundary inputs, median Space time fell by 30% with a fresh profile and 26% with calibration. On centered inputs with calibration, median final tap time increased by about 0.4 µs. Simulator timings exclude host latency and rendering. All timed outputs matched their references.
+
+The Swift suite, both Release builds, iPhone signature verification and six installed simulator keyboard tests passed. The tests exercised adaptive duplicates, extra contacts, previews, suggestion transitions, swipe insertion and typed repairs.
+
+### Since Build 74
+
+A [direct comparison](Human/README.md#comparing-against-build-74) replayed the same centered taps through Build 74 (c6668cd) and Builds 104 and 105. The latter two agreed on every row. The [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) sample covers automatically capitalized sentence openings and lowercase words of 6–14 letters following another word. It weights repeated observations by frequency. The simulator used UIKit English spelling checks, no training between items and no personal data.
+
+| Result | Build 74 | Builds 104 and 105 |
+|---|---:|---:|
+| Corrected on Space after a prior word, out of 12,899 typos | 2,374 | 2,966 |
+| Corrected on Space at sentence start, out of 4,352 typos | 617 | 790 |
+| Total automatic repairs, out of 17,251 | 2,991 (17.34%) | 3,756 (21.77%) |
+| Intended word in middle suggestion for those typos | 9,187 | 9,999 |
+| Typos changed to another mistake | 120 | 112 |
+| Correct words changed incorrectly, out of 399,712 | 0 | 0 |
+
+There were 787 gains and 22 lost fixes, for 765 more repairs overall (+25.6%). New fixes included “tommorow”, “suprised” and sentence-opening “Dont”. The keyboard now left some former fixes alone, including “calles” for “called” ten times and “posible” for “possible” twice. It avoided nine wrong edits and made one new wrong edit where “wouldnt” meant “would”. Of the 765 net gains, 596 were on the test split. These results measure immediate corrections on this subset. They do not establish a zero false correction rate on a phone or on less common dictionary entries.
+
+### Which highlights should become automatic?
+
+In the centered mobile replay, 5,412 typos had the correct highlight yet remained unchanged after Space. The table groups **all** unapplied highlights by what would happen if the editor always accepted that kind of suggestion. Counts are weighted by occurrence. The last column counts changes between two valid answers separately.
+
+| Change to input | Typos fixed | Typos changed to another mistake | Correct words spoiled | Valid alternatives |
+|---|---:|---:|---:|---:|
+| Apostrophe | 406 | 24 | 0 | 0 |
+| Missing internal or initial letter | 437 | 52 | 0 | 0 |
+| Adjacent swap | 117 | 13 | 0 | 0 |
+| Extra letter removed | 540 | 238 | 9 | 0 |
+| Substitution | 2,449 | 364 | 554 | 0 |
+| Completion | 817 | 1,674 | 239,105 | 2,838 |
+| Other | 646 | 1,653 | 2,635 | 108 |
+
+Completions include even a single letter appended to the input. A blanket rule for apostrophes at the start of a sentence would have fixed 401 typos and made 22 wrong edits. A following word could help distinguish “Im going” from “Im am”. This build leaves acceptance rules unchanged.
+
 ## Build 104 · Scanning spelling candidates
 
 [Matched replays](Human/README.md#scanning-spelling-candidates) against 6253b5a. The search now reads the letter filter in place. It only loads the spelling from a first- or last-letter bucket when the filter allows an exact comparison. The alternate prefix search still checks rivals with two different endpoints. No dictionary or scoring threshold changed.

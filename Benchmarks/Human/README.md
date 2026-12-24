@@ -2423,6 +2423,44 @@ for row in open(sys.argv[1]):
 PY
 ```
 
+## Tap scoring and calibration
+
+Use the [iOS spelling agreement](#ios-spelling-agreement) setup with reference 2e0c352 and the same current `Space.swift` driver for both builds. Prepare the [adaptive duplicate contacts](#adaptive-duplicate-contacts) fixtures and timing files. Compare all nine contact files with `--record-taps`, and both mobile files with `--record-highlight` and the usual `--sentence` flag for openings. Use tags 104 and 105. Repeat the [sustained typing](#sustained-typing) traces with the same two revisions to check suggestions between word boundaries.
+
+The optional calibration uses the app's calibration sequence at 90 ms intervals. Synthetic taps shift right by 0.17 key widths on the left half and left by 0.12 on the right, with a downward offset of 0.06. Each trial starts with the same profile. None of these measurements use saved user data.
+
+```sh
+awk -F '\t' '$1=="graze" {print; if (++n==2000) exit}' "$d/graze" > "$d/grazeErrors"
+for f in timing borders grazeErrors; do
+    for tag in 104 105; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --calibrated > "$d/$f.cal$tag"
+    done
+    cmp "$d/$f.cal104" "$d/$f.cal105"
+done
+python3 Benchmarks/Human/mobile.py --contextual --audit-highlights "$mobile" "$d/mobile.104" "$d/mobile.105"
+python3 Benchmarks/Human/mobile.py --openings --audit-highlights "$mobile" "$d/start.104" "$d/start.105"
+```
+
+Run the alternating timing sequence from [adaptive duplicate contacts](#adaptive-duplicate-contacts) once without calibration and again with `--calibrated`. Use `--time-letters --timing` for both, including the final tap distribution as in [scanning spelling candidates](#scanning-spelling-candidates).
+
+The audit counts weighted occurrences where Space preserved the input and a different suggestion was highlighted. It asks what accepting that suggestion would have done. For typos it counts fixes and wrong replacements. For correct words it separates spoiled words from valid alternatives. A longer word beginning with the full input counts as a completion before testing other edit types.
+
+### Comparing against Build 74
+
+Use the two mobile files above and a separate checkout of the engine and its assets. Build 74 predates `beginSession`. Disable the unused calibration branch in a temporary copy of the driver. Both revisions use the same uncalibrated resets, centered taps, English UIKit spelling and checks of Delete and second Space.
+
+```sh
+mkdir -p "$d/b74"
+git archive c6668cd Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/b74" -xf -
+sed 's/editor.beginSession(settings)/preconditionFailure("Calibration disabled")/' Benchmarks/Human/Space.swift > "$d/b74/Space.swift"
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$d/b74"/Engine/*.swift "$d/b74"/Shared/*.swift "$d/b74/Space.swift" -o "$d/ios74"
+xcrun simctl spawn "$id" "$d/ios74" "$d/b74/Engine/model.tsv" "$d/mobile" --record-highlight > "$d/mobile.74"
+xcrun simctl spawn "$id" "$d/ios74" "$d/b74/Engine/model.tsv" "$d/start" --record-highlight --sentence > "$d/start.74"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/mobile.74" "$d/mobile.104" "$d/mobile.105"
+python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/start.74" "$d/start.104" "$d/start.105"
+```
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.
