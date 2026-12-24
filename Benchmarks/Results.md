@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 82 · Compound typing errors
+
+[Replay instructions](Human/README.md#two-errors-in-one-word) for comparison with db6121a. The new search runs when simpler repairs fail. It tests combinations of two tap errors, including swaps, nearby substitutions, missed letters and duplicate taps. It checks competing spellings and inflections outside the suggestion bar before allowing a replacement. No new word lists, typo mappings or model weights shipped.
+
+| Typing replay | Correct repairs, 81 → 82 | Wrong replacements, 81 → 82 |
+|---|---:|---:|
+| Editor, 1,432 compound typos | 325 → 379 | 17 → 17 |
+| Predictor, 1,491 single errors | 849 → 849 | 12 → 12 |
+| Compound stress, 16,440 inputs | 3,751 → 4,526 | 168 → 168 |
+| Second stress draw, 16,481 inputs | 3,708 → 4,486 | 149 → 149 |
+| Fresh mixed errors, 9,284 internal | 759 → 1,134 | 25 → 25 |
+| Fresh mixed errors, 6,545 affecting either endpoint | 26 → 108 | 73 → 73 |
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean), 39,643 typos | 7,858 → 7,886 | 359 → 359 |
+
+All 396 changes in the editor replay matched the center suggestion. Delete restored the original and the next Space kept it in all 396 cases. Build 81 had one preview mismatch. The new search still leaves most compound errors alone, especially when an endpoint changes. The ten hand-written compound prompts stayed at five repairs.
+
+The fresh draw (seed 823079) added 457 fixes across 15,829 two-error simulations without losing any old fixes. Both builds incorrectly changed one of the 15,829 matched clean controls. The draw used the same public sentence pool after the code was frozen. Words can recur and two simulated mistakes can collapse into a single edit. Individual typing accuracy can differ from these replay results.
+
+Both builds left all 3,347 standard controls intact, including 255 texting terms and 320 acronyms. Neither changed any of the 1,465,887 correct mobile tokens. The broader 190,088-word dictionary replay still had 327 false edits on centered taps and 377 with simulated movement. No new errors appeared in either run. On mobile typos the first suggested alternative improved from 21,042 to 21,049 and either alternative from 24,101 to 24,108. First and either completion counts stayed at 1,882,262 and 2,542,947 across 4,459,062 prefixes.
+
+The [adaptive tap replay](Human/README.md#adaptive-tap-areas) gave identical targets on 70,127 taps. Wrong words after Space fell from 343 to 337 out of 12,600 with six gains and no losses.
+
+Three host-app tests passed on a local simulator with the Release keyboard. They covered contextual repairs, compound correction and undo, and the adaptive N/M boundary. After typing “good morning ” four times, the same borderline tap following “good mor” changed from M to N. A centered M still typed M.
+
+Predictor-only timings on a heavily loaded Mac varied between runs. Sampling every tenth query with two runs per build in each order (ABBA and BAAB), mobile correction p95 measured 0.62 → 0.62 ms and 0.56 → 0.55 ms. Mobile suggestion p95 was 0.70 → 0.63 ms and 0.74 → 0.74 ms, with p99 rising from 1.20 → 1.72 ms and 1.70 → 2.16 ms. The compound stress sample cost more. Suggestion p95 went from 0.78 → 1.07 ms and 0.33 → 0.62 ms. Correction p95 went from 1.18 → 2.06 ms and 1.08 → 1.05 ms. These times exclude loading, UI rendering and other keyboard work. Device latency remains unmeasured.
+
 ## Build 81 · Two-letter suggestions
 
 [Paired replays](Human/README.md#two-key-suggestions) against 6ede160. The keyboard compares up to six completions with common words one neighboring key, reversal or missed letter away. At most one such alternative can displace a completion. An exact input remains available. Picking a repair twice after the same typed word can promote that choice. Immediate Delete restores the original and vetoes the choice in that context.

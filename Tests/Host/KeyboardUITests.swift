@@ -164,6 +164,20 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"if theu ")
     }
 
+    func testCompoundTyping() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("new tehcnolpgy ")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"new technology ")
+        tap(408,797)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"new tehcnolpgy")
+        enter(" ")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"new tehcnolpgy ")
+        app.buttons["Clear"].tap()
+        enter("the artjsst ")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"the artjsst ")
+    }
+
     func testTypedRepairs() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

@@ -1864,6 +1864,33 @@ python3 Benchmarks/Human/compare_two_keys.py "$d/keys.before" "$d/keys.after"
 
 Use the [mobile spelling replay](#spelling-search-and-two-suggested-alternatives) and [prefix replay](#partial-words-and-optional-contractions) above for the paired suggestion metrics. Add `--two-keys` to the two mobile scoring commands to isolate inputs of exactly two ASCII letters. Run [adaptive tap areas](#adaptive-tap-areas) with the current harness in each checkout, without PRIOR_TARGETS or --fixed. The synthetic split uses a hash of the lowercased sentence. The two-key model trains on 38,000 prompts, with 12,000 other prompts for evaluation. Both the synthetic evaluation and mobile results informed the ranking policy. Existing context encoders may have seen the same public sentences. KeyboardUITests/testTwoKeyChoice verifies selecting and undoing a repair in a separate host.
 
+### Two errors in one word
+
+For Build 82 compare with db6121a. Use the [compound and mobile commands](#compound-taps-and-mobile-typing) and [prefix replay](#partial-words-and-optional-contractions) with each checkout's own Engine directory. Also run the following from the current checkout with absolute paths `d` for scratch space and `base` for the older checkout. Prepare the [CC0 English sentences](#regenerate-the-word-context-network-and-swipe-vocabulary) as above.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+for seed in 593617 138207 981663 722054 395132 823079; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/$seed.tsv"
+    (cd "$base" && "$d/before" < "$d/$seed.tsv" > "$d/$seed.before")
+    "$d/after" < "$d/$seed.tsv" > "$d/$seed.after"
+    python3 Benchmarks/compare_autocorrect.py "$d/$seed.before" "$d/$seed.after"
+done
+awk -F '\t' '$1=="compound" && $3~/^[a-z]+$/' "$d/test.tsv" > "$d/space.tsv"
+h="$PWD/Benchmarks/Human/Space.swift"
+(cd "$base" && swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift "$h" -o "$d/oldEditor")
+swiftc -O Engine/*.swift Shared/Typing.swift Shared/Transfer.swift "$h" -o "$d/newEditor"
+(cd "$base" && "$d/oldEditor" < "$d/space.tsv" > "$d/space.before")
+"$d/newEditor" < "$d/space.tsv" > "$d/space.after"
+for f in before after; do
+    awk -F '\t' '{n++; fixes+=($2==$5); wrong+=($5!=$2 && $5!=$3); failed+=($7=="false"); mismatch+=($5!=$3 && $5!=$6)} END{print n,fixes,wrong,failed,mismatch}' "$d/space.$f"
+done
+```
+
+The generator samples two positions in a six to thirteen letter target before applying neighboring taps, omissions, repeats, extra adjacent keys or swaps. It retains the preceding word and an unchanged control. Two physical events can sometimes reduce to one edit. The edge group changes at least one endpoint. The final seed (823079) uses a new draw from the same sentence source after freezing both executables. Earlier seeds informed development. The mobile corpus did not supply spelling rules or targets to this search.
+
+Space.swift checks the editor's center suggestion, automatic replacement and immediate Delete followed by Space. Results append the committed word, center preview and a Boolean for restoring and keeping the original. Each row resets touch learning and preferences. This replay uses lowercase input, simulated taps and no system vocabulary. KeyboardUITests/testCompoundTyping exercises the installed keyboard in a separate simulator app.
+
 ## Adaptive tap areas
 
 Use the same replay harness with two builds. From the repository root, set `d` to an absolute scratch directory and run

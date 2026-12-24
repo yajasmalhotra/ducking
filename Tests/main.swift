@@ -2190,6 +2190,46 @@ do {
 }
 do {
     let editor = fresh()
+    func center(_ raw:String) {
+        editor.endSession()
+        text = ""
+        editor.refresh()
+        for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
+    }
+    for (raw,word) in [("tehcnolpgy","technology"),("confidebxe","confidence"),
+                       ("envuroment","environment"),("chidlrrn","children")] {
+        center(raw)
+        expect(editor.displayedOptions.first == raw && editor.highlightedOption == word,
+               "preview a two-error repair for "+raw)
+        editor.tap(" ")
+        expect(text == word+" ","repair both errors on Space "+raw)
+        editor.backspace()
+        expect(text == raw,"Delete restores both errors "+raw)
+        editor.tap(" ")
+        expect(text == raw+" ","do not repeat a rejected repair "+raw)
+    }
+    editor.resetPreferences()
+    center("of manind")
+    expect(editor.highlightedOption == "mankind" && editor.displayedOptions.contains("maninder"),
+           "retain an uncommon completion beside the proposed repair")
+    for raw in ["artjsst","sciemtisst","merccifull","rxperiencs","wxpectes","panicful",
+                "crowdweed","frowziness","TEHCNOLPGY","tehcNolpgy","tehhhnology"] {
+        center(raw+" ")
+        expect(text == raw+" ","preserve a competing spelling, casing or repeat "+raw)
+    }
+    editor.systemRecognizes = { $0 == "chidlrrn" }
+    center("chidlrrn ")
+    expect(text == "chidlrrn ","respect the host's vocabulary on compound errors")
+    editor.systemRecognizes = { _ in false }
+    var settings = Preferences()
+    settings.words = ["chidlrrn"]
+    editor.apply(settings)
+    center("chidlrrn ")
+    expect(text == "chidlrrn ","respect the user's spelling on compound errors")
+    prefs.removePersistentDomain(forName:suite)
+}
+do {
+    let editor = fresh()
     func typeCentered(_ raw:String) {
         editor.endSession()
         text = ""

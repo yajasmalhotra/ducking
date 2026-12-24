@@ -4263,6 +4263,21 @@ final class Predictor {
     func suggest(_ input: String, after previous: String = "", phrasePrefix:[String] = [],
                  contacts:([TouchProfile.Tap],TouchProfile)? = nil) -> [String] {
         let options = spellingSuggestions(input,after:previous,phrasePrefix:phrasePrefix)
+        // An uncommon name completion can outrank the repair Space is
+        // about to apply. Keep both visible when the phrase favors the fix.
+        if let (taps,profile) = contacts, (6...14).contains(input.utf8.count),
+           taps.count == input.utf8.count, options.count >= 2, input == input.lowercased(),
+           options[0].hasPrefix(input), !options[1].hasPrefix(input),
+           options[1].utf8.count == input.utf8.count+1,
+           let first = recognized[options[0]], first >= 12000,
+           let second = recognized[options[1]], second < first,
+           let pairs = pairs[previous.lowercased()], (pairs[options[1]] ?? 0) > (pairs[options[0]] ?? 0)+1.5,
+           personal[input] == nil, !Self.shorthand.contains(input), !supplementalSpelling(input),
+           simpleCorrection(input,after:previous,taps:taps,profile:profile) == options[1] {
+            var reordered = options
+            reordered.swapAt(0,1)
+            return reordered
+        }
         // Show the proposed short repair at the center before Space.
         // A literal word or an unfinished completion still takes priority.
         guard let (taps,profile) = contacts, (3...5).contains(input.utf8.count),
@@ -4309,6 +4324,12 @@ final class Predictor {
               !options.contains(where:{ $0.hasPrefix(input) }) else { return options }
         if supportedInflection(input) { return [input]+options.prefix(2) }
         guard let repair = neighboringSpelling(input) else {
+            if let match = doubleSlip(input) {
+                if !match.automatic && options.contains(match.word) { return options }
+                var result = options.filter { $0 != match.word }
+                result.insert(match.word,at:match.automatic ? 0 : min(1,result.count))
+                return Array(result.prefix(3))
+            }
             guard options.count < 2, let candidate = reorderedTriple(input) else { return options }
             return options.contains(candidate) ? options : options+[candidate]
         }
@@ -4926,6 +4947,98 @@ extension Predictor {
         return (winner,!ambiguous,swapped)
     }
 
+    // Keep at least one endpoint fixed and explain the input with at most
+    // two independent tap errors. An alternative within two edits, even
+    // one with a weak physical explanation, can veto automatic insertion.
+    private func doubleSlip(_ input:String) -> (word:String,automatic:Bool)? {
+        guard (6...14).contains(input.utf8.count), let spelling = language?.spelling else { return nil }
+        let a = Array(input.utf8)
+        guard a.allSatisfy({ (97...122).contains($0) }),
+              let span = spelling.unusual(a), span.count >= 2,
+              detailIndex?.contains(a) == false else { return nil }
+        let bucket = Int(a[0]-97)*26 + Int(a[a.count-1]-97)
+        var winner:String?
+        for item in strokes[bucket] {
+            let word = item.text
+            guard abs(word.utf8.count-a.count) <= 2 else { continue }
+            let b = Array(word.utf8)
+            guard Self.nearbyEdits(a,b,mode:.any) else { continue }
+            guard winner == nil || winner == word, (6...14).contains(b.count),
+                  known.contains(word) || (recognized[word] ?? .max) < 6000,
+                  ordinaryTapWord(word), personal[word] == nil,
+                  !Self.shorthand.contains(word), !Self.fragments.contains(word),
+                  !Self.deliberateOnly.contains(word), b.allSatisfy({ (97...122).contains($0) }),
+                  !Self.nearbyEdits(a,b,mode:.any,budget:1),
+                  Self.nearbyEdits(a,b,mode:.suggestion) else { return nil }
+            winner = word
+        }
+        // A swap at an endpoint can turn an inflected word into an
+        // apparent match for its stem. Include unanchored rivals as vetoes.
+        let chars = Array(input)
+        var conflict = false
+        tapWords(chars) { rival in
+            guard !conflict, rival.text != winner, abs(rival.letters.count-chars.count) <= 2 else { return }
+            let distance = Self.tapDistance(chars,rival.letters,limit:2)
+            guard distance <= 2 || Self.interruptedSwap(chars,rival.letters) else { return }
+            guard winner == nil, distance == 2, known.contains(rival.text),
+                  (6...14).contains(rival.letters.count), ordinaryTapWord(rival.text),
+                  personal[rival.text] == nil, !Self.deliberateOnly.contains(rival.text),
+                  !Self.shorthand.contains(rival.text),
+                  rival.text.utf8.allSatisfy({ (97...122).contains($0) }),
+                  Self.nearbyEdits(a,Array(rival.text.utf8),mode:.suggestion) else { conflict = true; return }
+            winner = rival.text
+        }
+        guard !conflict, let winner else { return nil }
+
+        // A stray key may warrant an offer. Automatic edits need stronger
+        // evidence than an insertion near either neighboring letter.
+        let b = Array(winner.utf8)
+        let anchored = a.first == b.first && a.last == b.last
+        guard a.count >= 7, anchored || span.count >= 3, recognized[winner] != nil,
+              Self.nearbyEdits(a,b,mode:.automatic),
+              let start = Self.prefixBucket(winner,3) else { return (winner,false) }
+        // A changed ending may hide an inflection of the proposed word.
+        // Search the whole prefix family, including uncommon words that
+        // were never eligible to win the primary tap search.
+        for item in completionsByStart[start] {
+            let other = strokes[Int(item.bucket)][Int(item.index)].text
+            if other == winner || abs(other.utf8.count-a.count) > 2 { continue }
+            if Self.nearbyEdits(a,Array(other.utf8),mode:.any) { return (winner,false) }
+        }
+        return (winner,true)
+    }
+
+    private enum EditMode { case any, suggestion, automatic }
+
+    // Both words are lowercase ASCII for the two keyboard-aware modes.
+    // The unrestricted comparison also sees punctuation from the lexicon.
+    private static func nearbyEdits(_ a:[UInt8], _ b:[UInt8], mode:EditMode, budget:Int = 2) -> Bool {
+        let end = a.count, target = b.count
+        func close(_ x:UInt8,_ y:UInt8) -> Bool {
+            keys[Int(x-97)].distance(keys[Int(y-97)]) < 1.2
+        }
+        func bounce(_ i:Int,_ j:Int) -> Bool {
+            a[i] == a[j] || (mode == .suggestion && close(a[i],a[j]))
+        }
+        func search(_ start:Int, _ goal:Int, _ remaining:Int) -> Bool {
+            if abs((end-start)-(target-goal)) > remaining { return false }
+            var i = start, j = goal
+            while i < end && j < target && a[i] == b[j] { i += 1; j += 1 }
+            if i == end { return true }
+            guard remaining > 0 else { return false }
+            // An extra tap may duplicate a key or graze a neighbor.
+            if (mode == .any || (i > 0 && bounce(i,i-1)) || (i+1 < end && bounce(i,i+1))),
+               search(i+1,j,remaining-1) { return true }
+            guard j < target else { return false }
+            if search(i,j+1,remaining-1) { return true }
+            if i+1 < end && j+1 < target && a[i] == b[j+1] && a[i+1] == b[j],
+               search(i+2,j+2,remaining-1) { return true }
+            return (mode == .any || close(a[i],b[j]))
+                && search(i+1,j+1,remaining-1)
+        }
+        return search(0,0,budget)
+    }
+
     func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,
                     memory:EditMemory? = nil, next:String = "") -> String? {
         let s = input.lowercased()
@@ -4945,8 +5058,14 @@ extension Predictor {
                                          memory:memory,next:next,model:model) {
             return supportedInflection(s) ? nil : result
         }
-        guard let repair = neighboringSpelling(s), repair.automatic else { return nil }
-        return repair.word
+        if let repair = neighboringSpelling(s) { return repair.automatic ? repair.word : nil }
+        guard let match = doubleSlip(s), match.automatic else { return nil }
+        // A repeated key can coincide with a perfectly centered tap on
+        // another letter. Keep the same contact requirement as mixedFit
+        // unless both edits are explained without a substitution.
+        if chars.count == match.word.utf8.count+1, !Self.compoundFit(s,match.word),
+           !Self.mixedFit(chars,match.word,taps:taps,profile:profile) { return nil }
+        return match.word
     }
 
     private func rankedCorrection(_ s:String, chars:[Character], previous:String,
