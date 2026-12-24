@@ -84,6 +84,22 @@ private struct SuggestionPress: ButtonStyle {
     }
 }
 
+// Only soften the incoming panel. The previous controls leave the
+// hierarchy immediately, and the incoming touch targets never move.
+private struct PanelEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible || reduceMotion ? 1 : 0.68)
+            .onAppear {
+                if reduceMotion { visible = true }
+                else { withAnimation(.easeOut(duration:0.095)) { visible = true } }
+            }
+    }
+}
+
 private struct HeaderIcon: View {
     let symbol:String
     let label:String
@@ -91,6 +107,7 @@ private struct HeaderIcon: View {
     var body:some View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:17))
+                .contentTransition(.identity)
                 .frame(width:44,height:44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -253,6 +270,7 @@ struct Board: View {
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         .environment(\.symbolVariants,.none)
+        .contentTransition(.identity)
         .background(fill == nil || fill == key ? keyFill : (fill ?? key),
                     in:RoundedRectangle(cornerRadius:7.5,style:.continuous))
         .padding(.horizontal,TapGrid.horizontal).padding(.top,TapGrid.vertical)
@@ -860,17 +878,35 @@ struct Board: View {
                     }
                 }
             }
+            .modifier(PanelEntrance())
+            .id(choosingShortcut)
         }
         .padding(.horizontal,12).padding(.bottom,10)
     }
 
+    private func openEmoji() {
+        stopGestures()
+        emoji = true
+    }
+
+    private func changeLayout() {
+        if emoji {
+            // A second thumb can press ABC while Delete is still held.
+            // The disappearing button may never deliver its touch-up.
+            stopGestures()
+            emoji = false
+            typing.symbols = false
+        } else {
+            typing.symbols.toggle()
+        }
+        typing.alternate = false
+    }
+
     private func bottom(_ w:CGFloat, _ h:CGFloat) -> some View {
         HStack(spacing:0) {
-            Button {
-                if emoji { emoji = false; typing.symbols = false } else { typing.symbols.toggle() }
-                typing.alternate = false
-            } label: {
+            Button(action:changeLayout) {
                 tile(typing.symbols || emoji ? "ABC" : "123",fill:control)
+                    .transaction { $0.animation = nil }
                     .padding(.leading,outerInset).contentShape(Rectangle())
             }
             .frame(width:w*1.25+outerInset)
@@ -887,9 +923,9 @@ struct Board: View {
                 if emoji {
                     deleteKey.frame(width:1.25*w)
                 } else {
-                    Button { emoji = true } label: {
+                    Button(action:openEmoji) {
                         tile("face.smiling",icon:true,fill:control)
-                    }.frame(width:1.25*w)
+                    }.frame(width:1.25*w).accessibilityLabel("Emoji")
                 }
             }
             spaceKey
@@ -931,8 +967,10 @@ struct Board: View {
         GeometryReader { bounds in
             let w = max(1,(bounds.size.width-2*outerInset)/10)
             let reserve = portraitExtension ? SuggestionBar.portraitReserve : stripHeight
+            // Emoji replaces only the three letter rows. Preserve the
+            // bottom-row height and inset on 253 pt keyboards.
             let regular = portraitExtension && abs(bounds.size.height-SuggestionBar.regularHeight) < 0.5
-                && !typing.field.numeric && !(emoji && !typing.field.literal)
+                && !typing.field.numeric
             let h = regular ? SuggestionBar.regularPitch : max(1,(bounds.size.height-reserve)/4)
             VStack(spacing:0) {
                 if typing.field.numeric {
@@ -957,15 +995,24 @@ struct Board: View {
                     }.frame(height:reserve)
                         .padding(.bottom,emoji && !typing.field.literal ? 0 : -topSlop)
                     if emoji && !typing.field.literal {
+                        // Show complete columns at rest, including after a scroll.
+                        let columns = max(1,floor(bounds.size.width/44))
+                        let cell = bounds.size.width/columns
                         ScrollView(.horizontal,showsIndicators:false) {
                             LazyHGrid(rows:Array(repeating:GridItem(.fixed(h),spacing:0),count:3),spacing:0) {
                                 ForEach(Array("😂❤️😭🤣🥹😍😊🙏🔥🥰💀✨🙌🤔🫶😅😎🥲😄😬😔😘😁🥳😌😜😮‍💨🫡😩🙃🤦‍♀️💯👍👀💪🤝🎉👏👌🤷‍♂️😏👋✅😆😳🤗🥺🌹🫠😇💙💕😢🤍🥶😋🫣🤞🌎☕️🚀🍕🎵⚡️"),id:\.self) { c in
                                     Button { typing.tap(String(c)) } label: {
-                                        Text(String(c)).font(.system(size:30)).frame(width:46,height:h)
+                                        Text(String(c)).font(.system(size:30))
+                                            .frame(width:cell,height:h).contentShape(Rectangle())
                                     }
                                 }
                             }
-                        }.frame(height:h*3)
+                            .scrollTargetLayout()
+                        }
+                        .frame(height:h*3)
+                        .scrollTargetBehavior(.viewAligned)
+                        .scrollEdgeEffectHidden()
+                        .modifier(PanelEntrance())
                     } else { grid(w,h) }
                     // Reclaim the unused padding beneath the spacebar.
                     // The host owns everything below the extension edge.
@@ -991,15 +1038,24 @@ struct Board: View {
             }
             #endif
         }
-        .onChange(of:typing.field) { _,_ in toolsOpen = false; showingGIFs = false; emoji = false; showSnippets = false; stopGestures() }
+        .onChange(of:typing.field) { _,_ in resetPanels() }
         .onChange(of:typing.options) { _,_ in showSnippets = false }
-        .onDisappear { toolsOpen = false; showingGIFs = false; showMargins = false; stopGestures() }
+        .onDisappear { resetPanels(); showMargins = false }
+    }
+    private func resetPanels() {
+        toolsOpen = false
+        showingGIFs = false
+        emoji = false
+        showSnippets = false
+        stopGestures()
     }
     private func stopGestures() {
         stopDelete()
         gridControl = nil
+        contactLetter = nil
         stopSpace()
         holding?.cancel()
+        holding = nil
         bubble = nil
         trail = []
         choices = []

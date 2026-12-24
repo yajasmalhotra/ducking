@@ -389,6 +389,62 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot patchpilot ")
     }
 
+    // No settling delays between switching a panel and using it.
+    func testKeyboardModes() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        func check(_ text:String) {
+            XCTAssertEqual((field.value as? String)?.lowercased(),text)
+        }
+        tap(30,852) // 123
+        tap(24,684)
+        tap(34,797) // #+=
+        tap(24,684)
+        check("1[")
+        tap(34,797) // 123
+        tap(416,684)
+        enter(" g") // Space returns to letters
+        check("1[0 g")
+        tap(83,852) // emoji
+        tap(41,684) // near the trailing edge of the first emoji
+        check("1[0 g😂")
+        tap(83,852) // Delete
+        check("1[0 g")
+        tap(418,631) // tools over emoji
+        tap(34,631) // back
+        tap(23,684)
+        tap(30,852) // ABC
+        enter("o")
+        check("1[0 g😂o")
+        tap(418,631) // tools over letters
+        tap(406,631) // pin
+        tap(34,631) // back
+        tap(34,631) // keyboard
+        enter("k")
+        check("1[0 g😂ok")
+    }
+
+    func testEmojiColumns() throws {
+        let (app,_,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        tap(83,852)
+        tap(399,684) // left edge of the tenth full column
+        XCTAssertEqual(field.value as? String,"🫡")
+        func point(_ x:Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:740/956.0))
+        }
+        point(365).press(forDuration:0.06,thenDragTo:point(74),
+                         withVelocity:XCUIGestureVelocity(rawValue:720),thenHoldForDuration:0.2)
+        RunLoop.current.run(until:Date().addingTimeInterval(0.45))
+        tap(6,684)
+        let value = field.value as? String
+        XCTAssertEqual(value?.count,2)
+        XCTAssertNotEqual(value?.last,"😂")
+        tap(30,852)
+        tap(24,684)
+        XCTAssertEqual((field.value as? String)?.lowercased().last,"q")
+    }
+
     func testToolsHeader() throws {
         let app = XCUIApplication()
         app.launch()

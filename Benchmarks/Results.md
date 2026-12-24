@@ -1,5 +1,23 @@
 # Ducking keyboard benchmarks
 
+## Build 94 · Switching panels
+
+In the [402 × 253 point fixture](Human/README.md#panel-changes), the spacebar's touch frame previously moved up 8.25 points and grew from 50 to 51.25 points on entering emoji. It now keeps the same position and height. In a synthetic interrupted hold, the driver requested ABC 35 ms after starting Delete, with a 120 ms repeat delay. The old handlers deleted six characters by the end of the test. The new handlers deleted one and cleared the repeat task. Both normal and forced Reduce Motion paths passed. A temporary full-width variant on a 756 point iPad mini simulator also kept its 56 point bottom row fixed. This test bypasses UIKit touch delivery.
+
+The installed Release extension on a 440 × 956 point iPhone simulator passed switching between letters, digits, alternate symbols, emoji, tools and pin selection, in light mode and dark mode with larger text. Separate tests passed for tapping the edge of the tenth emoji column, scrolling and returning to typing, key previews, toolbar navigation, typed repairs and swipe insertion. Recordings showed complete emoji columns after scrolling. The full suite and both Release builds passed, including iPhone code signature verification.
+
+### First opening remains uneven
+
+The [presentation probe](Human/README.md#keyboard-reappearance) followed the host's keyboard guide on the same simulator in dark mode with standard text. Four blocks ran in order 94, 93, 93, 94. Each block reinstalled that build, then launched the host three times with two repeat openings per launch. Times are medians from focus to the first sample within one point of the final height.
+
+| Host guide | Observations per build | Build 93 | Build 94 |
+|---|---:|---:|---:|
+| First launch after installation | 2 | 614.4 ms | 914.0 ms |
+| First opening on subsequent launches | 4 | 511.0 ms | 495.7 ms |
+| Reopening within the same launch | 12 | 420.4 ms | 421.7 ms |
+
+Every first opening went through 75, 299 and 347 points. Reopenings targeted 347 points directly. The largest sampled rise on subsequent launches was a median 231.1 points before and 281.5 after. Display-link sampling can miss intermediate positions. A separate experiment enabling self-sizing and reporting preferred content size still produced the intermediate heights and was discarded. Both post-install launches were slower on Build 94, including time before the first footer request. The small sample cannot isolate the cause or establish physical phone performance.
+
 ## Build 93 · Suggestion bar
 
 Two choices used to lose their entire empty right column when the labels crossed a width threshold. In a 360 point suggestion area with a 120 point completion, increasing the first measured label from 120 to 121 points moved the completion center from 180 to 270.25. The revised layout moves it from 193.5 to 194.5, giving up the empty space gradually. These numbers come from the layout math. The regression suite sweeps 231 label widths at each of five available widths, checking adjacent steps, centering with room to spare, label fit and minimum touch targets.

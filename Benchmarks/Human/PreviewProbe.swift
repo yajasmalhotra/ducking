@@ -3,13 +3,14 @@ import SwiftUI
 // Only compiled into a standalone simulator fixture. Exercise the mounted
 // Board without relying on XCTest to deliver two taps less than 80 ms apart.
 @main struct PreviewProbe: App {
+    static let panels = CommandLine.arguments.contains("--panels")
     @StateObject private var editor = Typing(url:nil,defaults:nil)
     var body: some Scene {
         WindowGroup {
             ZStack {
                 Color(uiColor:.systemGroupedBackground).ignoresSafeArea()
                 Board(typing:editor,systemBackdrop:true)
-                    .frame(height:272)
+                    .frame(width:Self.panels ? 402 : nil,height:Self.panels ? 253 : 272)
                     .background(Color(uiColor:.systemGray5))
             }
         }
@@ -68,5 +69,56 @@ extension Board {
         if actual != expected { failures.append("wrong input") }
         let result = failures.isEmpty ? "PASS" : failures.joined(separator:", ")
         try? result.write(to:URL.cachesDirectory.appending(path:"preview.txt"),atomically:true,encoding:.utf8)
+    }
+}
+
+// The grid disappears on entry to emoji. Drive this sequence from the
+// enclosing board so its task and frame observations survive the switch.
+@MainActor enum PanelTrace {
+    static var frame:CGRect?
+    static var changed = false
+
+    static func record(_ rect:CGRect) {
+        if let frame, frame != rect { changed = true }
+        frame = rect
+    }
+}
+
+extension Board {
+    @MainActor func exercisePanels() async {
+        var text = "abcdefghijk"
+        typing.context = { text }
+        typing.erase = { if !text.isEmpty { text.removeLast() } }
+        typing.insert = { text += $0 }
+        var settings = Preferences()
+        settings.deleteDelay = 120
+        typing.apply(settings)
+        var failures = [String]()
+        func wait(_ ms:Int) async { try? await Task.sleep(for:.milliseconds(ms)) }
+        await wait(900)
+        guard !Task.isCancelled else { return }
+        PanelTrace.changed = false
+        if PanelTrace.frame?.height != 50 { failures.append("unexpected bottom row") }
+        openEmoji()
+        await wait(550)
+        deleteChanged(0)
+        await wait(35)
+        changeLayout()
+        await wait(560)
+        if text != "abcdefghij" || repeating != nil { failures.append("delete continued after ABC") }
+        stopGestures()
+        toolsOpen = true
+        await wait(450)
+        choosingShortcut = true
+        await wait(400)
+        choosingShortcut = false
+        await wait(400)
+        toolsOpen = false
+        await wait(250)
+        if PanelTrace.changed { failures.append("spacebar moved") }
+        if emoji || typing.symbols || typing.alternate { failures.append("wrong input mode") }
+        guard !Task.isCancelled else { return }
+        let result = failures.isEmpty ? "PASS" : failures.joined(separator:", ")
+        try? result.write(to:URL.cachesDirectory.appending(path:"panels.txt"),atomically:true,encoding:.utf8)
     }
 }

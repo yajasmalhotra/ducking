@@ -7,11 +7,18 @@ out=$(mktemp -d)
 app="$out/PreviewProbe.app"
 mkdir -p "$app"
 sed -e '/^        \.frame(width:10\*w,height:3\*h)$/a\
-        .task { await exercise(w,h) }
-' -e 's/released:bubble.released,reduceMotion:reduceMotion/released:bubble.released,reduceMotion:reduceMotion || CommandLine.arguments.contains("--reduce")/' Shared/Board.swift > "$out/BoardProbe.swift"
+        .task { if !PreviewProbe.panels { await exercise(w,h) } }
+' -e '/^        \.onChange(of:typing.field)/i\
+        .task { if PreviewProbe.panels { await exercisePanels() } }
+' -e '/^        tile(" ",fill:spaceDown/a\
+            .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { PanelTrace.record($0) }
+' -e '/^private struct PanelEntrance:/,/^}/s/@Environment(.*accessibilityReduceMotion) private var reduceMotion/let reduceMotion = CommandLine.arguments.contains("--reduce")/' \
+    -e 's/released:bubble.released,reduceMotion:reduceMotion/released:bubble.released,reduceMotion:reduceMotion || CommandLine.arguments.contains("--reduce")/' Shared/Board.swift > "$out/BoardProbe.swift"
 printf '\n' >> "$out/BoardProbe.swift"
 cat Benchmarks/Human/PreviewProbe.swift >> "$out/BoardProbe.swift"
-grep -q 'await exercise' "$out/BoardProbe.swift"
+grep -q 'await exercisePanels()' "$out/BoardProbe.swift"
+grep -q 'PanelTrace.record' "$out/BoardProbe.swift"
+grep -q 'await exercise(w,h)' "$out/BoardProbe.swift"
 grep -q '"--reduce"' "$out/BoardProbe.swift"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

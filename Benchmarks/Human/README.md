@@ -2229,3 +2229,20 @@ done
 ```
 
 Each run presses the left, right and middle of the top row, then sends three bursts of eleven taps including a repeated key. Requested down and up intervals are 35/38, 20/28 and 0/32 ms. The last case begins and ends each press in a single update. The driver checks the identity of each pressed preview, eventual dismissal, cancellation on swipe or interrupted accent selection, the disabled setting and the entire inserted string. It invokes the same board handlers as the contact surface. It cannot simulate UIKit touch delivery, guarantee scheduling intervals or measure device frame rate.
+
+## Panel changes
+
+Run `testKeyboardModes` and `testEmojiColumns` in KeyboardUITests on the same 440 × 956 point phone. The former uses no explicit settling delay between panels and their first controls. XCTest still introduces a pause between actions. The latter selects near the edge of a cell, scrolls the emoji grid, chooses a different emoji and returns to Q.
+
+To cover the smaller phone layout and an interrupted hold, build and install the preview fixture above. Use a portrait simulator at least 402 points wide. This driver mounts the keyboard at 402 × 253 points and observes the spacebar frame in the host. It opens emoji, starts Delete with a 120 ms repeat delay and requests ABC after 35 ms. After another 560 ms, exactly one character should be gone and there should be no repeat task. The test also visits tools and pin selection, then checks that the spacebar frame stayed fixed. The timing driver calls board handlers directly, so a pass cannot establish real two-finger touch delivery.
+
+```sh
+result="$(xcrun simctl get_app_container "$id" "$app" data)/Library/Caches/panels.txt"
+for mode in --normal --reduce; do
+    if test -e "$result"; then mv "$result" "$d/previous.$mode"; fi
+    xcrun simctl launch --terminate-running-process "$id" "$app" --panels "$mode"
+    sleep 8
+    mv "$result" "$d/panels.$mode"
+    grep -qx PASS "$d/panels.$mode" || exit 1
+done
+```
