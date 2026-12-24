@@ -2072,3 +2072,29 @@ python3 Benchmarks/Human/mobile.py --practice "$mobile" "$d/picks.86" "$d/picks.
 ```
 
 The script chooses the center word whenever the reference left the input alone and neither spelling is a prefix of the other. Only the scorer sees the accepted targets. Each distinct input and preceding word counts once. A correct pick must match every recorded intent for that query, with the original absent from all accepted spellings. A valid input must match every recorded intent. Other cases include deliberately wrong picks and mixed intents. This measures learning from explicit choices, separate from unattended accuracy.
+
+## Neighboring keys on first use
+
+Compare against f7c7fbc. Follow [iOS spelling agreement](#ios-spelling-agreement) with that reference, substituting 87 and 88 for the two build numbers. Use the same mobile inputs, simulator setup, context and opening scorers. Use the [English sentence file](#first-and-last-letter-errors) for the following additional replays.
+
+```sh
+python3 Benchmarks/Human/spelling_controls.py --neighbors --dictionary /usr/share/dict/words > "$d/neighbors"
+for seed in 887419 887883 888127 888451; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/double.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --endpoint-motion > "$d/edge.$seed"
+done
+python3 Benchmarks/Human/spelling_controls.py --neighbors --inputs "$d"/double.88* "$d"/edge.88* > "$d/competing"
+for seed in 883721 888739; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --single-slip --seed "$seed" > "$d/slip.$seed"
+done
+for f in neighbors competing slip.883721 slip.888739; do
+    for tag in 87 88; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.87" "$d/$f.88"
+done
+```
+
+Each single-slip pair starts with a selected word and its preceding word. Both trials use identical simulated hand bias and tap noise. One internal character in the second trial lands on an adjacent key, up to 0.46 key widths toward the intended center. The screen for compound errors takes only raw spellings within an internal neighboring substitution of the top 12,000 ranked spellings, excluding recognized inputs. The screen never uses the target. Only the matching subset goes through the editor.
+
+Seed 883721 and the earlier compound inputs from Build 86 informed development. The other five seeds were held out. Test the installed extension using `testNeighboringKeyRepair` on a fresh keyboard fixture.

@@ -1,5 +1,30 @@
 # Ducking keyboard benchmarks
 
+## Build 88 · Correcting a neighboring key on the first try
+
+[Paired simulator replays](Human/README.md#neighboring-keys-on-first-use) against f7c7fbc. After the normal correction path abstains, Space can now apply the highlighted replacement when an internal neighboring tap explains all the unfamiliar letter sequences in an unknown 6–14 letter spelling. The target must be among the 12,000 most frequent ranked words. UIKit must reject the input and accept the suggestion. Another plausible spelling within two typing slips blocks the change.
+
+| iOS 27.3 replay | Build 87 | Build 88 |
+|---|---:|---:|
+| Fixed out of 12,899 contextual typos | 2,821 | 2,849 |
+| Correct highlight left unchanged out of 6,989 | 4,294 | 4,266 |
+| Wrong replacements of contextual typos | 69 | 69 |
+| Fixed out of 4,352 sentence-opening typos | 777 | 779 |
+| Wrong replacements of opening typos | 43 | 43 |
+| False changes to 399,712 valid tokens across both mobile sets | 0 | 0 |
+| Fixed out of 4,000 simulated neighboring slips used in development | 1,797 | 1,818 |
+| Fixed out of 4,000 held-out neighboring slips | 1,747 | 1,771 |
+| Wrong replacements across the two simulated slip sets | 14 | 14 |
+| False changes to 8,000 paired clean inputs | 0 | 0 |
+
+The mobile sets weight recorded [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) spellings by occurrence. Touch coordinates are simulated. Single-slip results count each generated trial once. All changed mobile results matched the active highlight. No fixes were lost. Delete and a second Space respected the original spelling in all 43,298 replay rows.
+
+A prototype that checked only one-edit alternatives introduced three wrong changes on 399 dictionary controls and 34 on 490 screened compound cases. The stricter check changed none of those cases. Of 253,222 additional generated rows, 1,028 matched the candidate screen. All 1,028 produced unchanged results. These are difficult subsets. The baseline still changed 21 dictionary entries and made 255 wrong replacements in the additional compound subset. The separate 1,506 clean words, 255 texting terms and 1,062 lowercase terms stayed intact.
+
+Alternating four runs of 3,722 mobile queries gave 95th-percentile Space times of 0.47–0.77 ms before and 0.52–0.57 ms after. These measure the editor in a simulator under varying host load. Physical keyboard latency, rendering and host text proxy calls are outside this measurement.
+
+The full suite, simulator Release build, signed iPhone build and two host tests passed. In the installed keyboard, **hopefylly** became **Hopefully** at sentence start and **were expecred** became **were expected**. Choosing the quoted spelling for a later occurrence blocked the same correction in a fresh field. This fixes a case where confirming a temporary draft spelling could swallow a rejection. The previous context model already repairs **the movemdnt** while abstaining on the isolated input. The test checks contextual behavior separately from **the purpoees**, where the intended ending is ambiguous.
+
 ## Build 87 · Learning repeated corrections
 
 [Scripted selection replay](Human/README.md#repeated-correction-choices) against 05cb52e in the iOS 27.3 simulator. The editor saw two taps on the same visible alternative in separate fields, followed by a third attempt with Space. The script used the previous version's center suggestion without consulting the target. These counts describe distinct Typing37k-clean spelling and context pairs, with no frequency weighting.

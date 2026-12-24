@@ -175,6 +175,35 @@ final class KeyboardUITests: XCTestCase {
                        file:file,line:line)
     }
 
+    func testNeighboringKeyRepair() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hopefylly ")
+        expectText(field,"Hopefully ")
+        tap(408,797)
+        expectText(field,"Hopefylly")
+        enter(" ")
+        expectText(field,"Hopefylly ")
+        app.buttons["Clear"].tap()
+        enter("were expecred ")
+        expectText(field,"were expected ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("were expecred")
+        tap(70,634)
+        expectText(field,"were expecred ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("were expecred ")
+        expectText(field,"were expecred ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        // With "the", the existing context model already supplies
+        // "movement". Keep that repair and reject a competing plural.
+        enter("the movemdnt ")
+        expectText(field,"the movement ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("the purpoees ")
+        expectText(field,"the purpoees ",ignoreCase:true)
+    }
+
     func testRepeatedRepair() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

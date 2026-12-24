@@ -2269,10 +2269,13 @@ do {
         for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
     }
     let accepted = Set(["tomorrow","separate","occurred","definitely","something","recommend",
-                        "experience","suspicious"])
+                        "experience","suspicious","hopefully","expected","carrying",
+                        "movement","purposes","overdue","formal","minister"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
-                              ("that ","occured","occurred"), ("will ","definately","definitely")] {
+                              ("that ","occured","occurred"), ("will ","definately","definitely"),
+                              ("","hopefylly","Hopefully"), ("were ","expecred","expected"),
+                              ("be ","carryibg","carrying")] {
         opening(raw,prefix:prefix)
         let original = text
         expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)
@@ -2294,12 +2297,21 @@ do {
     expect(text == "please seperate ","honor explicit choice of quoted spelling")
     editor.resetPreferences()
     for raw in ["recommand","someting","SEPERATE","ToMMorow","definite","tomorrow",
-                "experince","supicious","exprience"] {
+                "experince","supicious","exprience","movemdnt","purpoees","overdye","fotmal","minidter"] {
         opening(raw,prefix:"try ")
         editor.tap(" ")
         expect(text == "try "+raw+" ","keep protected system input "+raw)
     }
+    opening("expecred",prefix:"were ")
+    editor.choose("expecred")
+    opening("expecred",prefix:"were ")
+    editor.tap(" ")
+    expect(text == "were expecred ","respect literal choice for a neighboring-key typo")
+    editor.resetPreferences()
     editor.systemRecognizes = { _ in true }
+    opening("expecred",prefix:"were ")
+    editor.tap(" ")
+    expect(text == "were expecred ","respect a system spelling despite the neighbor match")
     opening("seperate",prefix:"please ")
     editor.tap(" ")
     expect(text == "please seperate ","system accepts both spellings")

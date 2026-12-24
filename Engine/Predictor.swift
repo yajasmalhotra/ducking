@@ -5008,15 +5008,17 @@ extension Predictor {
         return (winner,true)
     }
 
-    private enum EditMode { case any, suggestion, automatic }
+    private enum EditMode { case any, suggestion, automatic, competing }
 
-    // Both words are lowercase ASCII for the two keyboard-aware modes.
-    // The unrestricted comparison also sees punctuation from the lexicon.
+    // Candidate generation uses lowercase ASCII. Rival checks can also
+    // encounter punctuation in the lexicon.
     private static func nearbyEdits<Bytes:RandomAccessCollection>(_ a:[UInt8], _ b:Bytes,
                             mode:EditMode, budget:Int = 2) -> Bool where Bytes.Element == UInt8, Bytes.Index == Int {
         let end = a.count, target = b.count
         func close(_ x:UInt8,_ y:UInt8) -> Bool {
-            keys[Int(x-97)].distance(keys[Int(y-97)]) < 1.2
+            // Rival spellings can include apostrophes.
+            guard (97...122).contains(x), (97...122).contains(y) else { return false }
+            return keys[Int(x-97)].distance(keys[Int(y-97)]) < 1.2
         }
         func bounce(_ i:Int,_ j:Int) -> Bool {
             a[i] == a[j] || (mode == .suggestion && close(a[i],a[j]))
@@ -5028,12 +5030,16 @@ extension Predictor {
             if i == end { return true }
             guard remaining > 0 else { return false }
             // An extra tap may duplicate a key or graze a neighbor.
-            if (mode == .any || (i > 0 && bounce(i,i-1)) || (i+1 < end && bounce(i,i+1))),
+            if (mode == .any || mode == .competing || (i > 0 && bounce(i,i-1)) || (i+1 < end && bounce(i,i+1))),
                search(i+1,j,remaining-1) { return true }
             guard j < target else { return false }
             if search(i,j+1,remaining-1) { return true }
             if i+1 < end && j+1 < target && a[i] == b[j+1] && a[i+1] == b[j],
                search(i+2,j+2,remaining-1) { return true }
+            // A rival can be any single substitution. For two errors
+            // allow missed, extra and swapped keys or neighboring taps.
+            if mode == .competing && remaining == budget && end == target &&
+                a[(i+1)...].elementsEqual(b[(j+1)...]) { return true }
             return (mode == .any || close(a[i],b[j]))
                 && search(i+1,j+1,remaining-1)
         }
@@ -5174,6 +5180,30 @@ extension Predictor {
             (a.count == word.utf8.count && reorderedTriple(raw) == word)
     }
 
+    // A centered contact can still be a slip onto the next key. The
+    // changed key must explain every unfamiliar four-letter sequence.
+    // Require more intact letters on either side when only one is rare.
+    func keySlipCandidate(_ raw:String, preview:String) -> Bool {
+        guard (6...14).contains(raw.utf8.count), raw.utf8.count == preview.utf8.count,
+              raw.first == preview.first, raw.last == preview.last, raw != preview,
+              (recognized[preview] ?? .max) < 12000, ordinaryTapWord(preview),
+              personal[preview] == nil, !Self.shorthand.contains(preview),
+              !Self.deliberateOnly.contains(preview), !Self.fragments.contains(preview),
+              !recognizes(raw), !Self.shorthand.contains(raw), !Self.deliberateOnly.contains(raw),
+              !Self.fragments.contains(raw), !Self.clippedNegatives.contains(raw),
+              !raw.hasSuffix("in"), personal[raw] == nil else { return false }
+        let a = Array(raw.utf8), b = Array(preview.utf8)
+        guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
+              let i = a.indices.first(where:{ a[$0] != b[$0] }),
+              Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2,
+              a[(i+1)...].elementsEqual(b[(i+1)...]),
+              let span = language?.spelling?.unusual(a), span.first+3 >= i, span.last <= i,
+              span.count >= 2 || (a.count >= 7 && i >= 2 && i+2 < a.count),
+              detailIndex?.contains(a) == false, !supplementalSpelling(raw) else { return false }
+        for j in 2..<a.count where a[j] == a[j-1] && a[j] == a[j-2] { return false }
+        return !hasSpellingRival(a,except:preview,budget:2,mode:.competing)
+    }
+
     func spellingCandidate(_ raw:String, preview:String) -> Bool {
         guard (7...14).contains(raw.utf8.count), (7...14).contains(preview.utf8.count),
               !known.contains(raw), terms[raw] == nil, personal[raw] == nil,
@@ -5252,13 +5282,14 @@ extension Predictor {
     }
 
     // Check even uncommon spellings outside the visible suggestions.
-    private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int, source:String? = nil) -> Bool {
+    private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int, source:String? = nil,
+                                  mode:EditMode = .any) -> Bool {
         func rival(_ word:String) -> Bool {
             guard abs(a.count-word.utf8.count) <= budget, word != preview, word != source else { return false }
             // Compare in place. Materializing every competing word here
             // can allocate thousands of temporary arrays on Space.
             var text = word
-            return text.withUTF8 { Self.nearbyEdits(a,$0,mode:.any,budget:budget) }
+            return text.withUTF8 { Self.nearbyEdits(a,$0,mode:mode,budget:budget) }
         }
         if personal.keys.contains(where:rival) { return true }
         let row = Int(a[0]-97)*26, col = Int(a[a.count-1]-97)

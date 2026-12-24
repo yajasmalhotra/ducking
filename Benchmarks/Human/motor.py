@@ -7,7 +7,10 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("sentences", type=Path)
 parser.add_argument("--seed", type=int, default=593617)
-parser.add_argument("--endpoint-motion", action="store_true",
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--single-slip", action="store_true",
+                  help="One internal neighboring key, paired with the same word and touch noise")
+mode.add_argument("--endpoint-motion", action="store_true",
                     help="Simulate one boundary mistake and a second slip with off-center taps")
 args = parser.parse_args()
 rng = random.Random(args.seed)
@@ -85,7 +88,31 @@ def endpoint_motion(word):
     return "first" if end == 0 else "last", raw, taps(keys), taps([(c,c) for c in word])
 
 
-for left,word in rng.sample(samples,16000):
+def single_slip(word):
+    i = rng.randrange(1, len(word)-1)
+    key = rng.choice(near[word[i]])
+    raw = word[:i] + key + word[i+1:]
+    # The sample is assigned to the neighboring key. A thumb can land
+    # near the shared edge or farther into the wrong key. Reuse the
+    # same directional bias and jitter for the clean control.
+    drift = rng.uniform(0, .46)
+    bias = rng.uniform(-.10, .10), rng.uniform(-.08, .08)
+    clean, miss = [], []
+    for intended, hit in zip(word, raw):
+        for axis in range(2):
+            x, y = centers[intended][axis], centers[hit][axis]
+            error = bias[axis] + rng.gauss(0, .11)
+            clean.append(f"{x + min(.49, max(-.49, error)):.3f}")
+            miss.append(f"{y + min(.49, max(-.49, error + drift*(x-y))):.3f}")
+    return raw, ",".join(clean), ",".join(miss)
+
+
+for left,word in rng.sample(samples, 4000 if args.single_slip else 16000):
+    if args.single_slip:
+        raw, clean, miss = single_slip(word)
+        print("clean", word, word, left, clean, sep="\t")
+        print("slip", word, raw, left, miss, sep="\t")
+        continue
     if args.endpoint_motion:
         trial = endpoint_motion(word)
         if trial:

@@ -645,13 +645,14 @@ final class Typing: ObservableObject {
     // Require iOS to reject the typed spelling and accept the visible
     // alternative. Avoid asking UIKit to rank guesses on the typing path.
     private func dictionaryRepair(_ model:Predictor) -> String? {
-        guard field == .normal, !capsLock, !skipCorrection, (7...14).contains(typed.utf8.count),
+        guard field == .normal, !capsLock, !skipCorrection, (6...14).contains(typed.utf8.count),
               typed == literalKeys, typed == tappedRun, taps.count == typed.utf8.count,
               typed == typed.lowercased() || automaticOpening(typed),
               systemOffer == nil, systemCompletion == nil, literal == typed,
               let visible = options.first(where:{ $0 != typed }) else { return nil }
-        let option = visible.lowercased()
-        guard model.spellingCandidate(typed.lowercased(),preview:option),
+        let raw = typed.lowercased(), option = visible.lowercased()
+        guard model.spellingCandidate(raw,preview:option) ||
+              (highlightedOption == visible && model.keySlipCandidate(raw,preview:option)),
               !protectsSpelling(typed), !protectsSpelling(visible),
               personal[Self.normalized(typed)] == nil, personal[Self.normalized(visible)] == nil,
               !draft.contains(typed), !memory.contains(typed,visible),
@@ -1386,27 +1387,37 @@ final class Typing: ObservableObject {
         let retry = !committed && word == suffix ? draftRetry(for:word) : nil
         let confirm = !committed && word == literal && canConfirmSpelling(word,in:text)
         let tracked = !committed && suffix == typed && canLearnRepair
-        if !confirm && retry == nil && suffix == typed && !committed {
-            learnRetypedSwipe(word)
-            if suffix == word, let text = snapshot,
-               let alternative = proposal(typed,previous:tokens(text).0) ?? model.flatMap(dictionaryRepair) {
-                memory.remember(typed,alternative)
+        // A quoted spelling can both confirm a temporary draft word and
+        // decline a correction. Remember the latter only after insertion.
+        var declined:String?
+        if retry == nil && suffix == typed && !committed {
+            if suffix == word {
+                let proposed = proposal(typed,previous:tokens(text).0)
+                if let proposed {
+                    if !confirm || (highlightedOption?.lowercased() == proposed.lowercased() && !systemRecognizes(typed)) {
+                        declined = proposed
+                    }
+                } else {
+                    declined = model.flatMap(dictionaryRepair)
+                }
             }
-            // A deliberate swap or missed key is not a calibration sample.
-            if !shortRepair { learn(word) }
+            if !confirm {
+                learnRetypedSwipe(word)
+                // A deliberate swap or missed key is not a calibration sample.
+                if !shortRepair { learn(word) }
+            }
         }
         if !committed && word == suffix {
             resetWord()
             insert(" ")
             snapshot = context()
             replacing = word+" "
-            if tracked, snapshot?.hasSuffix(String(text.suffix(32))+" ") == true {
-                memory.recordRepair(suffix,as:nil)
-            }
             if let retry, snapshot?.hasSuffix(retry.prefix+replacing) == true {
                 draft.teach(word,rejected:retry.rejected,trail:retry.path)
-            } else if confirm, snapshot?.hasSuffix(String(text.suffix(32))+" ") == true {
-                draft.confirm(word)
+            } else if snapshot?.hasSuffix(String(text.suffix(32))+" ") == true {
+                if tracked { memory.recordRepair(suffix,as:nil) }
+                if let declined { memory.remember(suffix,declined) }
+                if confirm { draft.confirm(word) }
             }
             committed = true
             shift = capsLock

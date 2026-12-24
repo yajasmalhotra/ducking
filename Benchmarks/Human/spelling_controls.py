@@ -6,6 +6,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 group = parser.add_mutually_exclusive_group(required=True)
 group.add_argument("--dictionary", type=Path, help="One word per line, including capitalized entries")
 group.add_argument("--inputs", type=Path, nargs="+", help="Space.swift replay files")
+parser.add_argument("--neighbors", action="store_true", help="Screen internal adjacent-key substitutions")
 args = parser.parse_args()
 ranks = [w for w in Path("Engine/recognized.txt").read_text().splitlines() if not w.startswith("#")]
 
@@ -24,9 +25,19 @@ def variants(word):
                 yield shorter[:j] + shorter[j] + shorter[j:]
 
 
-eligible = {raw for word in ranks[:4096] if word.isascii() and word.isalpha() and 7 <= len(word) <= 14
-            for raw in variants(word) if len(raw) >= 7 and raw != word}
-eligible.difference_update(ranks[:12000])
+if args.neighbors:
+    keys = {c: (x + (10-len(row))/2, y) for y, row in enumerate(("qwertyuiop", "asdfghjkl", "zxcvbnm"))
+            for x, c in enumerate(row)}
+    adjacent = {c: [k for k, (u, v) in keys.items() if c != k and (x-u)**2 + (y-v)**2 < 1.44]
+                for c, (x, y) in keys.items()}
+    eligible = {word[:i]+c+word[i+1:] for word in ranks[:12000]
+                if word.isascii() and word.isalpha() and 6 <= len(word) <= 14
+                for i in range(1, len(word)-1) for c in adjacent[word[i]]}
+    eligible.difference_update(ranks)
+else:
+    eligible = {raw for word in ranks[:4096] if word.isascii() and word.isalpha() and 7 <= len(word) <= 14
+                for raw in variants(word) if len(raw) >= 7 and raw != word}
+    eligible.difference_update(ranks[:12000])
 if args.dictionary:
     for word in sorted(set(args.dictionary.read_text().lower().split()) & eligible):
         print("dictionary", word, word, "_", sep="\t")
