@@ -1,5 +1,37 @@
 # Ducking keyboard benchmarks
 
+## Build 76 · Typed repairs
+
+[Paired replays](Human/README.md#compound-taps-and-mobile-typing) against 244f7e7. A repeated key or reversed pair can now coincide with a missed neighbor. Internal errors require directional touch evidence from the calibrated keyboard. A repeated last key can qualify without that evidence when the shortened stem has a unique one-edit repair. A supplemental spelling can block a change. A separate rule restores missing apostrophes in dictionary-backed contractions.
+
+| Input | Trials | Correct before → after | Wrong edits before → after |
+|---|---:|---:|---:|
+| Neighbor plus internal repeat, simulated contacts | 4,910 | 2,779 → 3,325 | 4 → 4 |
+| Neighbor plus reversal, simulated contacts | 4,910 | 3,951 → 4,007 | 4 → 4 |
+| Random pair, centered taps | 16,440 | 3,739 → 3,741 | 193 → 192 |
+| Error plus repeated last key, centered taps | 14,259 | 4,608 → 7,346 | 24 → 24 |
+| Original compound set | 1,432 | 321 → 321 | 19 → 19 |
+| Original single-error set | 1,491 | 837 → 837 | 17 → 17 |
+| Clean words, slang, acronyms, terms and names | 3,347 | 3,347 → 3,347 | 0 → 0 |
+| macOS dictionary, centered | 190,088 | 189,698 → 189,741 | 390 → 347 |
+| macOS dictionary, jittered | 190,088 | 189,625 → 189,681 | 463 → 407 |
+
+No newly wrong replacements on either generated error replay. One prior fix on the random-pair run became an abstention on a competing spelling. The 64 additional informal controls passed. The dictionary runs count eight new apostrophe insertions as unwanted changes, including “theyre” → “they're”. An earlier rule had 14 new dictionary errors, including “deterrence” → “deference”. The dictionary therefore serves as a regression set. Optimized Mac p95 on the centered stress run went from 243 to 250 µs. On test contacts it went from 240 to 233 µs. Neither measures the user interface.
+
+### Recorded mobile text
+
+[Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) has 1,505,530 weighted word slots, including 39,643 typos. This is a replay of immediate single-word decisions using typed left context. There are no touch coordinates, per-user calibration, iOS spelling checks or follow-up actions. The corpus is used solely for evaluation.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Typos fixed | 7,028 (17.73%) | 7,663 (19.33%) |
+| Correct words changed incorrectly | 696 (0.0475%) | 602 (0.0411%) |
+| Typos changed to another wrong spelling | 464 | 461 |
+
+Apostrophes account for all 658 newly fixed slots. Two new misfixes also involved contractions. The supplemental spelling guard skipped 23 earlier fixes and prevented five earlier misfixes. All 94 avoided false corrections were repetitions of “reiterated”. The measured benefit on this dataset comes from punctuation and spelling protection. Evidence for the mixed motor rule comes from simulated contacts. This leaves substantial room to improve everyday typing.
+
+The iOS 27.3 simulator test used a separate host application and the installed keyboard extension. It verified that Space restored the apostrophe in “didnt”, Delete restored the literal word, a second Space respected the rejection, and “ig” and “idk” stayed literal. It also checked a neighbor plus final repeat and a single Delete to restore both mistakes.
+
 ## Repeated names in the same draft
 
 [Editor replay](Human/README.md#repeated-names-in-the-same-draft) against c6668cd. The keyboard received two manually tapped copies with a space after each, then a swipe. Neither spelling was selected. Each trial used a clean field.

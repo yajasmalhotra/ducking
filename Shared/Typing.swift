@@ -568,6 +568,7 @@ final class Typing: ObservableObject {
     private func proposal(_ word:String, previous:String) -> String? {
         guard !protectsSpelling(word), systemOffer == nil,
               let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
+        if let repair = model.apostropheRepair(word) { return repair }
         if let split = model.splitRun(word) { return split }
         return model.correction(word,after:previous,taps:taps,profile:profile,memory:useHabits ? memory:nil)
     }
@@ -674,9 +675,10 @@ final class Typing: ObservableObject {
                 let (previous,partial) = tokens(before)
                 let prefix = before.dropLast(partial.count)
                 let clean = prefix.last.map { $0.isWhitespace || $0 == "(" } ?? true
+                let restoringApostrophe = model.apostropheRepair(typed) != nil
                 // Record only a verified token we tapped ourselves. Never
                 // pull earlier words from the host into the training window.
-                if useHabits, clean, partial == typed, typed == literalKeys,
+                if useHabits, !restoringApostrophe, clean, partial == typed, typed == literalKeys,
                    typed.count <= 24, typed.allSatisfy({ $0.isASCII && $0.isLetter }),
                    model.recognizes(typed) || personal[Self.normalized(typed)] != nil {
                     completedTaps = tappedPrefix+[typed]
@@ -688,7 +690,7 @@ final class Typing: ObservableObject {
                 }
                 if clean && partial == typed && !Predictor.protectedCase(typed) {
                     if key != "\n" { history = recent+[typed] }
-                    let recognized = model.recognizes(typed) || personal[Self.normalized(typed)] != nil
+                    let recognized = (!restoringApostrophe && model.recognizes(typed)) || personal[Self.normalized(typed)] != nil
                     if recognized {
                         if key != "\n", typed == literalKeys, !field.literal {
                             completedSwipe = swipeBeforeTaps

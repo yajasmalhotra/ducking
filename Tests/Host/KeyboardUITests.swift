@@ -76,6 +76,45 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"were ready ")
     }
 
+    func testTypedRepairs() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.keys["shift"].exists, "Select Ducking on a fresh fixture")
+        let field = app.textFields["sample"]
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        func enter(_ keys:String) {
+            for c in keys {
+                if c == " " { tap(222,852); continue }
+                for (row,letters) in ["qwertyuiop","asdfghjkl","zxcvbnm"].enumerated() {
+                    if let col = Array(letters).firstIndex(of:c) {
+                        tap(Double(220-22*(letters.count-1)+44*col),[684,740,797][row])
+                    }
+                }
+            }
+        }
+        func check(_ expected:String, line:UInt = #line) {
+            let value = (field.value as? String)?.lowercased().replacingOccurrences(of:"’",with:"'")
+            XCTAssertEqual(value,expected,line:line)
+        }
+        enter("i didnt ")
+        check("i didn't ")
+        tap(408,797)
+        check("i didnt")
+        enter(" ")
+        check("i didnt ")
+        enter("ig idk ")
+        check("i didnt ig idk ")
+        app.buttons["Clear"].tap()
+        enter("it flpwedd ")
+        check("it flowed ")
+        tap(408,797)
+        check("it flpwedd")
+    }
+
     func testConfirmNewName() throws {
         let app = XCUIApplication()
         app.launch()

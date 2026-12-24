@@ -345,6 +345,12 @@ final class Predictor {
     private(set) var pairs = [String:[String:Double]]()
     private(set) var known = Set<String>()
     private var recognized = [String:UInt16]()
+    private var contractionsByLetters = [String:String]()
+    func apostropheRepair(_ input:String) -> String? {
+        let key = input.lowercased()
+        guard !Self.protectedCase(input), personal[key] == nil else { return nil }
+        return contractionsByLetters[key]
+    }
     private var common = Set<String>()
     private var shortPaths = [(word:String,prior:Double,path:[Point])]()
     private var spoken = [String:Double]()
@@ -401,6 +407,19 @@ final class Predictor {
             } else if f.count == 2 {
                 known.insert(w)
                 words.append(Word(text:w,letters:Array(w),prior:log1p(n)))
+            }
+        }
+        // Subtitle spellings often omit the apostrophe. Use only contractions
+        // supported by the bundled lexicon. A word with a separate meaning
+        // (such as "shell" or "cant") must remain literal.
+        for form in known.union(terms.keys) where form.contains("'") {
+            let letters = form.replacingOccurrences(of:"'",with:"")
+            guard letters.utf8.count+1 == form.utf8.count, !known.contains(letters),
+                  terms[letters] == nil, !Self.shorthand.contains(letters) else { continue }
+            let negative = form.hasSuffix("n't") && Self.fragments.contains(String(form.dropLast(2)))
+            let ending = form.hasSuffix("'re") || form.hasSuffix("'ve") || form.hasSuffix("'ll")
+            if negative || (ending && letters.utf8.count >= 5) {
+                contractionsByLetters[letters] = form
             }
         }
         // Model-only builds lack the ranked resource. Keep the base model usable.
@@ -4096,6 +4115,7 @@ final class Predictor {
         guard chars.count <= 24 else { return [] }
         if Self.protectedCase(input) { return [input] }
         if Self.clippedNegatives.contains(s) { return [s+"'t"] }
+        if let repair = contractionsByLetters[s], personal[s] == nil { return [repair,input] }
         let exact = recognizes(s)
         let shortcut = Self.shorthand.contains(s)
         let term = known.contains(s) ? nil : terms[s]
@@ -4479,10 +4499,59 @@ extension Predictor {
         return match(1,1,2)
     }
 
+    // A long exact match in the supplemental vocabulary is a reason to
+    // abstain. Keep it out of the correction candidates and learning labels.
+    private func supplementalSpelling(_ text:String) -> Bool {
+        guard text.utf8.count >= 6, let key = Self.prefixBucket(text,3) else { return false }
+        for item in completionsByStart[key] {
+            let bucket = Int(item.bucket), slot = Int(item.index)
+            if slot >= baseCounts[bucket], strokes[bucket][slot].text == text { return true }
+        }
+        return false
+    }
+
+    // Unwind one extra tap or adjacent reversal. A second, neighboring
+    // key error must agree with the actual contact, except when the last
+    // key bounced and the shortened spelling has only one possible repair.
+    private static func mixedFit(_ a:[Character], _ word:String,
+                                 taps:[TouchProfile.Tap], profile:TouchProfile) -> Bool {
+        let b = Array(word)
+        let extra = a.count == b.count+1
+        guard a.first == b.first, a.last == b.last, extra || a.count == b.count else { return false }
+        for i in 1..<a.count {
+            if extra {
+                guard a[i] == a[i-1] else { continue }
+            } else {
+                guard a[i-1] != a[i], a[i-1] == b[i], a[i] == b[i-1] else { continue }
+            }
+            var miss:Int?
+            for j in b.indices {
+                if !extra && (j == i-1 || j == i) { continue }
+                let k = extra && j >= i ? j+1 : j
+                guard a[k] != b[j] else { continue }
+                if miss != nil { miss = nil; break }
+                miss = j
+            }
+            guard let j = miss else { continue }
+            let k = extra && j >= i ? j+1 : j
+            guard let from = Layout.centers[a[k]], let to = Layout.centers[b[j]],
+                  from.distance(to) < 1.2 else { continue }
+            if extra && i == a.count-1 { return true }
+            guard taps.count == a.count else { continue }
+            let touch = taps[k]
+            guard let center = profile.center(b[j],fast:touch.fast,origin:touch.origin),
+                  let literal = profile.center(a[k],fast:touch.fast,origin:touch.origin) else { continue }
+            let gap = touch.point.distance(center)
+            if gap < 0.7 && gap-touch.point.distance(literal) < 0.27 { return true }
+        }
+        return false
+    }
+
     func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,
                     memory:EditMemory? = nil, next:String = "") -> String? {
         let s = input.lowercased()
-        guard !Self.shorthand.contains(s), personal[s] == nil else { return nil }
+        guard !Self.shorthand.contains(s), personal[s] == nil, !supplementalSpelling(s) else { return nil }
+        if let repair = contractionsByLetters[s], !Self.protectedCase(input) { return repair }
         if let direct = simpleCorrection(input,after:previous,taps:taps,profile:profile) { return direct }
         // The neural pass can abstain. Never widen silent edits to proper
         // names, deliberate case, existing words or expressive repeats.
@@ -4508,10 +4577,11 @@ extension Predictor {
         // Require agreement between the neural winner, the first suggestion,
         // and a unique structural explanation among the proposed alternatives.
         guard best >= 2, let first = candidates.first, first.0 == winner,
-              first.1[0] == 0, first.1[3] == 2, Self.compoundFit(s,winner),
+              first.1[0] == 0, first.1[3] == 2, chars.count >= 7,
               !candidates.dropFirst().contains(where:{ $0.1[3] < 2 || Self.compoundFit(s,$0.0) })
         else { return nil }
-        guard chars.count >= 7 else { return nil }
+        let structural = Self.compoundFit(s,winner)
+        guard structural || Self.mixedFit(chars,winner,taps:taps,profile:profile) else { return nil }
         let bounce = chars.last == chars[chars.count-2]
         let stem = bounce ? Array(chars.dropLast()) : chars
         let limit = bounce ? 1 : 2
@@ -4519,7 +4589,7 @@ extension Predictor {
             let trimmed = String(stem)
             guard !recognizes(trimmed), !Self.shorthand.contains(trimmed), personal[trimmed] == nil,
                   Self.tapDistance(stem,Array(winner),limit:1) == 1 else { return nil }
-        } else if best < 4.5 { return nil }
+        } else if best < (structural ? 4.5 : 3.5) { return nil }
         // Check outside the truncated suggestion strip too. After a final
         // repeated tap compare the stem against every one-edit competitor.
         var ambiguous = false

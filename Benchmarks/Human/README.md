@@ -1729,3 +1729,42 @@ cmp "$d/once.before" "$d/once.after"
 ```
 
 The first row of each trial supplies the spelling to tap. The editor gets no target word as a hint during the swipe. Compare TSV columns 1–4 for equality across builds (group, tapped token, intended swipe, literal prefix preserved). Count column 5 equal to column 3 for first-choice hits and column 3 in the comma-separated column 6 for suggestion hits. Retain rejected gestures and changed prefixes. Column 7 measures the editor's swipe call in nanoseconds.
+
+## Compound taps and mobile typing
+
+Use a checkout of 244f7e7 as `base`, the current project as the working directory, and an absolute scratch directory `d`. Use the same current harness for both engines. On macOS with Python 3.10+ and the training dependencies, run
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+h="$PWD/Benchmarks/Autocorrect.swift"
+(cd "$base" && swiftc -O Engine/*.swift "$h" -o "$d/before")
+swiftc -O Engine/*.swift "$h" -o "$d/after"
+python3 Training/autocorrect.py test > "$d/test.tsv"
+python3 Training/autocorrect.py test stress 418529 > "$d/rnd.tsv"
+python3 Benchmarks/Human/compound.py --seed 66383 "$d/test.tsv" > "$d/test.motion"
+LC_ALL=C awk '/^[a-z]+$/ && length($0)>=6 && length($0)<=15 {print "word\t"$0"\t"$0"\t_"}' /usr/share/dict/words > "$d/english.tsv"
+python3 Benchmarks/Human/compound.py --seed 830125 --controls "$d/english.tsv" > "$d/english.motion"
+for file in test.tsv rnd.tsv test.motion english.tsv english.motion; do
+    for tag in before after; do
+        "$d/$tag" < "$d/$file" > "$d/$file.$tag"
+    done
+    python3 Benchmarks/compare_autocorrect.py "$d/$file.before" "$d/$file.after"
+done
+```
+
+The stress generator accepts an optional seed. The contact replay takes eligible clean targets from the TSV, moves a key to a neighbor, and either repeats or swaps an independent key. Contact offsets toward the intended key vary from 24% to 49% of the distance. Other taps have clipped Gaussian jitter. The dictionary controls use jitter alone. This tests the decision after key assignment. The host test `KeyboardUITests/testTypedRepairs` exercises actual keyboard taps on a fresh configured simulator.
+
+### Typing37k
+
+Use [MostLime's cleaned Typing37k](https://huggingface.co/datasets/MostLime/typing37k-clean) derived from the [mobile typing study by Palin et al.](https://userinterfaces.aalto.fi/typing37k/). Keep the data locally. The script verifies the file digest and total slot counts.
+
+```sh
+curl -fsSL https://huggingface.co/datasets/MostLime/typing37k-clean/resolve/a3ab7394d850a70e7951bf0fafb81b75095e4de9/data/typing37k_clean.jsonl -o "$d/phone.jsonl"
+python3 Benchmarks/Human/mobile.py "$d/phone.jsonl" > "$d/mobile.tsv"
+for tag in before after; do
+    "$d/$tag" < "$d/mobile.tsv" > "$d/mobile.$tag"
+done
+python3 Benchmarks/Human/mobile.py "$d/phone.jsonl" "$d/mobile.before" "$d/mobile.after"
+```
+
+The scorer drops removed messages, honors alternate answers and weights repeated messages by count. Each distinct typed token and preceding typed word goes to the Swift corrector once, with case preserved and no target. The scoring step uses lowercase output. An unchanged typo is a miss, a wrong replacement of a typo is a misfix, and changing a correct word to an unacceptable one is a false correction. Prompt IDs divisible by five form the development group. Both groups have been inspected and should be treated as regression checks. No corpus examples are used to fit weights. This measures immediate word correction with centered taps and a blank profile. It excludes Apple's spell-check veto, the gesture recognizer, user choices, and multiword or later suggestions.

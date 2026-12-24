@@ -198,6 +198,31 @@ do {
     expect(typeLine("heavsnly ") == "heavsnly ","rejection beats positive history")
 }
 do {
+    expect(typeLine("flpwedd ") == "flowed ","neighbor and final repeated key")
+    typing.backspace()
+    expect(text == "flpwedd","restore both errors with a single delete")
+    expect(typeLine("flpwedd ") == "flpwedd ","honor rejected mixed correction")
+    for raw in ["causal","throughput","deterrence","admittable","cottoner","salleeman"] {
+        expect(typeLine(raw+" ") == raw+" ","respect exact or ambiguous spelling "+raw)
+    }
+    _ = typeLine("didnt")
+    expect(typing.highlightedOption == "didn't" && typing.displayedOptions.first == "didnt",
+           "highlight apostrophe repair alongside the original")
+    typing.tap(" ")
+    expect(text == "didn't ","restore missing apostrophe on Space")
+    typing.backspace()
+    expect(text == "didnt","undo apostrophe")
+    expect(typeLine("didnt ") == "didnt ","remember declined apostrophe")
+    expect(typeLine("Youre ") == "You're ","preserve sentence capitalization")
+    expect(typeLine("shouldve ") == "should've ","perfect auxiliary")
+    for raw in ["were","well","shell","hell","cant","wont","aint","DONT","YouRE","ig","idk"] {
+        expect(typeLine(raw+" ") == raw+" ","protect literal spelling "+raw)
+    }
+    typing.systemRecognizes = { _ in true }
+    expect(typeLine("wouldnt ") == "wouldnt ","system spelling wins over apostrophe")
+    typing.systemRecognizes = { _ in false }
+}
+do {
     _ = typeLine("did",prefix:"The ")
     expect(typing.displayedOptions.prefix(2).elementsEqual(["did","didn't"]) &&
            typing.highlightedOption == "didn't","finish The did with didn't: "+String(describing:typing.displayedOptions))
@@ -458,6 +483,23 @@ for c in "teh " { typing.tap(String(c)) }
 expect(text == "TEH ","caps lock")
 typing.toggleShift(now:2)
 let expanded = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
+do {
+    func contact(_ raw:String, _ index:Int, _ dx:Double) -> String? {
+        var path = Layout.path(raw)
+        let q = path[index]
+        path[index] = Point(q.x+dx,q.y)
+        let taps = path.map { TouchProfile.Tap(point:$0,fast:true) }
+        return expanded.correction(raw,after:"",taps:taps,profile:TouchProfile())
+    }
+    expect(contact("snarttly",1,0.45) == "smartly","border hit with internal repeat")
+    expect(contact("snarttly",1,0) == nil,"central hit lacks evidence for internal repeat")
+    expect(contact("sopilrd",5,-0.45) == "spoiled","border hit with reversal")
+    expect(contact("sopilrd",5,0.45) == nil,"border in the wrong direction")
+    expanded.setPersonal(["Wouldnt"])
+    expect(expanded.correction("wouldnt",after:"",taps:[],profile:TouchProfile()) == nil,
+           "personal dictionary vetoes apostrophe")
+    expanded.setPersonal([])
+}
 for term in ["Moltbook","Clawdbot","Moltbot","NanoClaw","Chinamaxxing"] {
     let raw = term.lowercased()
     expect(expanded.recognizes(raw),"recognize "+term)

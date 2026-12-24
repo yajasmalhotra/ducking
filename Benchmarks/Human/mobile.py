@@ -1,0 +1,66 @@
+"""Generate target-blind Typing37k queries or score paired Swift runs."""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("data", type=Path)
+parser.add_argument("runs", nargs="*", type=Path)
+args = parser.parse_args()
+digest = hashlib.sha256(args.data.read_bytes()).hexdigest()
+if digest != "3dd30c30eaf9871ce14506013645f71768211ee4d59393e2534b99a946077c3b":
+    raise ValueError("Expected the pinned Typing37k-clean JSONL")
+
+queries = defaultdict(Counter)
+with args.data.open() as source:
+    for row in map(json.loads, source):
+        if row["status"] == "removed":
+            continue
+        # Split on the prompt so related messages stay on the same side.
+        split = "dev" if row["sentence_id"] % 5 == 0 else "test"
+        left = "_"
+        for typed, target, alternatives in zip(row["typed_words"], row["gold_words"],
+                                               row["gold_alts"], strict=True):
+            gold = frozenset(w.lower() for w in [target] + alternatives)
+            queries[typed, left][split, gold] += row["count"]
+            left = typed
+
+if not args.runs:
+    for raw, previous in queries:
+        print("mobile", "_", raw, previous, sep="\t")
+    raise SystemExit
+
+runs = []
+for file in args.runs:
+    answers = {}
+    with file.open() as source:
+        for line, key in zip(source, queries, strict=True):
+            tag, blank, raw, previous, answer, ns = line.rstrip().split("\t")
+            assert tag == "mobile" and blank == "_" and (raw, previous) == key
+            answers[key] = answer.lower()
+    runs.append(answers)
+
+totals = defaultdict(Counter)
+for key, observations in queries.items():
+    typed = key[0].lower()
+    original = runs[0][key]
+    for (split, gold), count in observations.items():
+        for i, run in enumerate(runs):
+            answer = run[key]
+            for section in (split, "all"):
+                c = totals[section, i]
+                c["words"] += count
+                if typed in gold:
+                    c["false"] += count * (answer not in gold)
+                    c["new false"] += count * (answer not in gold and original in gold)
+                else:
+                    c["typos"] += count
+                    c["fixed"] += count * (answer in gold)
+                    c["lost fixes"] += count * (original in gold and answer not in gold)
+                    c["misfix"] += count * (answer not in gold and answer != typed)
+                    c["new misfix"] += count * (answer not in gold and answer not in (typed, original))
+for key, stats in sorted(totals.items()):
+    print(*key, dict(stats))
+assert (totals["all", 0]["words"], totals["all", 0]["typos"]) == (1505530, 39643)
