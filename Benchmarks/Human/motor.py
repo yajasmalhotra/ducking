@@ -12,6 +12,10 @@ mode.add_argument("--omit", action="store_true",
                   help="Skip one internal contact while retaining the other clean tap coordinates")
 mode.add_argument("--single-slip", action="store_true",
                   help="One internal neighboring key, paired with the same word and touch noise")
+mode.add_argument("--edge-slip", action="store_true",
+                  help="A single neighboring key at the beginning or end of a word")
+mode.add_argument("--compound-motion", action="store_true",
+                  help="An internal neighboring contact plus a second error with tap coordinates")
 mode.add_argument("--endpoint-motion", action="store_true",
                     help="Simulate one boundary mistake and a second slip with off-center taps")
 args = parser.parse_args()
@@ -52,6 +56,32 @@ def simulate(target):
     return "".join(raw)
 
 
+def compound_motion(word):
+    # Select both errors before computing any coordinates. Leave at
+    # least one key between them so a swap cannot overwrite the slip.
+    i = rng.randrange(1, len(word)-1)
+    j = rng.choice([k for k in range(len(word)) if abs(k-i) > 1])
+    path = [(c, c) for c in word]
+    path[i] = (rng.choice(near[word[i]]), word[i])
+    op = rng.choice(["slip", "omit", "swap", "extra", "double"])
+    if op == "omit":
+        path.pop(j)
+    elif op == "swap":
+        k = j+1 if j+1 < len(word) else j-1
+        if word[j] == word[k]:
+            return
+        path[j], path[k] = path[k], path[j]
+    elif op == "double":
+        path.insert(j, path[j])
+    else:
+        hit = rng.choice(near[word[j]])
+        if op == "slip":
+            path[j] = (hit, word[j])
+        else:
+            path.insert(j, (hit, word[j]))
+    return "compound-" + op, *noisy_path(word, path)
+
+
 def endpoint_motion(word):
     # Pick the intended positions first. Keep the second error clear of
     # the first so it cannot overwrite the endpoint during the edit.
@@ -75,6 +105,10 @@ def endpoint_motion(word):
             keys.insert(i + int(i == len(word)-1), (neighbor, c))
     if keys[0][0] == word[0] and keys[-1][0] == word[-1]:
         return
+    return "first" if end == 0 else "last", *noisy_path(word, keys)
+
+
+def noisy_path(word, keys):
     bias = [rng.uniform(-.11, .11), rng.uniform(-.08, .08)]
 
     def taps(path):
@@ -87,11 +121,11 @@ def endpoint_motion(word):
         return ",".join(coords)
 
     raw = "".join(hit for hit, _ in keys)
-    return "first" if end == 0 else "last", raw, taps(keys), taps([(c,c) for c in word])
+    return raw, taps(keys), taps([(c,c) for c in word])
 
 
 def single_slip(word):
-    i = rng.randrange(1, len(word)-1)
+    i = rng.choice((0, len(word)-1)) if args.edge_slip else rng.randrange(1, len(word)-1)
     key = rng.choice(near[word[i]])
     raw = word[:i] + key + word[i+1:]
     # The sample is assigned to the neighboring key. A thumb can land
@@ -111,7 +145,7 @@ def single_slip(word):
 
 if args.omit:
     samples = [(left, word) for left, word in samples if len(word) >= 7]
-for left,word in rng.sample(samples, 4000 if args.single_slip or args.omit else 16000):
+for left,word in rng.sample(samples, 4000 if args.single_slip or args.edge_slip or args.omit else 16000):
     if args.omit:
         index = rng.randrange(1, len(word)-1)
         bias = rng.uniform(-.10, .10), rng.uniform(-.08, .08)
@@ -121,13 +155,13 @@ for left,word in rng.sample(samples, 4000 if args.single_slip or args.omit else 
         del taps[index]
         print("omit", word, word[:index] + word[index+1:], left, ",".join(taps), sep="\t")
         continue
-    if args.single_slip:
+    if args.single_slip or args.edge_slip:
         raw, clean, miss = single_slip(word)
         print("clean", word, word, left, clean, sep="\t")
         print("slip", word, raw, left, miss, sep="\t")
         continue
-    if args.endpoint_motion:
-        trial = endpoint_motion(word)
+    if args.endpoint_motion or args.compound_motion:
+        trial = endpoint_motion(word) if args.endpoint_motion else compound_motion(word)
         if trial:
             kind, raw, points, control = trial
             print("clean", word, word, left, control, sep="\t")

@@ -1,5 +1,35 @@
 # Ducking keyboard benchmarks
 
+## Build 99 · Single neighboring substitutions
+
+[Paired editor replays](Human/README.md#single-neighboring-substitutions) against 20d26f9. Space can now apply a highlighted correction such as “pribably” → “probably” or “securitt” → “security” even if the input contains familiar four-letter sequences. A first-letter repair requires an unusual beginning. Last-letter repairs exclude changes to or from a final “s”. An isolated tap moving toward a neighboring key can support a weaker spelling match. This uses the personalized centers for that contact. The new cases still require agreement from iOS and check competing words up to two typing errors away.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) occurrences | Build 98 | Build 99 |
+|---|---:|---:|
+| Corrected after a preceding word, out of 12,899 typos | 2,909 | 2,931 |
+| Corrected at sentence start, out of 4,352 typos | 781 | 787 |
+| Correct contextual highlight left unchanged, out of 6,989 | 4,206 | 4,184 |
+| Wrong replacements across both groups | 112 | 112 |
+| False changes to 399,712 valid words | 0 | 0 |
+
+The 28 additional repairs covered 26 spellings. Eight were in the development split and 20 in the test split. These spellings informed development. The mobile runs simulate key-center taps. Both builds showed the same suggestions and highlights, and every changed result matched the highlight.
+
+| Simulated contacts | Build 98 | Build 99 |
+|---|---:|---:|
+| Correct repairs in 16,000 internal slips | 7,177 | 7,197 |
+| Correct repairs in 4,000 first or last key slips | 1,343 | 1,361 |
+| Wrong replacements on the 20,000 slips | 42 | 42 |
+| False changes to 20,000 paired clean controls | 0 | 0 |
+| Correct repairs on 8,000 omissions | 1,488 | 1,488 |
+
+A prototype allowed an isolated edge tap to overrule alternatives two edits away. It confused “fractured” with “fractures” and introduced other wrong replacements. A second prototype allowed too many initial substitutions. It changed “yappiness” and chose “probably” for a recorded “orobably” intended as “probable”. Both were discarded. The new controls retain both forms of ambiguity. In a separate draw of 254,012 mixed trials, 1,319 met the neighboring-key screen. The builds made identical edits on all 1,319, including 489 wrong replacements. This screen deliberately concentrates on ambiguous inputs.
+
+The centered dictionary controls had 31 false changes in 1,408 entries in both builds. Of the unchanged spellings, 734 had a highlighted one-letter alternative. Moving one contact 46% of the way toward that alternative produced 271 false changes in each build. Recording the pre-Space spelling confirmed all 271 occurred on Space. These controls include rare and historical words selected specifically for confusion with a common word. They measure a vulnerability to overcorrection and cannot estimate its prevalence in everyday typing.
+
+Across eight alternating 3,722-input runs, median Space time went from 0.1382 ms to 0.1385 ms. The median 95th percentile increased from 0.266 to 0.275 ms and the 99th from 0.385 to 0.412 ms. The extra checks have a small measured cost on the slower inputs. These editor timings exclude host and rendering work.
+
+Both Release builds, the local iPhone signature check, the Swift suite and four installed simulator tests passed. The keyboard corrected “the securitt”, “will pribably” and sentence-initial “intetesting”. Delete restored “the securitt” and a second Space preserved the rejection. The host kept “as orobably”, “ig” and “idk” intact.
+
 ## Build 98 · Missing letters in uncommon spellings
 
 [Paired editor runs](Human/README.md#missing-letters-in-uncommon-spellings) against 42e7d8f. A misspelling like “suprised” can occur often enough in books to enter the extended vocabulary. The bar highlighted “surprised” while Space preserved the original. If the main scorer abstains, the editor can now restore one internal letter in a rare printed spelling of at least seven letters. It requires a highlighted common word or inflection, agreement from the iOS spelling checker and no close rival. A recognized name, a personal spelling or rejection still vetoes this fallback. The change uses the existing index and adds no word list.

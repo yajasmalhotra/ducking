@@ -5340,11 +5340,12 @@ extension Predictor {
     // A highlighted repair can fill a gap or correct a centered contact
     // on a neighboring key. Require agreement with the system dictionary
     // in the editor and check competing spellings outside the bar.
-    func keySlipCandidate(_ raw:String, preview:String, acceptsTitle: () -> Bool) -> Bool {
+    func keySlipCandidate(_ raw:String, preview:String, taps:[TouchProfile.Tap],
+                          profile:TouchProfile, acceptsTitle: () -> Bool) -> Bool {
         let missing = preview.utf8.count == raw.utf8.count + 1
         guard let detailIndex, (6...14).contains(raw.utf8.count),
               missing || raw.utf8.count == preview.utf8.count,
-              raw.first == preview.first, raw.last == preview.last, raw != preview,
+              raw != preview,
               (recognized[preview] ?? .max) < 12000, ordinaryTapWord(preview),
               personal[preview] == nil, !Self.shorthand.contains(preview),
               !Self.deliberateOnly.contains(preview), !Self.fragments.contains(preview),
@@ -5356,6 +5357,7 @@ extension Predictor {
               let i = a.indices.first(where:{ a[$0] != b[$0] }) else { return false }
         let span = language?.spelling?.unusual(a)
         let printedOmission:Bool
+        let checkName:Bool
         if missing {
             guard i >= 2, a.count-i >= 2, a[i...].elementsEqual(b[(i+1)...]) else { return false }
             // Every unfamiliar sequence must cross the missing contact.
@@ -5364,6 +5366,7 @@ extension Predictor {
             } else if a.count < 7 { return false }
             let band = detailIndex.rankBand(a)
             printedOmission = band != nil
+            checkName = printedOmission
             if let band {
                 // Printed variants often share every four-letter sequence
                 // with real words. Only restore one internal letter when
@@ -5379,22 +5382,61 @@ extension Predictor {
                       span != nil || consonant(a[i-2]) || consonant(a[i+1]) else { return false }
             }
         } else {
-            printedOmission = false
             guard Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2,
                   a[(i+1)...].elementsEqual(b[(i+1)...]),
-                  let span, span.first+3 >= i, span.last <= i,
-                  span.count >= 2 || (a.count >= 7 && i >= 2 && i+2 < a.count),
                   !detailIndex.contains(a) else { return false }
+            if let span, span.first+3 < i || span.last > i { return false }
+            printedOmission = false
+            let interior = i >= 2 && i+2 < a.count
+            if i == 0 || i == a.count-1 {
+                // Preserve plausible beginnings and avoid guessing plurality.
+                guard a.count >= 8, commonForm(preview),
+                      i == 0 ? span != nil : (!raw.hasSuffix("s") && !preview.hasSuffix("s"))
+                else { return false }
+                checkName = true
+            } else if let span, span.count >= 2 || (a.count >= 7 && interior) {
+                checkName = false
+            } else {
+                // One unusual sequence near an end is weak evidence.
+                // With none, require a very common word or a vowel slip.
+                checkName = true
+                let familiar = a.count >= 7 && commonForm(preview)
+                if span == nil {
+                    let vowels = "aeiou".utf8
+                    let likely = (recognized[preview] ?? .max) < 1024 ||
+                        (vowels.contains(a[i]) && vowels.contains(b[i]))
+                    guard (familiar && interior && likely) ||
+                          (vowels.contains(b[i]) && isolatedSlip(a,at:i,toward:b[i],taps:taps,profile:profile))
+                    else { return false }
+                } else if !familiar && !isolatedSlip(a,at:i,toward:b[i],taps:taps,profile:profile) {
+                    return false
+                }
+            }
         }
         guard !supplementalSpelling(raw) else { return false }
         for j in 2..<a.count where a[j] == a[j-1] && a[j] == a[j-2] { return false }
-        // A common alternative to a rare printed form can beat a
-        // two-slip reading, but never an equally close competitor,
-        // an inflection checked above or a system-recognized name.
-        if printedOmission {
-            return !hasSpellingRival(a,except:preview,budget:1,mode:.competing) && !acceptsTitle()
+        // Keep the full two-slip check for substitutions, even at a
+        // shared boundary. The other word may differ in its ending.
+        return !hasSpellingRival(a,except:preview,budget:printedOmission ? 1 : 2,mode:.competing)
+            && (!checkName || !acceptsTitle())
+    }
+
+    private func isolatedSlip(_ raw:[UInt8], at i:Int, toward target:UInt8,
+                              taps:[TouchProfile.Tap], profile:TouchProfile) -> Bool {
+        guard taps.count == raw.count else { return false }
+        let tap = taps[i]
+        func center(_ letter:UInt8) -> Point? {
+            profile.center(Self.alphabet[Int(letter-97)],fast:tap.fast,origin:tap.origin)
         }
-        return !hasSpellingRival(a,except:preview,budget:2,mode:.competing)
+        guard let from = center(raw[i]), let to = center(target) else { return false }
+        let gap = tap.point.distance(to)
+        guard gap <= 0.76, gap - tap.point.distance(from) <= 0.24 else { return false }
+        // Another off-center contact could signal a compound typo.
+        for j in raw.indices where j != i {
+            let point = taps[j].point, key = Self.keys[Int(raw[j]-97)]
+            if point.distance(key) > 0.42 { return false }
+        }
+        return true
     }
 
     private func commonForm(_ word:String) -> Bool {

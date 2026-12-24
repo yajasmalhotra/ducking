@@ -686,9 +686,10 @@ final class Typing: ObservableObject {
               let visible = options.first(where:{ $0 != typed }) else { return nil }
         let raw = typed.lowercased(), option = visible.lowercased()
         guard model.spellingCandidate(raw,preview:option) ||
-              (highlightedOption == visible && model.keySlipCandidate(raw,preview:option,acceptsTitle:{
-                  typed == raw && systemRecognizes(raw.capitalized)
-              })),
+              (highlightedOption == visible && model.keySlipCandidate(
+                  raw,preview:option,taps:taps,profile:profile,acceptsTitle:{
+                      typed == raw && systemRecognizes(raw.capitalized)
+                  })),
               !protectsSpelling(typed), !protectsSpelling(visible),
               personal[Self.normalized(typed)] == nil, personal[Self.normalized(visible)] == nil,
               !draft.contains(typed), !memory.contains(typed,visible),

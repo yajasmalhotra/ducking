@@ -2181,6 +2181,47 @@ The enumeration drops an internal letter from an 8–15 letter word among the to
 
 The mobile scorer also counts unchanged inputs for which the highlight differs by one substitution. It separately reports potential repairs, changes to valid inputs and wrong replacements of typos. For timing, take every fifth row of the generated contextual file starting at row one. Run the resulting 3,722 rows with the same flags in order 97, 98, 98, 97, 98, 97, 97, 98. Compare the medians of each build’s four reported percentiles.
 
+## Single neighboring substitutions
+
+Compare against 20d26f9. Use [iOS spelling agreement](#ios-spelling-agreement) with executables `ios98` and `ios99` for the mobile and sentence-opening runs. Repeat the [neighboring-key controls](#neighboring-keys-on-first-use) and [omission pairs](#missing-letters-on-space). To prepare additional inputs, use the same public English sentences in an empty scratch directory.
+
+```sh
+for seed in 992463 993067; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --single-slip > "$d/slip.$seed"
+done
+python3 Benchmarks/Human/motor.py "$d/english.txt" --seed 993031 --edge-slip > "$d/edge-slip"
+for seed in 991733 991859 991883 991919; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --compound-motion > "$d/compound-motion.$seed"
+done
+for seed in 980337 980463 980613 980687; do
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" > "$d/double.$seed"
+    python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --endpoint-motion > "$d/edge.$seed"
+done
+for seed in 992123 992227 992341 992429 994017 994063 994131 994223; do
+    for mode in compound-motion endpoint-motion; do
+        python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" --"$mode" > "$d/$mode.$seed"
+    done
+done
+python3 Benchmarks/Human/spelling_controls.py --all-neighbors --inputs "$d"/compound-motion.991* "$d"/double.980* "$d"/edge.980* > "$d/stress"
+for group in 992 994; do
+    python3 Benchmarks/Human/spelling_controls.py --all-neighbors --inputs "$d"/*motion."$group"* > "$d/stress.$group"
+done
+python3 Benchmarks/Human/spelling_controls.py --all-neighbors --dictionary /usr/share/dict/words > "$d/centered"
+for f in slip.992463 slip.993067 edge-slip stress stress.992 stress.994 centered boundary; do
+    if test "$f" = boundary; then
+        python3 Benchmarks/Human/boundary.py < "$d/centered.98" > "$d/boundary"
+    fi
+    for tag in 98 99; do
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight --timing > "$d/$f.$tag"
+    done
+    python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$f.98" "$d/$f.99"
+done
+```
+
+The single-slip generator reuses the clean word’s noise on a neighboring hit. `--edge-slip` restricts the hit to the first or last position. `--compound-motion` combines an internal slip with a second error at a separate position. The screen uses only the raw spelling. It includes all positions one adjacent substitution from a top 12,000 word and excludes ranked inputs that the fallback already protects. The 994 seeds were generated after the final rule was fixed. The sentences can repeat across samples.
+
+The boundary diagnostic selects only dictionary entries that Build 98 left intact at key centers with a highlighted one-letter alternative. It moves that tap 46% of the way toward the suggested key. Use these exact same coordinates on both builds. Repeat the boundary replay with `--record-taps` in place of `--record-highlight` and omit `--highlight` when scoring to separate changed taps from Space edits. This is a deliberately adversarial test with no frequency weighting. For latency use the alternating order in [missing letters in uncommon spellings](#missing-letters-in-uncommon-spellings) with 98 and 99. Use `testSingleKeySubstitutions` in the installed host on a fresh keyboard.
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

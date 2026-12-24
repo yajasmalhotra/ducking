@@ -2432,11 +2432,26 @@ do {
         if manual { editor.toggleShift() }
         for c in raw { editor.tap(String(c),at:Layout.centers[Character(c.lowercased())]) }
     }
+    func edgeContact(_ raw:String, _ target:String, drift:Double, second:Bool = false) -> Bool {
+        let taps = zip(raw,target).enumerated().map { i,pair in
+            let from = Layout.centers[pair.0]!, to = Layout.centers[pair.1]!
+            let x = from.x + drift*(to.x-from.x) + (second && i == 0 ? 0.48 : 0)
+            return TouchProfile.Tap(point:Point(x,from.y + drift*(to.y-from.y)),fast:true)
+        }
+        return bundled.keySlipCandidate(raw,preview:target,taps:taps,profile:TouchProfile(),acceptsTitle:{ false })
+    }
+    expect(edgeContact("glorikus","glorious",drift:0.44),"a single contact toward the missing vowel")
+    expect(!edgeContact("glorikus","glorious",drift:0),"a centered press keeps the weaker spelling")
+    expect(!edgeContact("glorikus","glorious",drift:0.44,second:true),"multiple off-center taps weaken the repair")
+    expect(!edgeContact("fractyres","fractures",drift:0.44),"a competing ending survives edge evidence")
+    expect(!edgeContact("yeoling","yelling",drift:0.44),"an alternate initial survives edge evidence")
+    expect(!edgeContact("druvers","drivers",drift:0.44),"preserve an equally close rival")
     let accepted = Set(["tomorrow","separate","occurred","definitely","something","recommend",
                         "experience","suspicious","hopefully","expected","carrying",
                         "movement","purposes","overdue","formal","minister",
                         "competitive","beautiful","separately","religion","spacecraft","articles",
-                        "surprised","immediately","information","returning","interest","surprising"])
+                        "surprised","immediately","information","returning","interest","surprising",
+                        "probably","security","someday","happiness","generous","interesting"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
@@ -2444,7 +2459,9 @@ do {
                               ("be ","carryibg","carrying"), ("be ","competitve","competitive"),
                               ("so ","beatiful","beautiful"), ("reported ","separatly","separately"),
                               ("am ","suprised","surprised"), ("come ","immediatly","immediately"),
-                              ("What ","infomation","information")] {
+                              ("What ","infomation","information"),
+                              ("will ","pribably","probably"), ("the ","securitt","security"),
+                              ("public ","spmeday","someday"), ("","intetesting","Interesting")] {
         opening(raw,prefix:prefix)
         let original = text
         expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)
@@ -2467,7 +2484,8 @@ do {
     editor.resetPreferences()
     for raw in ["recommand","someting","SEPERATE","ToMMorow","definite","tomorrow",
                 "experince","supicious","exprience","movemdnt","purpoees","overdye","fotmal","minidter",
-                "reigion","spaecraft","COMPETITVE","CompetitVE","competit","suprising","intrest","SUPRISED"] {
+                "reigion","spaecraft","COMPETITVE","CompetitVE","competit","suprising","intrest","SUPRISED",
+                "orobably","yappiness","genetous","SECURITT","Securitt"] {
         opening(raw,prefix:"try ")
         editor.tap(" ")
         expect(text == "try "+raw+" ","keep protected system input "+raw)
@@ -2499,7 +2517,10 @@ do {
     editor.tap(" ")
     expect(text == "am suprised ","respect a quoted rare spelling across sessions")
     editor.resetPreferences()
-    editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Suprised" }
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Suprised" || $0 == "Securitt" }
+    opening("securitt",prefix:"the ")
+    editor.tap(" ")
+    expect(text == "the securitt ","recognize a title-cased name before changing the last key")
     opening("suprised",prefix:"am ")
     editor.tap(" ")
     expect(text == "am suprised ","keep a lowercase spelling recognized as a name")
