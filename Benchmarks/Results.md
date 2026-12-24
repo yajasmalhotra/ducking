@@ -1,5 +1,40 @@
 # Ducking keyboard benchmarks
 
+## Build 72 · English tap autocorrect
+
+The held-out run compared Build 71 (e868b26) with the new scorer at a threshold of 6 and a winning margin of 1.5, chosen on development data. The new pass runs only after the existing corrector abstains.
+
+| Input | Rows | Correct before | Correct after | Wrong replacements before / after |
+|---|---:|---:|---:|---:|
+| One synthetic mutation | 1,491 | 531 | 837 | 17 / 17 |
+| Two successive mutations | 1,432 | 31 | 223 | 19 / 19 |
+| Clean vocabulary | 1,506 | 1,506 | 1,506 | 0 / 0 |
+| Slang | 255 | 255 | 255 | 0 / 0 |
+| Acronyms and mixed case | 320 | 320 | 320 | 0 / 0 |
+| Other terms | 1,237 | 1,237 | 1,237 | 0 / 0 |
+| Names | 24 | 24 | 24 | 0 / 0 |
+
+The 2,923 typo rows gained 498 correct edits with no previously correct result lost. Unchanged typos count as misses. Two mutations can reduce to a simpler edit. Target words for generated typos split 60/20/20 by vocabulary entry. The base dictionary already contains them. Controls reuse known protection lists across splits and are case counts, not distinct unseen vocabulary. These results do not establish zero risk on new slang or names.
+
+The separate [hand-written probe](probe.tsv) stayed at 9/10 single errors, 0/10 compound errors and 10/10 preserved spellings. Examples still missed include tmorow and keybordd.
+
+This measures Predictor.correction with key centers and occasional preceding context, without host spellchecking, learned preferences, or subsequent words. Mac median/p95 time across all rows went from 1.4/64 to 1.7/215 microseconds in one optimized run. It does not measure phone latency.
+
+Run from the project root with Swift and Python 3.10+ with NumPy. For a baseline, compile against the earlier Engine in its own checkout using this same benchmark file without EXPORT_TYPING and replay the identical TSV from that checkout.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=26.0
+python3 Training/autocorrect.py test > /tmp/duck-test.tsv
+swiftc -O Engine/*.swift Benchmarks/Autocorrect.swift -o /tmp/duck-score
+/tmp/duck-score < /tmp/duck-test.tsv > /tmp/duck-new.tsv
+python3 Benchmarks/compare_autocorrect.py /tmp/duck-base.tsv /tmp/duck-new.tsv
+# Optional retraining to a separate file
+swiftc -O -D EXPORT_TYPING Engine/*.swift Benchmarks/Autocorrect.swift -o /tmp/duck-export
+python3 Training/autocorrect.py train | /tmp/duck-export | python3 Training/autocorrect.py fit /tmp/duck-context.txt
+```
+
+For Gboard, preview with `python3 Benchmarks/android.py`. Live replay requires an isolated, empty, focused Android EditText with no hint, auto-capitalization off, English QWERTY and a stable layout. Supply --run, --serial, --field and --rows as described by --help. It taps keys through ADB, checks pre-space spelling, reads the result and clears the field. Use a disposable screen only. Android timing is a placeholder. No Gboard results yet.
+
 ## Build 70 · iPhone keyboard behavior
 
 The [paired UI replay](KeyboardParity.swift) drives the same independent text field on a disposable iPhone 18 Pro simulator, using the same tap coordinates and drag velocities for Apple English and Ducking. It reads the exact field contents, including trailing spaces. These are individual observations. Repeat thresholds vary with simulator load.

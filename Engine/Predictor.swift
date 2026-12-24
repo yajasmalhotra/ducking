@@ -4301,7 +4301,82 @@ extension Predictor {
             frequency:.init(spoken[word],spoken[alternative]))
     }
 
-    func correction(_ input: String, after previous: String, taps: [TouchProfile.Tap], profile: TouchProfile) -> String? {
+    // Reuse the existing bounded tap index. Align the user's actual
+    // contacts with each candidate, allowing gaps and adjacent swaps.
+    func tapCandidates(_ input:String, previous:String, taps:[TouchProfile.Tap],
+                       profile:TouchProfile) -> [(String,[Double])] {
+        let s = input.lowercased(), a = Array(s)
+        guard (5...18).contains(a.count), !Self.protectedCase(input), !recognizes(s),
+              !Self.shorthand.contains(s), !Self.clippedNegatives.contains(s),
+              a.allSatisfy({ Layout.centers[$0] != nil }) else { return [] }
+        let left = previous.lowercased()
+        let state = language?.encode(previous:left,prefix:[left])
+        var rows = [(String,[Double])]()
+        let choices = suggest(s,after:left)
+        for (rank,entry) in choices.enumerated() {
+            let word = entry.lowercased(), b = Array(word)
+            guard known.contains(word), ordinaryTapWord(word), !Self.shorthand.contains(word),
+                  b.count >= 4, Self.tapDistance(a,b,limit:2) <= 2,
+                  b.allSatisfy({ Layout.centers[$0] != nil }) else { continue }
+            var prior = [Double](), last = (0...b.count).map(Double.init)
+            for i in a.indices {
+                var row = [Double(i+1)]
+                let tap = taps.count == a.count ? taps[i] : nil
+                let point = tap?.point ?? Layout.centers[a[i]]!
+                for j in b.indices {
+                    let center = profile.center(b[j],fast:tap?.fast ?? false,origin:tap?.origin) ?? Layout.centers[b[j]]!
+                    let delta = a[i] == b[j] ? 0 : min(2,point.distance(center))
+                    var cost = min(last[j+1]+1,row[j]+1,last[j]+delta)
+                    if i > 0, j > 0, a[i] == b[j-1], a[i-1] == b[j] {
+                        cost = min(cost,prior[j-1]+0.75)
+                    }
+                    row.append(cost)
+                }
+                prior = last
+                last = row
+            }
+            let fit = last[b.count]
+            let edits = Double(Self.tapDistance(a,b,limit:2))
+            let phrase = state.flatMap { language?.evidence(word,after:$0) } ?? 0
+            let prefix = zip(a,b).prefix(while:{ $0.0 == $0.1 }).count
+            let suffix = zip(a.reversed(),b.reversed()).prefix(while:{ $0.0 == $0.1 }).count
+            let x:[Double] = [Double(rank), Double(a.count),Double(b.count-a.count),edits,fit,
+                Double(prefix),Double(suffix),a.first == b.first ? 1:0,a.last == b.last ? 1:0,
+                spoken[word] ?? 0, pairs[left]?[word] ?? 0,min(6,max(-6,phrase)),
+                language?.classLift(word,after:left) ?? 0,Double(choices.count)]
+            rows.append((word,x))
+        }
+        return rows
+    }
+
+    func correction(_ input:String, after previous:String, taps:[TouchProfile.Tap], profile:TouchProfile,
+                    memory:EditMemory? = nil, next:String = "") -> String? {
+        let s = input.lowercased()
+        guard !Self.shorthand.contains(s), personal[s] == nil else { return nil }
+        if let direct = simpleCorrection(input,after:previous,taps:taps,profile:profile) { return direct }
+        // The neural pass can abstain. Never widen silent edits to proper
+        // names, deliberate case, existing words or expressive repeats.
+        guard let model = language?.typingChoice, input == s, s.utf8.count >= 5,
+              !recognizes(s), !Self.protectedCase(s), !Self.clippedNegatives.contains(s) else { return nil }
+        let chars = Array(s)
+        for i in 2..<chars.count where chars[i] == chars[i-1] && chars[i] == chars[i-2] { return nil }
+        var best = -Double.infinity, runner = best, winner:String?
+        for (word,x) in tapCandidates(s,previous:previous,taps:taps,profile:profile) {
+            guard x[4] <= 2.45, x[5] + x[6] >= 2, !Self.deliberateOnly.contains(word) else { continue }
+            var score = model.score(x)
+            if !next.isEmpty, recognizes(next) {
+                let cues = tapEvidence(s,alternative:word,left:previous.lowercased(),right:next)
+                score += min(1.2,max(-1.2,0.25*cues.next.gain+0.15*cues.middle.gain))
+            }
+            if let memory, memory.contains("accepted:"+s,word) { score += 1.6 }
+            if score > best { runner = best; best = score; winner = word }
+            else { runner = max(runner,score) }
+        }
+        guard best >= 6, best-runner >= 1.5 else { return nil }
+        return winner
+    }
+
+    private func simpleCorrection(_ input: String, after previous: String, taps: [TouchProfile.Tap], profile: TouchProfile) -> String? {
         let s = input.lowercased(), chars = Array(s)
         guard (3...22).contains(chars.count), !Self.protectedCase(input), !recognizes(s),
               chars.allSatisfy({ Layout.centers[$0] != nil }) else { return nil }
@@ -5426,7 +5501,7 @@ private final class SwipeLanguage {
         let fluency:SwipeFluency?
         let endings:SwipeEnding?
         let sequence, temporal:[StrokeRecognizer.Parameters.Layer]?
-        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice: SwipeDecision?
+        let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice: SwipeDecision?
         let inputs, outputs: [String]
         let embedding, weights, head: Matrix
         let bias, offsets, prior: [Float]
@@ -5442,7 +5517,7 @@ private final class SwipeLanguage {
     let fluency:SwipeFluency?
     let endings:SwipeEnding?
     let sequence, temporal:KeySequence?
-    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice: SwipeDecision?
+    let recovery, phrasing, detail, preference, diagonal, initials, tapContext, sequenceChoice, turnChoice, brief, search, anchors, reread, finish, priority, drift, neighbors, shortChoice, typingChoice: SwipeDecision?
 
     convenience init?(directory:URL) {
         guard let data = try? Data(contentsOf:directory.appendingPathComponent("context.txt")),
@@ -5492,6 +5567,7 @@ private final class SwipeLanguage {
         drift = p.drift
         neighbors = p.neighbors
         shortChoice = p.shortChoice
+        typingChoice = p.typingChoice
         fluency = p.fluency
         roles = p.roles
         doubles = (p.doubles ?? [:]).filter { key, pair in

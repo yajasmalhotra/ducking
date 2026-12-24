@@ -546,6 +546,18 @@ final class Typing: ObservableObject {
         recent = separator == " " ? window : []
         let preceding = window.count > 1 ? Self.repairContext(String(snapshot.dropLast(suffix.count).suffix(96)),word:window[0]).last : nil
         var candidate = model.phraseSuggestion(window,preceding:preceding ?? "")
+        // Revisit an unresolved typo with right context as a tap-only offer.
+        if candidate == nil, window.count >= 2, field == .normal {
+            let raw = window[window.count-2], right = window[window.count-1]
+            let left = window.dropLast(2).last ?? preceding ?? ""
+            if raw.count >= 5, !model.recognizes(raw), model.recognizes(right),
+               !protectsSpelling(raw), !systemRecognizes(raw), !draft.contains(raw),
+               let fix = model.correction(raw,after:left,taps:[],profile:profile,
+                                          memory:useHabits ? memory:nil,next:right),
+               !memory.contains(raw,fix) {
+                candidate = (raw+" "+right,fix+" "+right)
+            }
+        }
         if let split, let raw = window.last { candidate = (raw,split) }
         guard let candidate,
               !candidate.original.split(separator:" ").contains(where:{ personal[Self.normalized(String($0))] != nil }),
@@ -557,7 +569,7 @@ final class Typing: ObservableObject {
         guard !protectsSpelling(word), systemOffer == nil,
               let model, personal[Self.normalized(word)] == nil, !(learnsSwipes && draft.contains(word)), !skipCorrection, !Predictor.protectedCase(word) else { return nil }
         if let split = model.splitRun(word) { return split }
-        return model.correction(word,after:previous,taps:taps,profile:profile)
+        return model.correction(word,after:previous,taps:taps,profile:profile,memory:useHabits ? memory:nil)
     }
     func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, now: Double = ProcessInfo.processInfo.systemUptime) {
         endDelete()
@@ -1250,12 +1262,22 @@ final class Typing: ObservableObject {
             options = []
             return
         }
+        let teachEdit = useHabits && !committed && !skipCorrection && suffix == typed &&
+            typed.count >= 5 && typed == typed.lowercased() && options.contains(word) &&
+            !word.lowercased().hasPrefix(typed) && model?.recognizes(typed) == false &&
+            model?.tapCandidates(typed,previous:tokens(text).0,taps:taps,profile:profile)
+                .contains(where: { $0.0 == word.lowercased() }) == true
         let swipeAlternative = justSwiped
         let addSpace = !deferredSpace
         resetWord()
         for _ in suffix { erase() }
         lastPath = []
         commit(word,space:addSpace)
+        if teachEdit, snapshot?.hasSuffix(word+(addSpace ? " ":"")) == true,
+           !memory.contains(suffix,word) {
+            let key = memory.contains("seen:"+suffix,word) ? "accepted:" : "seen:"
+            memory.remember(key+suffix,word)
+        }
         justSwiped = swipeAlternative
         options = []
     }

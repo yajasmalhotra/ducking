@@ -178,6 +178,20 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    expect(typeLine("detreminaiton ") == "determination ","recover compound typo")
+    expect(typing.undoLast(),"undo neural correction")
+    expect(typeLine("detreminaiton ") == "detreminaiton ","honor rejection")
+    for _ in 0..<2 {
+        expect(typeLine("heavsnly ") == "heavsnly ","wait for repeated acceptance")
+        _ = typeLine("heavsnly")
+        expect(typing.options.contains("heavenly"),"offer plausible edit")
+        typing.choose("heavenly")
+    }
+    expect(typeLine("heavsnly ") == "heavenly ","repeat choices boost confidence")
+    expect(typing.undoLast(),"undo learned correction")
+    expect(typeLine("heavsnly ") == "heavsnly ","rejection beats positive history")
+}
+do {
     _ = typeLine("did",prefix:"The ")
     expect(typing.displayedOptions.prefix(2).elementsEqual(["did","didn't"]) &&
            typing.highlightedOption == "didn't","finish The did with didn't: "+String(describing:typing.displayedOptions))
