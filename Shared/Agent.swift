@@ -66,11 +66,26 @@ enum WritingChoice:Hashable {
         case .custom: "text.badge.star"
         }
     }
-    private var keywords:String {
+    func detail(from:String?) -> String {
         switch self {
-        case .builtIn(.reply): "reply respond answer"
+        case .builtIn(.reply): "Choose from three short replies"
+        case .builtIn(.fix): "Check spelling, grammar and punctuation"
+        case .builtIn(.shorten): "Keep the meaning in fewer words"
+        case .builtIn(.friendly): "Make it warmer and more conversational"
+        case .builtIn(.professional): "Use a direct, professional tone"
+        case .builtIn(.cleanup): "Remove filler words and false starts"
+        case .builtIn(.summarize): "Sum it up in one sentence"
+        case .builtIn(.english):
+            if let from, from != "Detect" { "Translate from "+from }
+            else { "Detect the source language automatically" }
+        case .custom: "Saved writing command"
+        }
+    }
+    fileprivate var keywords:String {
+        switch self {
+        case .builtIn(.reply): "reply respond response answer"
         case .builtIn(.english): "translation language"
-        case .builtIn(.fix): "proofread spelling correct"
+        case .builtIn(.fix): "proofread spelling correct typos punctuation"
         case .builtIn(.cleanup): "cleanup voice transcript"
         case .builtIn(.shorten): "concise shorter"
         case .builtIn(.friendly): "warm casual tone"
@@ -79,14 +94,66 @@ enum WritingChoice:Hashable {
         case .custom: "custom command"
         }
     }
-    static func matches(_ query:String,target:String,custom:[String]) -> [Self] {
-        let words = query.split(whereSeparator:\.isWhitespace)
-        guard !words.isEmpty else { return [] }
-        let actions = AgentCommand.allCases.map(Self.builtIn) + custom.map(Self.custom)
-        return actions.filter { choice in
-            let label = choice.title(target:target)+" "+choice.keywords
-            return words.allSatisfy { label.localizedCaseInsensitiveContains(String($0)) }
+}
+
+// Rank commands on device. Titles, aliases and saved text can match in
+// any word order. An exact match wins and ties retain the user's order.
+struct ToolSearch {
+    enum Item:Hashable {
+        case layout, keys([String]), paste, writing, review, gifs
+        case preview(WritingChoice), snippet(String)
+    }
+    let items:[Item]
+    let suggested:WritingChoice?
+
+    init(_ query:String, target:String, custom:[String], keys:[String] = [], snippets:[String] = [],
+         canReview:Bool = false, canGIF:Bool = false) {
+        let words = query.lowercased().split(whereSeparator:\.isWhitespace)
+        let phrase = words.joined(separator:" ")
+        let browsing = words.isEmpty
+        func rank(_ title:String, _ aliases:String = "") -> Int? {
+            if browsing { return 0 }
+            let label = title.lowercased()
+            if label == phrase { return 0 }
+            // Most saved snippets do not match. Avoid splitting a whole
+            // paragraph into words until every search term is present.
+            guard words.allSatisfy({ label.contains($0) || aliases.contains($0) }) else { return nil }
+            let parts = (label+" "+aliases).split(whereSeparator:\.isWhitespace)
+            if words.count == 1 && parts.contains(words[0]) { return 1 }
+            if label.hasPrefix(phrase) { return 2 }
+            if words.allSatisfy({ word in parts.contains { $0.hasPrefix(word) } }) { return 3 }
+            return 4
         }
+        var matches:[(item:Item, rank:Int)] = []
+        func add(_ item:Item, _ title:String, _ aliases:String = "") {
+            if let score = rank(title,aliases) { matches.append((item,score)) }
+        }
+        add(.layout,"One-handed keyboard","left right hand full width layout")
+        let matchedKeys = keys.compactMap { key in rank(key).map { (key,$0) } }.sorted { $0.1 < $1.1 }
+        if let first = matchedKeys.first {
+            matches.append((.keys(matchedKeys.map(\.0)),first.1))
+        }
+        add(.paste,"Smart Paste","clipboard date address reference")
+        add(.writing,"Writing actions","write rewrite")
+        if !browsing {
+            let choices = AgentCommand.allCases.map(WritingChoice.builtIn) + custom.map(WritingChoice.custom)
+            for choice in choices {
+                add(.preview(choice),choice.title(target:target),choice.keywords)
+            }
+        }
+        if canReview { add(.review,"Quick Fix") }
+        if canGIF { add(.gifs,"GIFs","giphy") }
+        for text in snippets { add(.snippet(text),text) }
+        matches.sort { $0.rank < $1.rank }
+        items = matches.map(\.item)
+
+        // The inline shortcut only opens a preview. Avoid suggesting
+        // fragments, ambiguous commands or saved text in the query bar.
+        if phrase.count >= 3, let first = matches.first, first.rank < 4,
+           case .preview(let choice) = first.item, case .builtIn = choice,
+           matches.dropFirst().first?.rank != first.rank {
+            suggested = choice
+        } else { suggested = nil }
     }
 }
 

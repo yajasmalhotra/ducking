@@ -2654,6 +2654,16 @@ The analyzer reports time to the final target notification, time until the marke
 
 For a cold comparison with Ducking already selected, terminate the test host and install one simulator Release build before each launch. Use the same host and device for both versions, and add `--delayed-focus`. Use order A B B A B A A B, then B A A B A B B A. Save each new trace with its build, block and trial number, then run the analyzer separately on each build's eight files. Keep the first opening separate from the two repeats. To compare Apple English, select it with the globe and verify the selection persists after relaunch. Skip the installation step for Apple since its keyboard ships with the simulator.
 
+## Local tool search
+
+The optimized macOS fixture times only the in-memory command matcher. It uses fabricated data at the configured item limits of eight custom writing commands, eight keys and sixteen snippets. The live path searches actions without scanning keys or snippets. The submitted path includes those saved items. Each pass warms up with 30 queries, then times 600 searches across 15 inputs. The count includes warm-up matches and one extra per preview. UI rendering, key events, disk access and provider requests are excluded.
+
+```sh
+d=$(mktemp -d)
+swiftc -O -whole-module-optimization Shared/Agent.swift Benchmarks/Human/ToolSearch.swift -o "$d/search"
+"$d/search"
+```
+
 ## Key previews
 
 Run `testKeyPreviews` in KeyboardUITests with Ducking selected on a disposable 440 × 956 point simulator. The installed extension handles Q, P, G twice, B, a held E with a slide to É and an immediate return to P. Use a screen recording to check the bubble shape, lift and fade. XCTest checks the committed characters. The ordinary XCTest pause between actions is too long to exercise overlapping preview releases.

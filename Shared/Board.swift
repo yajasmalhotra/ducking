@@ -2232,17 +2232,30 @@ private struct CommandPalette:View {
         }
     }
     @State private var page = Page.commands
-    private func matches(_ name:String) -> Bool {
-        query.isEmpty || name.localizedCaseInsensitiveContains(query)
+    @State private var showingLinks = false
+    private func finishSearch(_ text:String) {
+        query = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        showingLinks = false
+        searching = false
     }
-    private func row(_ name:String,_ icon:String,_ tap:@escaping ()->Void) -> some View {
+    private func row(_ name:String,_ icon:String, detail:String? = nil,_ tap:@escaping ()->Void) -> some View {
         Button(action:tap) {
             HStack {
                 Image(systemName:icon).frame(width:26).foregroundStyle(.tint).accessibilityHidden(true)
-                Text(verbatim:name).multilineTextAlignment(.leading).lineLimit(3)
-                Spacer()
+                VStack(alignment:.leading,spacing:2) {
+                    Text(verbatim:name).lineLimit(3)
+                    if let detail {
+                        Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }.multilineTextAlignment(.leading).padding(.vertical,detail == nil ? 0 : 6)
+                Spacer(minLength:0)
+                if detail != nil {
+                    Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
             }.frame(minHeight:44).contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(verbatim:name))
+        .accessibilityHint(Text(verbatim:detail ?? ""))
     }
     private func back() {
         if case .commands = page { close() } else { page = .commands }
@@ -2294,10 +2307,10 @@ private struct CommandPalette:View {
 
     var body:some View {
         if searching {
-            PanelQuery(text:query,settings:settings,toolSearch:true,cancel:{ searching = false }) {
-                query = $0.trimmingCharacters(in:.whitespacesAndNewlines)
-                searching = false
-            }
+            PanelQuery(text:query,settings:settings,previewWriting:{ text,choice in
+                finishSearch(text)
+                write(choice)
+            },cancel:{ searching = false },submit:finishSearch)
         } else {
             VStack(spacing:0) {
                 HStack {
@@ -2315,7 +2328,7 @@ private struct CommandPalette:View {
                             Label(query.isEmpty ? "Search or enter a value" : query,systemImage:"magnifyingglass")
                                 .lineLimit(1).frame(maxWidth:.infinity,minHeight:44)
                         }.accessibilityLabel("Search commands")
-                        if !query.isEmpty { HeaderIcon(symbol:"xmark",label:"Clear search") { query = "" } }
+                        if !query.isEmpty { HeaderIcon(symbol:"xmark",label:"Clear search") { finishSearch("") } }
                     }
                     HeaderIcon(symbol:"keyboard",label:"Back to keyboard",action:keyboard)
                 }
@@ -2337,8 +2350,9 @@ private struct CommandPalette:View {
         }
     }
 
-    @ViewBuilder private var commands:some View {
-        if matches("One-handed keyboard") {
+    @ViewBuilder private func command(_ item:ToolSearch.Item) -> some View {
+        switch item {
+        case .layout:
             HStack {
                 ForEach([-1,0,1],id:\.self) { side in
                     Button {
@@ -2359,17 +2373,15 @@ private struct CommandPalette:View {
                         .accessibilityAddTraits(hand == side ? .isSelected : [])
                 }
             }
-        }
-        if let keys = settings.customKeys, !keys.isEmpty {
+        case .keys(let keys):
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack {
-                    ForEach(keys.filter(matches),id:\.self) { value in
+                    ForEach(keys,id:\.self) { value in
                         Button(value) { insert(value) }.frame(minWidth:44,minHeight:44)
                     }
                 }
             }
-        }
-        if matches("Smart Paste") {
+        case .paste:
             if fullAccess {
                 HStack {
                     PasteButton(payloadType:String.self) { values in
@@ -2384,22 +2396,44 @@ private struct CommandPalette:View {
             } else {
                 Text("Smart Paste needs Full Access.").font(.footnote).foregroundStyle(.secondary)
             }
-        }
-        if matches("Writing actions") {
+        case .writing:
             row("Writing actions","textformat") { write(nil) }
-        }
-        let target = settings.translateTo ?? "English"
-        ForEach(WritingChoice.matches(query,target:target,custom:settings.writingCommands ?? []),id:\.self) { choice in
-            row(choice.title(target:target),choice.icon) { write(choice) }
-        }
-        ForEach(["Quick Fix","GIFs"].filter(matches),id:\.self) { name in
-            if (name != "Quick Fix" || canReview) && (name != "GIFs" || canGIF) {
-                row(name,name == "GIFs" ? "photo" : "textformat") { action(name) }
-            }
-        }
-        ForEach(settings.snippets.filter(matches),id:\.self) { text in
+        case .preview(let choice):
+            row(choice.title(target:settings.translateTo ?? "English"),choice.icon,
+                detail:choice.detail(from:settings.translateFrom)) { write(choice) }
+        case .review:
+            row("Quick Fix","textformat") { action("Quick Fix") }
+        case .gifs:
+            row("GIFs","photo") { action("GIFs") }
+        case .snippet(let text):
             row(text,"text.badge.plus") { insert(text) }.privacySensitive()
         }
+    }
+
+    @ViewBuilder private var commands:some View {
+        let matches = ToolSearch(query,target:settings.translateTo ?? "English",
+                                 custom:settings.writingCommands ?? [],keys:settings.customKeys ?? [],
+                                 snippets:settings.snippets,canReview:canReview,canGIF:canGIF)
+        ForEach(matches.items,id:\.self) { item in command(item) }
+        if !query.isEmpty && !matches.items.isEmpty {
+            Button { showingLinks.toggle() } label: {
+                HStack {
+                    Image(systemName:"globe").frame(width:26)
+                    Text(fullAccess ? "Links and lookups" : "Search links")
+                    Spacer()
+                    Image(systemName:showingLinks ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                }.font(.subheadline).foregroundStyle(.secondary)
+                    .frame(minHeight:44).contentShape(Rectangle())
+            }
+            .accessibilityValue(showingLinks ? "Expanded" : "Collapsed")
+            if showingLinks { links }
+        } else {
+            links
+        }
+    }
+
+    @ViewBuilder private var links:some View {
         ForEach(settings.quicklinks ?? [],id:\.self) { template in
             if !template.contains("{query}") || !query.isEmpty,
                let url = ToolLink.make(template,query:query) {

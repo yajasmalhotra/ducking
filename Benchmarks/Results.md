@@ -1,5 +1,18 @@
 # Ducking keyboard benchmarks
 
+## Build 150 · Tool search
+
+The [local matcher fixture](Human/README.md#local-tool-search) compares two implementations of the new ranking rules. Build 149 used different matching rules and had no live shortcut. Both versions here used the same synthetic commands, keys, snippets and queries. A split every label into words. B first rejected labels missing a search term, so most long snippets never needed splitting.
+
+| macOS matcher | A median | B median | B p95 |
+|---|---:|---:|---:|
+| Live writing shortcut | 112.5 µs | 32.9 µs | 63.7 µs |
+| Submitted search | 1,403.5 µs | 356.9 µs | 523.3 µs |
+
+Values average the corresponding percentiles of two optimized runs per version, in order A B B A. Each run produced the same aggregate match counts. The regression suite checks individual results, including exact names, ambiguous actions, custom instructions, saved snippets, shortcut keys and excluded tools. The fixture excludes UI rendering and does not predict end-to-end iPhone latency.
+
+The simulator extension executable grew from 5,993,056 bytes in build 149 to 6,107,584 bytes (+1.9%). The unsigned iPhone and simulator Release builds passed. The installed extension passed the writing search, height after Maps link insertion, one-handed layout and GIF setup tests. AI provider requests were tested with mocks.
+
 ## Build 149 · First keyboard layout
 
 Compared with [94da8d3](https://github.com/yajasmalhotra/ducking/commit/94da8d3) on a 440 × 956 point iOS 27.3 simulator. The alternate panels for numbers, tools and emoji now sit behind separate SwiftUI view boundaries. The simulator keyboard executable shrank from 6,265,344 to 5,993,056 bytes (4.3%). Memory use was not measured in this comparison.

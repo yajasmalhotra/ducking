@@ -158,16 +158,42 @@ private struct GIFPreview:View {
 struct PanelQuery:View {
     @State var text:String
     let settings:Preferences
-    var toolSearch = false
+    var previewWriting:((String,WritingChoice)->Void)? = nil
     var agentHost:String? = nil
     var agentPicker:AnyView? = nil
     let cancel:()->Void
     let submit:(String)->Void
     @StateObject private var input = Typing(url:nil,defaults:nil)
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    // Limit live matching to writing commands. Snippets, keys and links
+    // stay out of the field while typing and are searched on submission.
+    @ViewBuilder private var writingShortcut:some View {
+        if let previewWriting, !textSize.isAccessibilitySize, text.count >= 3 {
+            let target = settings.translateTo ?? "English"
+            if let choice = ToolSearch(text,target:target,custom:settings.writingCommands ?? []).suggested {
+                let title = choice.title(target:target)
+                Button { previewWriting(text,choice) } label: {
+                    ViewThatFits(in:.horizontal) {
+                        Label(title,systemImage:choice.icon).fixedSize()
+                        Text(title).fixedSize()
+                        Image(systemName:choice.icon)
+                    }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                    .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                }
+                .frame(maxWidth:154,alignment:.trailing)
+                .accessibilityLabel("Preview "+title)
+                .accessibilityHint("Open the writing action without sending text")
+            }
+        }
+    }
+
     var body:some View {
         let query = $text
         let send = submit
         let asking = agentHost != nil
+        let toolSearch = previewWriting != nil
         let limit = asking ? AgentConnection.maxQuestion : 50
         let header = HStack {
             Button(action:cancel) {
@@ -182,6 +208,7 @@ struct PanelQuery:View {
                     .lineLimit(1).truncationMode(.head)
                     .foregroundStyle(text.isEmpty ? .secondary : .primary)
             }.frame(maxWidth:.infinity,alignment:.leading)
+            writingShortcut
             agentPicker
             Button { text = ""; input.refresh() } label: {
                 Image(systemName:"xmark.circle.fill").frame(width:44,height:44).contentShape(Rectangle())

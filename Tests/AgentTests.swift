@@ -116,7 +116,10 @@ private final class Stub:URLProtocol {
 
     static func main() async throws {
         func search(_ value:String) -> [WritingChoice] {
-            WritingChoice.matches(value,target:"Spanish",custom:["Make a Slack update","Replies"])
+            ToolSearch(value,target:"Spanish",custom:["Make a Slack update","Replies"]).items.compactMap {
+                if case .preview(let choice) = $0 { return choice }
+                return nil
+            }
         }
         precondition(search("").isEmpty && search("   ").isEmpty)
         precondition(search("translate").contains(.builtIn(.english)))
@@ -126,6 +129,35 @@ private final class Stub:URLProtocol {
         precondition(search("slack update") == [.custom("Make a Slack update")])
         precondition(search("voice") == [.builtIn(.cleanup)])
         precondition(search("unknown command").isEmpty)
+        func tools(_ query:String, custom:[String] = []) -> ToolSearch {
+            ToolSearch(query,target:"Spanish",custom:custom,keys:["Tickets","Tick","Tickets sold"],
+                       snippets:["Regards, Alex","Alex"],canReview:true,canGIF:true)
+        }
+        precondition(tools("").items == [.layout,.keys(["Tickets","Tick","Tickets sold"]),.paste,
+                                         .writing,.review,.gifs,.snippet("Regards, Alex"),.snippet("Alex")])
+        precondition(tools("  ").suggested == nil && tools("re").suggested == nil)
+        precondition(tools("  RePLy  ").suggested == .builtIn(.reply))
+        precondition(tools("translate").suggested == .builtIn(.english))
+        precondition(tools("spanish translation").suggested == .builtIn(.english))
+        let translate = WritingChoice.builtIn(.english)
+        precondition(translate.detail(from:nil) == translate.detail(from:"Detect"))
+        precondition(translate.detail(from:"French").contains("French"))
+        precondition(WritingChoice.custom("Replies").detail(from:nil) != WritingChoice.builtIn(.reply).detail(from:nil))
+        precondition(tools("tone").suggested == nil && tools("tone").items.count == 2)
+        precondition(tools("replies",custom:["Replies"]).suggested == nil)
+        precondition(tools("reply",custom:["reply"]).items.first == .preview(.custom("reply")))
+        precondition(tools("reply",custom:["reply"]).suggested == nil)
+        precondition(tools("endly").suggested == nil)
+        precondition(tools("fix spelling").suggested == .builtIn(.fix))
+        precondition(tools("tick").items == [.keys(["Tick","Tickets","Tickets sold"])])
+        precondition(tools("alex").items == [.snippet("Alex"),.snippet("Regards, Alex")])
+        precondition(tools("left hand").items == [.layout] && tools("width").items == [.layout])
+        precondition(tools("clipboard").items == [.paste])
+        precondition(tools("giphy").items == [.gifs])
+        precondition(ToolSearch("giphy",target:"Spanish",custom:[]).items.isEmpty)
+        precondition(ToolSearch("quick fix",target:"Spanish",custom:[]).items.isEmpty)
+        precondition(tools("paris").items.isEmpty && tools("25 usd to eur").items.isEmpty)
+        print("Local command ranking and writing preview checks passed")
         let fields = SmartPaste.fields("Booking ID: ABC1234 on January 14, 2027. Tracking number 1Z1234567890123456")
         precondition(fields.contains("ABC1234") && fields.contains("1Z1234567890123456") && fields.count >= 3)
         precondition(SmartPaste.fields("Your verification code is 123456").isEmpty)
