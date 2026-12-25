@@ -213,6 +213,8 @@ private struct CodeBoxes:View {
 
     private func value(_ index:Int) -> Binding<String> {
         Binding(get:{ boxes[index] },set:{ input in
+            // UIKit can write the unchanged value back when focus moves.
+            guard input != boxes[index] else { return }
             if index == 0 && input.count == boxes.count && boxes.allSatisfy({ $0.isEmpty }) {
                 boxes = input.map { String($0) }
                 focused = boxes.count - 1

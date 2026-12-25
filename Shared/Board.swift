@@ -261,9 +261,9 @@ private struct VerificationBar:View {
     let allowLetters:Bool
     let showLetters:(()->Void)?
     let submit:(()->String?)->Void
-    @State private var code:VerificationCode.Preview?
+    @State private var code:VerificationCode?
     @State private var pasteError:LocalizedStringKey?
-    private var compatible:VerificationCode.Preview? {
+    private var compatible:VerificationCode? {
         guard let code, allowLetters || !code.requiresLetters else { return nil }
         return code
     }
@@ -296,11 +296,11 @@ private struct VerificationBar:View {
             } else if needsABC, let code, let showLetters {
                 // Switching pages is never permission to insert the offer.
                 Button {
-                    let latest = CodeHandoff.preview()
+                    let latest = CodeHandoff.keyboardOffer()
                     self.code = latest
                     if latest?.id == code.id { showLetters() }
                 } label: {
-                    label(Text("Show code on ABC"),for:code)
+                    label(Text("Show code on ABC"),for:code.preview)
                         .padding(.trailing,paste ? 0 : 44)
                         .contentShape(Rectangle())
                 }
@@ -310,15 +310,16 @@ private struct VerificationBar:View {
             } else if let code = compatible {
                 Button {
                     submit { CodeHandoff.redeem(code.id,allowLetters:allowLetters) }
-                    self.code = CodeHandoff.preview()
+                    self.code = CodeHandoff.keyboardOffer()
                 } label: {
-                    label(Text("Code \(code.masked)"),for:code)
+                    label(Text(verbatim:code.value),for:code.preview)
+                        .privacySensitive()
                 }
-                .accessibilityLabel("Insert code ending in \(code.ending)")
+                .accessibilityLabel("Insert code ending in \(code.preview.ending)")
                 .id(code.id)
                 Button {
                     CodeHandoff.discard(code.id)
-                    self.code = CodeHandoff.preview()
+                    self.code = CodeHandoff.keyboardOffer()
                 } label: {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Discard code")
@@ -349,17 +350,18 @@ private struct VerificationBar:View {
         .frame(height:44)
         .task {
             let changes = CodeHandoff.changes()
-            code = CodeHandoff.preview()
+            code = CodeHandoff.keyboardOffer()
             for await _ in changes {
                 guard !Task.isCancelled else { return }
-                code = CodeHandoff.preview()
+                code = CodeHandoff.keyboardOffer()
             }
         }
         .task(id:code?.id) {
-            guard let code else { return }
-            await code.waitForExpiry()
-            if !Task.isCancelled { self.code = CodeHandoff.preview() }
+            guard let preview = code?.preview else { return }
+            await preview.waitForExpiry()
+            if !Task.isCancelled { code = CodeHandoff.keyboardOffer() }
         }
+        .onDisappear { code = nil }
     }
 }
 #endif
@@ -500,6 +502,8 @@ struct HelloStroke:View {
 // Separate from the editor and gesture recognizers. No demonstration
 // samples reach the swipe decoder, haptics, learning or the host field.
 @MainActor @Observable final class PracticePlayback {
+    let field:PracticeField
+    init(field:PracticeField) { self.field = field }
     var id:UUID?
     func cancel() { if id != nil { id = nil } }
 }
@@ -887,6 +891,8 @@ struct Board: View {
         #if os(iOS)
         .overlay {
             ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating ? typing.preferences.keyImpact : nil,
+                           swipeImpact:systemBackdrop && !calibrating && !showingSymbols && !typing.field.literal &&
+                               !typing.protectedInput && choices.isEmpty && !trackpad ? typing.preferences.swipeImpact : nil,
                            origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
                            highlightMargins:systemBackdrop && marginGuideVisible,
                            ink:calibrating || showingSymbols || typing.field.literal || !choices.isEmpty ||
@@ -967,12 +973,12 @@ struct Board: View {
                 try? await Task.sleep(for:.milliseconds(320))
                 guard !Task.isCancelled else { return }
                 trackpad = true
-                selectionFeedback()
+                if typing.preferences.cursorImpact != nil { selectionFeedback() }
             }
         }
         if !trackpad { anchor = translation; return }
         let steps = Editing.cursorSteps(translation-anchor)
-        if steps != offset { typing.moveCursor(steps-offset); offset = steps }
+        if steps != offset { typing.moveCursor(steps-offset,trackpad:true); offset = steps }
     }
     private func spaceEnded(_ cancelled:Bool,_ timestamp:Double) {
         if !cancelled && !trackpad && spaceDown { typing.tap(" ",now:timestamp) }
@@ -1463,7 +1469,25 @@ struct Board: View {
                         if typing.protectedInput {
                             autoFillBar
                         } else {
+                            #if os(iOS)
+                            if let practicePlayback {
+                                // The sample has no access to VerificationBar,
+                                // pending handoffs, Paste or the document.
+                                autoFillSwitch?(true).frame(width:44,height:44)
+                                Button {
+                                    practicePlayback.field.replay()
+                                } label: {
+                                    Text(verbatim:PracticeField.example.value)
+                                        .monospacedDigit()
+                                        .frame(maxWidth:.infinity,minHeight:44)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("Fill sample code ending in 59")
+                                .accessibilityIdentifier("ducking.sampleKey")
+                            } else { Spacer() }
+                            #else
                             Spacer()
+                            #endif
                         }
                         Button { typing.tap("\n") } label: {
                             Image(systemName:typing.returnAction.symbol).font(.system(size:21))
@@ -1623,6 +1647,7 @@ private struct SpaceContact: UIViewRepresentable {
 private struct ContactSurface: UIViewRepresentable {
     let isCalibration: Bool
     let calibrationFeedback: CGFloat?
+    let swipeImpact:CGFloat?
     let origin: CGPoint
     let grid: TapGrid
     let register: (UIView) -> Void
@@ -1645,6 +1670,7 @@ private struct ContactSurface: UIViewRepresentable {
         v.configureTrail(ink,width:width,reduce:reduceMotion)
         v.isCalibration = isCalibration
         v.calibrationFeedback = calibrationFeedback
+        v.swipeImpact = swipeImpact
         v.show = show
         v.commit = commit
         register(v)
@@ -1781,6 +1807,8 @@ private struct ContactSurface: UIViewRepresentable {
         }
         var isCalibration = false
         var calibrationFeedback: CGFloat?
+        var swipeImpact:CGFloat?
+        private var ticks:SwipeTicks?
         private lazy var generator = UIImpactFeedbackGenerator(style:.light,view:self)
         var show: (([CGPoint]) -> Void)?
         var commit: (([CGPoint],Double,Double,Bool,SwipeMotion) -> Void)?
@@ -1792,6 +1820,7 @@ private struct ContactSurface: UIViewRepresentable {
         private var motion = SwipeMotion()
         func finish(at end:Double, rollover:Bool = false) {
             guard active != nil else { return }
+            ticks = nil
             endTrace()
             let samples = path
             path.removeAll()
@@ -1828,6 +1857,9 @@ private struct ContactSurface: UIViewRepresentable {
                 active = touch
                 began = touch.timestamp
                 canDraw = letter
+                if swipeImpact != nil, letter, !overlapped, case .key(let key) = hit {
+                    ticks = SwipeTicks(start:Point(p.x/grid.width,p.y/grid.height),key:key,time:began)
+                }
                 line.removeAnimation(forKey:"lift")
                 line.path = nil
                 path = [p]
@@ -1851,6 +1883,11 @@ private struct ContactSurface: UIViewRepresentable {
                 path.append(point)
             }
             drawTrace()
+            if let swipeImpact, let grid, path.count > 3, let end = path.last,
+               ticks?.crossed(Point(end.x/grid.width,end.y/grid.height),at:t.timestamp,grid:grid) == true {
+                generator.impactOccurred(intensity:swipeImpact,at:t.location(in:self))
+                generator.prepare()
+            }
             show?(path)
         }
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1861,6 +1898,7 @@ private struct ContactSurface: UIViewRepresentable {
         }
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
             for touch in touches where roll.lift(ObjectIdentifier(touch)) {
+                ticks = nil
                 endTrace()
                 path = []
                 motion = SwipeMotion()

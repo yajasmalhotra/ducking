@@ -2365,6 +2365,15 @@ do {
     boxes.typedOne(in:secondBox,now:8)
     boxes.entered(thirdBox,now:8.08)
     expect(boxes.isContinuation,"slow typing with automatic advance")
+    boxes.updated(hasText:true,now:8.15)
+    boxes.deleting()
+    boxes.updated(hasText:false,now:8.24)
+    expect(boxes.isContinuation,"editing the last digit is not a whole-code reset")
+    boxes.entered(UUID(),hasText:true,now:8.7)
+    boxes.updated(hasText:true,now:8.72)
+    boxes.updated(hasText:false,now:8.85)
+    expect(boxes.isContinuation,"returning to an earlier digit keeps the offer hidden")
+    boxes.entered(thirdBox,hasText:true,now:8.9)
     boxes.typedOne(in:thirdBox,now:9)
     boxes.entered(firstBox,now:9.02)
     expect(!boxes.isContinuation,"reset on immediate return to first box")
@@ -2376,12 +2385,21 @@ do {
     boxes.entered(UUID(),now:12.08)
     expect(!boxes.isContinuation,"one manual key only accounts for one focus advance")
     boxes.typedOne(in:firstBox,now:13)
+    boxes.updated(hasText:true,now:13.04)
     boxes.updated(hasText:false,now:13.12)
     boxes.updated(hasText:false,now:14)
     expect(boxes.isContinuation,"WebKit can advance to an empty box in the same document")
     boxes.updated(hasText:true,now:15)
     boxes.updated(hasText:false,now:15.01)
     expect(!boxes.isContinuation,"actual text followed by a clear is not a new box")
+    boxes.typedOne(in:firstBox,now:16)
+    boxes.deleting()
+    boxes.updated(hasText:false,now:16.08)
+    expect(!boxes.isContinuation,"immediate manual Delete restores a single field")
+    boxes.typedOne(in:firstBox,now:17)
+    expect(boxes.isContinuation,"manual entry immediately suppresses the whole code")
+    boxes.updated(hasText:false,now:18)
+    expect(!boxes.isContinuation,"late clear without a text callback restores the original offer")
 
     let editor = Typing(url:nil,defaults:nil)
     var output = ""
@@ -4151,7 +4169,7 @@ do {
     editor.insert = { contents += $0 }
     editor.erase = { if !contents.isEmpty { contents.removeLast() } }
     editor.deleteFeedback = { pulses += 1 }
-    editor.inputClick = { clicks += 1 }
+    editor.playClick = { clicks += 1 }
     editor.refresh()
     editor.beginDelete()
     expect(contents == original.dropLast() && pulses == 0,"immediate Delete with no duplicate touch pulse")
@@ -4665,7 +4683,54 @@ do {
     restored.haptics = true
     expect(restored.keyImpact == 0.35,"remember key strength across mute and relaunch")
 }
+do {
+    let keys = TapGrid(width:40,height:54)
+    var ticks = SwipeTicks(start:Point(1.5,0.5),key:"w",time:0)
+    expect(!ticks.crossed(Point(2.05,0.5),at:0.1,grid:keys),"ignore a tap drifting across an edge")
+    expect(ticks.crossed(Point(2.5,0.5),at:0.12,grid:keys),"new letter on a swipe")
+    expect(!ticks.crossed(Point(1.65,0.5),at:0.13,grid:keys),"no catch-up vibration")
+    expect(!ticks.crossed(Point(2.51,0.5),at:0.18,grid:keys),"one tick per crossing")
+    expect(!ticks.crossed(Point(0.5,2.5),at:0.22,grid:keys),"no swipe ticks over controls")
+    expect(ticks.crossed(Point(1.5,0.5),at:0.23,grid:keys),"deliberate direction change")
+    var prefs = Preferences()
+    prefs.hapticStrength = 80
+    prefs.trailColor = .hidden
+    expect(prefs.swipeImpact == 0.12 && prefs.cursorImpact == 0.4,"gentle swipe and cursor impact with hidden trail")
+    let typing = Typing(url:nil,defaults:nil)
+    var clicks = 0, impacts:[CGFloat] = [], movements:[Int] = []
+    typing.playClick = { clicks += 1 }
+    typing.cursorFeedback = { impacts.append($0) }
+    typing.context = { "a👨‍👩‍👧‍👦b" }
+    typing.afterCursor = { "cd" }
+    typing.move = { movements.append($0) }
+    typing.apply(prefs)
+    typing.moveCursor(-4,trackpad:true)
+    expect(impacts == [0.4,0.4,0.4] && movements == [-4],"three characters, one coalesced movement")
+    typing.moveCursor(3,trackpad:true)
+    typing.moveCursor(0,trackpad:true)
+    typing.moveCursor(-1)
+    expect(impacts.count == 5 && clicks == 0,"right edge clamps ticks and no duplicate feedback for cursor tools")
+    prefs.cursorHaptics = false
+    prefs.keyboardSounds = false
+    typing.apply(prefs)
+    typing.moveCursor(-2,trackpad:true)
+    typing.tap("a")
+    typing.beginDelete()
+    typing.endDelete()
+    expect(impacts.count == 5 && clicks == 0 && prefs.swipeImpact != nil,"independent sounds and cursor mute")
+    prefs.swipeHaptics = false
+    let saved = try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(prefs))
+    expect(!saved.keyboardSounds && saved.swipeImpact == nil && saved.cursorImpact == nil && saved.keyImpact == 0.8,"persist feedback switches independently")
+    prefs.cursorHaptics = true
+    prefs.swipeHaptics = true
+    prefs.swipeSensitivity = .off
+    expect(prefs.swipeImpact == nil && prefs.cursorImpact != nil,"disable swipe ticks with swipe typing")
+    prefs.swipeSensitivity = .balanced
+    prefs.haptics = false
+    expect(prefs.cursorImpact == nil && prefs.swipeImpact == nil,"master haptic mute")
+}
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
+expect(legacy.keyboardSounds && legacy.swipeHaptics && legacy.cursorHaptics && legacy.swipeImpact == nil,"migrate feedback without overriding mute")
 expect(legacy.learnFromTyping && legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
 expect(legacy.tapAreas == TapAreas() && legacy.tapAreas.adaptiveKeys,"older settings get full margin coverage")
 expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 575 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")

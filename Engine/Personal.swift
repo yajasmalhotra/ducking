@@ -152,6 +152,29 @@ struct Preferences: Codable {
         set { impactPercent = min(100,max(5,newValue)) }
     }
     var keyImpact: CGFloat? { haptics ? CGFloat(hapticStrength)/100 : nil }
+    private var clicksEnabled:Bool?
+    private var swipeTicksEnabled:Bool?
+    private var cursorTicksEnabled:Bool?
+    var keyboardSounds:Bool {
+        get { clicksEnabled ?? true }
+        set { clicksEnabled = newValue }
+    }
+    var swipeHaptics:Bool {
+        get { swipeTicksEnabled ?? true }
+        set { swipeTicksEnabled = newValue }
+    }
+    var cursorHaptics:Bool {
+        get { cursorTicksEnabled ?? true }
+        set { cursorTicksEnabled = newValue }
+    }
+    var swipeImpact:CGFloat? {
+        guard swipeHaptics, swipeSensitivity != .off, let keyImpact else { return nil }
+        return keyImpact * 0.15
+    }
+    var cursorImpact:CGFloat? {
+        guard cursorHaptics, let keyImpact else { return nil }
+        return keyImpact * 0.5
+    }
     var previews = true
     var doubleSpace = true
     var calibration: TouchProfile?
@@ -469,6 +492,30 @@ struct TapAreas: Codable, Equatable {
     var adaptiveKeys: Bool {
         get { adaptive ?? true }
         set { adaptive = newValue ? nil : false }
+    }
+}
+
+// One quiet tick per distinct key crossed, with enough travel to avoid
+// buzzing on a boundary. Never play back a backlog of coalesced samples.
+struct SwipeTicks {
+    private var point:Point
+    private var key:Character
+    private var time:TimeInterval
+
+    init(start:Point, key:Character, time:TimeInterval) {
+        point = start
+        self.key = key
+        self.time = time
+    }
+
+    mutating func crossed(_ next:Point, at now:TimeInterval, grid:TapGrid) -> Bool {
+        guard now-time >= 0.045, next.distance(point) >= 0.72,
+              (0..<10).contains(next.x), (0..<3).contains(next.y),
+              case .key(let letter) = grid.resolve(next), letter.isLetter, letter != key else { return false }
+        point = next
+        key = letter
+        time = now
+        return true
     }
 }
 

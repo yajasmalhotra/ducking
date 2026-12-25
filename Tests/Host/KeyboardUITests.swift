@@ -1170,6 +1170,82 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout:5))
     }
 
+    @MainActor func testTypeSampleCode() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        try showCodeGuide(app)
+        let boxes = app.textFields["ducking.sampleBoxes"]
+        let demo = app.buttons["ducking.codeDemo"]
+        guard boxes.waitForExistence(timeout:5) else { return XCTFail("No sample field") }
+        boxes.tap()
+        guard app.buttons["ducking.sampleKey"].waitForExistence(timeout:5) else { return XCTFail("Start with Ducking") }
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        tap(74,684) // A wrong first digit must not remain in the editor.
+        let hint = app.staticTexts["ducking.codeHint"]
+        XCTAssertTrue(hint.wait(for:\.label,toEqual:"Use only the sample digits 031 459.",timeout:3))
+        captureScreen("SampleRetry")
+        tap(220,852)
+        tap(366,684)
+        expectText(boxes,"03")
+        tap(366,852)
+        expectText(boxes,"0")
+        captureScreen("SampleBackspace")
+        tap(366,684)
+        tap(74,684)
+        tap(74,740)
+        tap(220,740)
+        tap(366,797)
+        XCTAssertTrue(demo.wait(for:\.label,toEqual:"Sample filled. Try again",timeout:4))
+        captureScreen("SampleTyped")
+    }
+
+    @MainActor func testPracticeCodeOnKeyboard() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        app.launch()
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        try showCodeGuide(app)
+        let boxes = app.descendants(matching:.any)["ducking.sampleBoxes"].firstMatch
+        let key = app.buttons["ducking.sampleKey"].firstMatch
+        let demo = app.buttons["ducking.codeDemo"].firstMatch
+        let live = app.buttons["Insert code ending in 76"]
+        guard boxes.waitForExistence(timeout:5) else { return XCTFail("No sample boxes") }
+        try await actions["OfferCodeIntent"].makeIntent(code:"004-276").run()
+        boxes.tap()
+        guard key.waitForExistence(timeout:6) else {
+            captureScreen("SampleMissing")
+            return XCTFail("No practice offer on Ducking")
+        }
+        captureScreen("SampleKeyboard")
+        XCTAssertTrue(key.isHittable)
+        XCTAssertFalse(live.exists || app.buttons["Paste verification code"].exists)
+        XCTAssertTrue(app.buttons["Switch for AutoFill"].isHittable)
+        key.tap()
+        XCTAssertTrue(demo.wait(for:\.label,toEqual:"Sample filled. Try again",timeout:4))
+        XCTAssertTrue(key.waitForNonExistence(timeout:4))
+        captureScreen("FilledFromKeyboard")
+        demo.tap()
+        boxes.tap()
+        XCTAssertTrue(key.waitForExistence(timeout:5))
+        XCTAssertFalse(live.exists)
+        demo.tap()
+        XCTAssertTrue(key.waitForNonExistence(timeout:4))
+        XCTAssertEqual(demo.label,"Fill sample code ending in 59")
+        let (host,_,_) = try typingFixture("code")
+        guard host.buttons["Insert code ending in 76"].waitForExistence(timeout:5) else { return XCTFail("Sample consumed a live offer") }
+        host.buttons["Insert code ending in 76"].tap()
+        expectText(host.textFields["sample"],"004276")
+    }
+
     @MainActor func testSelectedCodeGuide() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let bundle = "com.yajasmalhotra.ducking"
@@ -1389,6 +1465,42 @@ final class KeyboardUITests: XCTestCase {
             XCTAssertEqual(app.textFields["box-\(index)"].value as? String,String(digit))
         }
         XCTAssertFalse(offer.exists)
+    }
+
+    @MainActor func testEditCodeBoxes() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("markedBoxes")
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let switcher = app.buttons["Switch for AutoFill"]
+        let offer = app.buttons["Insert code ending in 36"]
+        XCTAssertTrue(switcher.waitForExistence(timeout:5))
+        try await actions["OfferCodeIntent"].makeIntent(code:"001836").run()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("No first box offer") }
+        for x in [74.0,220,366,74,220,366] { tap(x,684) }
+        let last = app.textFields["box-5"]
+        XCTAssertEqual(last.value as? String,"3")
+        tap(366,852)
+        XCTAssertTrue((last.value as? String ?? "").isEmpty)
+        captureScreen("EditLast")
+        XCTAssertFalse(offer.exists)
+        XCTAssertTrue(switcher.isHittable)
+        tap(74,684)
+        XCTAssertEqual(last.value as? String,"1")
+        let middle = app.textFields["box-2"]
+        middle.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.5)).tap()
+        captureScreen("BeforeEdit")
+        tap(366,852)
+        XCTAssertTrue((middle.value as? String ?? "").isEmpty)
+        XCTAssertEqual(last.value as? String,"1")
+        captureScreen("EditMiddle")
+        XCTAssertFalse(offer.exists)
+        XCTAssertTrue(switcher.isHittable)
+        app.buttons["Clear boxes"].tap()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("Lost offer after starting over") }
+        offer.tap()
+        for (index,digit) in "001836".enumerated() {
+            XCTAssertEqual(app.textFields["box-\(index)"].value as? String,String(digit))
+        }
     }
 
     @MainActor func testManualCodeBoxes() async throws {
@@ -3005,6 +3117,62 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(picker.waitForNonExistence(timeout:5))
         XCTAssertTrue(names.wait(for:\.isHittable,toEqual:true,timeout:4))
         #endif
+    }
+
+    @MainActor func testFeedbackControls() throws {
+        let app = try launchPractice()
+        guard app.buttons["ducking.showSwipe"].waitForExistence(timeout:8) else { return XCTFail("Start with Ducking") }
+        app.buttons["Dismiss keyboard"].tap()
+        let open = app.buttons["Personalize keyboard"]
+        open.tap()
+        let sound = app.switches["Keyboard sounds"].firstMatch
+        let master = app.switches["Haptic feedback"].firstMatch
+        let swipe = app.switches["Faint swipe haptics"].firstMatch
+        let cursor = app.switches["Cursor haptics"].firstMatch
+        let done = app.navigationBars["Personalize"].buttons["Done"]
+        guard cursor.waitForExistence(timeout:5) else { return XCTFail("Enable haptics on the disposable fixture") }
+        captureScreen("FeedbackSettings")
+        func toggle(_ control:XCUIElement) {
+            control.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:0.5)).tap()
+        }
+        for item in [sound,swipe,cursor] {
+            XCTAssertEqual(item.value as? String,"1")
+            toggle(item)
+            XCTAssertEqual(item.value as? String,"0")
+        }
+        XCTAssertEqual(master.value as? String,"1")
+        toggle(master)
+        XCTAssertTrue(swipe.waitForNonExistence(timeout:3))
+        XCTAssertFalse(cursor.exists)
+        XCTAssertTrue(sound.isHittable)
+        toggle(master)
+        done.tap()
+        open.tap()
+        XCTAssertTrue(cursor.waitForExistence(timeout:4))
+        for item in [sound,swipe,cursor] {
+            XCTAssertEqual(item.value as? String,"0")
+            toggle(item)
+            XCTAssertEqual(item.value as? String,"1")
+        }
+        done.tap()
+    }
+
+    @MainActor func testSpaceCursorDrag() throws {
+        let (app,enter,_) = try typingFixture("lower")
+        let field = app.textFields["sample"]
+        enter("abcdef")
+        expectText(field,"abcdef")
+        func move(_ x:Double, _ target:Double) {
+            let start = app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:852.0/956))
+            let end = app.coordinate(withNormalizedOffset:CGVector(dx:target/440,dy:852.0/956))
+            start.press(forDuration:0.52,thenDragTo:end,withVelocity:XCUIGestureVelocity(rawValue:72),thenHoldForDuration:0.2)
+        }
+        move(228,203)
+        enter("x")
+        expectText(field,"abcxdef")
+        move(203,220)
+        enter("y")
+        expectText(field,"abcxdeyf")
     }
 
     func testColors() throws {

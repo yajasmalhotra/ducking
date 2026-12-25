@@ -909,54 +909,151 @@ private struct AutoFillGuide:View {
     }
 }
 
-// The example is deliberately independent of the pasteboard, text fields,
-// intent and handoff store. Trying it cannot consume a pending offer.
+// Reject an incorrect edit before UIKit can keep it behind the boxes.
+private struct SampleCodeField:UIViewRepresentable {
+    let field:PracticeField
+    @Binding var count:Int
+    @Binding var active:Bool
+    @Binding var mismatch:Bool
+
+    final class Coordinator:NSObject, UITextFieldDelegate {
+        let owner:SampleCodeField
+        init(_ owner:SampleCodeField) { self.owner = owner }
+        func textFieldDidBeginEditing(_ textField:UITextField) { owner.active = true }
+        func textFieldDidEndEditing(_ textField:UITextField) { owner.active = false }
+        func textFieldShouldReturn(_ textField:UITextField) -> Bool {
+            textField.resignFirstResponder()
+            return false
+        }
+        func textField(_ textField:UITextField, shouldChangeCharactersInRanges ranges:[NSValue],
+                       replacementString string:String) -> Bool {
+            let sample = PracticeField.example.value
+            let previous = textField.text ?? ""
+            guard ranges.count == 1, string.utf8.count <= sample.utf8.count,
+                  let range = Range(ranges[0].rangeValue,in:previous) else { return false }
+            let next = previous.replacingCharacters(in:range,with:string)
+            owner.mismatch = !sample.hasPrefix(next)
+            guard !owner.mismatch else { return false }
+            owner.count = next.count
+            if next == sample { owner.active = false }
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context:Context) -> UITextField {
+        let view = UITextField()
+        view.delegate = context.coordinator
+        view.textContentType = UITextContentType(rawValue:field.identifier)
+        view.keyboardType = .numberPad
+        view.autocorrectionType = .no
+        view.textColor = .clear
+        view.tintColor = .clear
+        view.accessibilityLabel = "Practice with sample code 031 459"
+        view.accessibilityIdentifier = "ducking.sampleBoxes"
+        return view
+    }
+    func updateUIView(_ view:UITextField,context:Context) {
+        let sample = PracticeField.example.value
+        let prefix = String(sample.prefix(count))
+        if view.text != prefix { view.text = prefix }
+        if !active && view.isFirstResponder { view.resignFirstResponder() }
+        view.isEnabled = count < sample.count
+    }
+}
+
+// This exercise accepts only a prefix of the fixed sample. Never mark it
+// as a real code receiver or put its contents in the handoff store.
 private struct CodeSharingGuide:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @State private var editorUnavailable = false
-    @State private var filled = false
-    private let example = VerificationCode("031 459")!
+    @State private var field = PracticeField()
+    @State private var visibility:PracticeField.Observation?
+    @State private var replay:PracticeField.Observation?
+    @State private var selected = false
+    @State private var count = 0
+    @State private var mismatch = false
+    @State private var practicing = false
+    private let example = PracticeField.example
+    private var filled:Bool { count == example.value.count }
+
+    private func finishSample() {
+        practicing = false
+        mismatch = false
+        count = example.value.count
+    }
+
+    private var sampleHint:LocalizedStringKey {
+        if filled { return "Sample filled. Your real codes stay separate." }
+        if !practicing { return "Tap the boxes to practice on your keyboard, or tap the sample above." }
+        if mismatch { return "Use only the sample digits 031 459." }
+        return selected ? "Tap 031459 above Ducking or type the sample." :
+            "Hold the globe to choose Ducking, or type the sample."
+    }
 
     private var sample:some View {
         VStack(spacing:16) {
             Text("Sample code 031 459").font(.headline.monospacedDigit())
                 .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
-            HStack(spacing:6) {
-                ForEach(Array(example.value.enumerated()),id:\.offset) { i,digit in
-                    ZStack {
-                        RoundedRectangle(cornerRadius:10,style:.continuous).fill(.quaternary)
-                        if filled {
-                            Text(String(digit)).font(.title2.monospacedDigit().weight(.medium))
-                                .lineLimit(1).minimumScaleFactor(0.5)
-                                .transition(reduceMotion ? .identity : .scale(scale:0.86).combined(with:.opacity))
+            SampleCodeField(field:field,count:$count,active:$practicing,mismatch:$mismatch)
+            .frame(height:52)
+            .overlay {
+                HStack(spacing:6) {
+                    ForEach(Array(example.value.enumerated()),id:\.offset) { i,digit in
+                        ZStack {
+                            RoundedRectangle(cornerRadius:10,style:.continuous).fill(.quaternary)
+                            if practicing && i == count {
+                                RoundedRectangle(cornerRadius:10,style:.continuous)
+                                    .stroke(Color.accentColor,lineWidth:2)
+                            }
+                            if i < count {
+                                Text(String(digit)).font(.title2.monospacedDigit().weight(.medium))
+                                    .lineLimit(1).minimumScaleFactor(0.5)
+                                    .transition(reduceMotion ? .identity : .scale(scale:0.86).combined(with:.opacity))
+                            }
                         }
+                        .frame(maxWidth:46,maxHeight:48)
+                        .animation(reduceMotion ? nil : .snappy(duration:0.23).delay(filled ? Double(i)*0.032 : 0),value:count)
                     }
-                    .frame(maxWidth:46,minHeight:48)
-                    .animation(reduceMotion ? nil : .snappy(duration:0.23).delay(Double(i)*0.032),value:filled)
                 }
+                .allowsHitTesting(false).accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
             Button {
-                filled.toggle()
+                if practicing { practicing = false; count = 0; mismatch = false }
+                else if filled { count = 0 }
+                else { finishSample() }
             } label: {
-                if filled {
+                if practicing {
+                    Label("Close keyboard",systemImage:"keyboard.chevron.compact.down")
+                } else if filled {
                     Label("Try again",systemImage:"arrow.counterclockwise")
                 } else {
-                    Text("Code \(example.masked)").monospacedDigit()
+                    Text(verbatim:example.value).monospacedDigit()
                 }
             }
             .buttonStyle(.glass).controlSize(.large)
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .accessibilityLabel(filled ? "Sample filled. Try again" : "Fill sample code ending in 59")
+            .accessibilityLabel(practicing ? "Close keyboard" : filled ? "Sample filled. Try again" : "Fill sample code ending in 59")
             .accessibilityIdentifier("ducking.codeDemo")
-            Text(filled ? "Ducking fills the code only when you tap." : "Check the last two characters, then tap the code.")
+            Text(sampleHint)
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).lineLimit(nil)
                 .fixedSize(horizontal:false,vertical:true)
                 .accessibilityIdentifier("ducking.codeHint")
         }
         .frame(maxWidth:.infinity).padding(.vertical,8)
+        .onAppear {
+            visibility = PracticeField.Observation(field) { selected = $0 }
+            replay = PracticeField.Observation(replay:field) {
+                if practicing && selected { finishSample() }
+            }
+        }
+        .onDisappear {
+            visibility = nil
+            replay = nil
+            selected = false
+        }
     }
 
     var body:some View {

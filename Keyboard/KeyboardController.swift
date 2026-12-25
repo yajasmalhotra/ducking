@@ -98,6 +98,10 @@ private final class KeyPressObserver: UIGestureRecognizer {
 
     func pulse() {
         guard let intensity else { return }
+        pulse(intensity)
+    }
+
+    func pulse(_ intensity:CGFloat) {
         if let lastPosition { impact?.impactOccurred(intensity:intensity,at:lastPosition) }
         else { impact?.impactOccurred(intensity:intensity) }
         impact?.prepare()
@@ -166,7 +170,7 @@ final class KeyboardController: UIInputViewController {
             oldValue?.report(visible:false)
             playback?.cancel()
             replayObservation = nil
-            playback = practice == nil ? nil : PracticePlayback()
+            playback = practice.map { PracticePlayback(field:$0) }
             presses.practicePlayback = playback
             host?.rootView.practicePlayback = playback
             if let practice {
@@ -247,9 +251,14 @@ final class KeyboardController: UIInputViewController {
             proxy.insertText(text)
         }
         typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
-        typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
+        typing.erase = { [weak self] in
+            guard let self else { return }
+            if typing.oneTimeCode { codeBoxes.deleting() }
+            textDocumentProxy.deleteBackward()
+        }
         // UIKit checks visibility and the system Keyboard Feedback setting.
-        typing.inputClick = { UIDevice.current.playInputClick() }
+        typing.playClick = { UIDevice.current.playInputClick() }
+        typing.cursorFeedback = { [weak self] strength in self?.presses.pulse(strength) }
         typing.deleteFeedback = { [weak self] in self?.presses.pulse() }
         presses.attach(to:view)
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -397,7 +406,7 @@ final class KeyboardController: UIInputViewController {
             if purpose != .code {
                 codeBoxes = .init()
             } else if documentChanged {
-                codeBoxes.entered(current,now:ProcessInfo.processInfo.systemUptime)
+                codeBoxes.entered(current,hasText:proxy.hasText,now:ProcessInfo.processInfo.systemUptime)
             } else {
                 codeBoxes.updated(hasText:proxy.hasText,now:ProcessInfo.processInfo.systemUptime)
             }

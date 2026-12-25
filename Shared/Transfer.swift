@@ -127,10 +127,10 @@ extension VerificationCode.Preview {
 }
 
 #if !DUCKING_CODE_ACTION
-// Only the containing app's guided Practice field supplies this semantic
-// type. A new UUID isolates each lesson. The notifications carry no
-// payload and are never triggered by a key press or a draft change.
+// The app's practice fields use this semantic type instead of oneTimeCode.
+// A new UUID isolates each lesson. Notifications carry no text.
 struct PracticeField:Equatable {
+    static let example = VerificationCode("031 459")!
     private static let prefix = "com.yajasmalhotra.ducking.practice."
     let identifier:String
 
@@ -147,8 +147,8 @@ struct PracticeField:Equatable {
     }
     func report(visible:Bool) { notify_post(name(visible)) }
 
-    // A user-requested animation, never a text insertion. The extension
-    // listens only while this specific Practice field has focus.
+    // User-requested animation only. The keyboard plays the swipe lesson
+    // and the companion app plays the fixed six-box example.
     func replay() { notify_post(identifier + ".replay") }
 
     final class Observation {
@@ -253,6 +253,9 @@ enum CodeHandoff {
         return code
     }
     static func preview() -> VerificationCode.Preview? { current()?.preview }
+    // Only the live, compatible keyboard bar displays the complete value.
+    // Guide, Share Sheet and expiry tasks keep the shorter preview.
+    static func keyboardOffer() -> VerificationCode? { current() }
     static func discardIfMatching(_ id:UUID, value:String) {
         // Paste is independent of the offer. An equal suffix is insufficient.
         guard let code = current(), code.id == id, code.value == value else { return }

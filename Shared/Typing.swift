@@ -5,34 +5,56 @@ import Combine
 // Recognize the immediate focus hop after a manual key without storing
 // the key, reading a text context or attempting to fill the other boxes.
 struct CodeBoxSequence {
+    private enum Phase { case initial, awaitingUpdate, sameDocument, newField }
     private var first:UUID?
+    private var phase:Phase = .initial
     private var deadline:TimeInterval?
-    private(set) var isContinuation = false
+    var isContinuation:Bool { phase != .initial }
 
     mutating func typedOne(in document:UUID, now:TimeInterval) {
-        if !isContinuation { first = document }
         deadline = now + 0.35
+        // Close the offer immediately. WebKit can switch elements
+        // without sending a second update for the new empty box.
+        if phase == .initial {
+            first = document
+            phase = .awaitingUpdate
+        }
     }
 
-    // WebKit can reuse a document when script advances focus. The first
-    // update is already empty. Seeing actual text instead means a later
-    // empty update is a clear, so the offer should come back.
+    mutating func deleting() {
+        deadline = nil
+        if phase != .newField { self = .init() }
+    }
+
+    // A website may briefly report the first digit before script
+    // advances to an empty box in the same document.
     mutating func updated(hasText:Bool, now:TimeInterval) {
+        guard phase != .newField else { return }
         if hasText {
-            self = .init()
+            phase = .initial
+            if let deadline, now > deadline { self = .init() }
         } else if let deadline, now <= deadline {
-            isContinuation = true
+            phase = .sameDocument
+        } else if phase == .awaitingUpdate {
+            // No automatic hop observed. A late Clear must restore the offer.
+            self = .init()
         }
     }
 
     // Called once per change of document, not on selection notifications.
-    mutating func entered(_ document:UUID, now:TimeInterval) {
+    mutating func entered(_ document:UUID, hasText:Bool = false, now:TimeInterval) {
+        // A box can get a new identifier when the user taps back into it.
+        // After an observed hop, a filled box is still part of the edit.
+        if phase == .newField && hasText && first != document {
+            deadline = nil
+            return
+        }
         guard let deadline, now <= deadline, first != document else {
             self = .init()
             return
         }
+        phase = .newField
         self.deadline = nil
-        isContinuation = true
     }
 }
 
@@ -148,7 +170,9 @@ final class Typing: ObservableObject {
     var insert: (String) -> Void = { _ in }
     var erase: () -> Void = {}
     // One event per key action, never per character sent to the proxy.
-    var inputClick: () -> Void = {}
+    var playClick: () -> Void = {}
+    func inputClick() { if preferences.keyboardSounds { playClick() } }
+    var cursorFeedback: (CGFloat) -> Void = { _ in }
     var deleteFeedback: () -> Void = {}
     private struct DeletePress {
         let firstRemainder: Int
@@ -1174,10 +1198,20 @@ final class Typing: ObservableObject {
         }
         if value == " " { suggestLaterSwipe(swiped:false) }
     }
-    func moveCursor(_ delta:Int) {
+    func moveCursor(_ delta:Int, trackpad:Bool = false) {
         guard delta != 0 else { return }
+        let impact = trackpad ? preferences.cursorImpact : nil
+        var ticks = 0
+        if impact != nil {
+            // Count Swift Characters, including multi-scalar emoji. Never
+            // request surrounding credential text for haptic feedback.
+            if protectedInput { ticks = hostHasText() ? abs(delta) : 0 }
+            else if delta < 0 { ticks = (snapshot ?? context())?.suffix(-delta).count ?? 0 }
+            else { ticks = afterCursor().prefix(delta).count }
+        }
         endSession()
         move(delta)
+        if let impact { for _ in 0..<ticks { cursorFeedback(impact) } }
         refresh()
     }
     // Touch-down already gets the normal UIKit key impact. Every later

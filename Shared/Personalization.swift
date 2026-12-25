@@ -69,15 +69,22 @@ struct Personalization: View {
                     Toggle("Emoji suggestions",isOn:binding(\.emojiSuggestions))
                     Toggle("Character preview",isOn:binding(\.previews))
                     Toggle("Double-space period",isOn:binding(\.doubleSpace))
-                    #if os(iOS)
-                    Toggle("Haptic feedback",isOn:binding(\.haptics))
-                    if settings.haptics { KeyIntensity(percent:binding(\.hapticStrength)) }
-                    #endif
-                } footer: {
-                    #if os(iOS)
-                    Text("Haptics depend on device and system settings. Try without Full Access first. Enabling it in Settings also permits network access.").foregroundStyle(Color.duckingDetail)
-                    #endif
                 }
+                #if os(iOS)
+                Section {
+                    Toggle("Keyboard sounds",isOn:binding(\.keyboardSounds))
+                    Toggle("Haptic feedback",isOn:binding(\.haptics))
+                    if settings.haptics {
+                        KeyIntensity(percent:binding(\.hapticStrength))
+                        Toggle("Faint swipe haptics",isOn:binding(\.swipeHaptics))
+                        Toggle("Cursor haptics",isOn:binding(\.cursorHaptics))
+                    }
+                } header: {
+                    Text("Sounds & Haptics")
+                } footer: {
+                    Text("Hold Space and slide for a tick per character. Sounds and haptics also depend on your iPhone’s Keyboard Feedback settings.").foregroundStyle(Color.duckingDetail)
+                }
+                #endif
                 Section {
                     NavigationLink {
                         KeyboardColorSettings(colors:binding(\.colors))
