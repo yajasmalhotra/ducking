@@ -408,6 +408,30 @@ do {
     expect(inserted == " raw\n","plain answer insertion remains verbatim")
 }
 do {
+    for format in SelectionFormat.allCases {
+        for blank in ["", "  \t", "\r\n \t \n\u{a0}\r"] {
+            expect(format.apply(blank).utf8.elementsEqual(blank.utf8),"formatting leaves blank selections intact")
+        }
+    }
+    let wrapped = " \tHi   THERE 👩🏽‍💻 \r\n\tand\t  bye!\r\n  \r\nOne\nTwo\u{2029}Three\u{a0}"
+    expect(SelectionFormat.clean.apply(wrapped) == " \tHi THERE 👩🏽‍💻 \r\n\tand bye!\r\n  \r\nOne\nTwo\u{2029}Three\u{a0}",
+           "clean collapses horizontal gaps without trimming indentation or separators")
+    expect(SelectionFormat.join.apply(wrapped) == " \tHi   THERE 👩🏽‍💻 and\t  bye!\r\n  \r\nOne Two\u{2029}Three\u{a0}",
+           "join unwraps lines without flattening paragraphs or changing internal spacing")
+    let mixed = "\t-  Apple  \r\n• NYC\n\n  8) 👩🏽‍💻\r* Tea\n+ coffee\n12.\tB\nC\n"
+    let plain = "\tApple  \r\nNYC\n\n  👩🏽‍💻\rTea\ncoffee\nB\nC\n"
+    let numbered = "\t1. Apple  \r\n2. NYC\n\n  3. 👩🏽‍💻\r4. Tea\n5. coffee\n6. B\n7. C\n"
+    let bullets = "\t• Apple  \r\n• NYC\n\n  • 👩🏽‍💻\r• Tea\n• coffee\n• B\n• C\n"
+    expect(SelectionFormat.numbers.apply(mixed) == numbered,"numbering skips blank lines and replaces existing markers")
+    expect(SelectionFormat.bullets.apply(numbered) == bullets,"bullets replace numbers without changing indentation")
+    expect(SelectionFormat.bullets.apply(bullets) == bullets,"bullets do not stack")
+    expect(SelectionFormat.plain.apply(mixed) == plain,"remove only recognized list markers")
+    let literal = "-42 apples\n+2 hours\n3.14 kg\n2026. A year\n1)word\n(a) Keep\n*bold* text\n- \n•"
+    expect(SelectionFormat.plain.apply(literal) == literal,"preserve signs, decimals, years, unknown prefixes and standalone markers")
+    expect(SelectionFormat.plain.apply(SelectionFormat.numbers.apply(literal)) == literal,
+           "converting and removing a list preserves numeric content")
+}
+do {
     let editor = Typing(url:nil,defaults:nil)
     var selected = "DON’T STOP.  IT'S ME!\nhello 🌍"
     var edited = ""
@@ -418,19 +442,54 @@ do {
     expect(Typing.LetterCase.sentence.apply(selected) == "Don’t stop.  It's me!\nHello 🌍","sentence case preserves spacing")
     expect(Typing.LetterCase.upper.apply("straße") == "STRASSE","case expansion")
     expect(editor.previewCase(),"preview selected text")
-    let old = editor.caseEdit!.id
+    let old = editor.selectionEdit!.id
     selected = "Changed"
     expect(!editor.changeCase(.upper,id:old) && edited.isEmpty,"do not change a stale selection")
     expect(editor.previewCase(),"new selection")
-    let current = editor.caseEdit!.id
+    let current = editor.selectionEdit!.id
     expect(!editor.changeCase(.lower,id:old) && editor.changeCase(.upper,id:current) && edited == "CHANGED","only current preview inserts")
-    expect(editor.caseEdit == nil && !editor.changeCase(.lower,id:current),"commit once")
+    expect(editor.selectionEdit == nil && !editor.changeCase(.lower,id:current),"commit once")
     selected = String(repeating:"x",count:8193)
     expect(!editor.previewCase(),"bounded preview")
     selected = "sensitive"
     editor.configureField(.normal,capitalization:.none,autoFill:.code,predictions:false)
     reads = 0
     expect(!editor.hasSelection && !editor.previewCase() && reads == 0,"never inspect protected selections")
+}
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var selected:String? = "Café"
+    var reads = 0
+    var inserted = [String]()
+    editor.context = { selected == nil ? "" : nil }
+    editor.localSelection = { reads += 1; return selected }
+    editor.readSelection = { fatalError("local formatting must not require Full Access") }
+    editor.insert = { inserted.append($0); selected = nil }
+    editor.refresh(external:true)
+    expect(editor.showsSelectionActions && editor.previewFormat(),"selection reveals local tools")
+    let old = editor.selectionEdit!.id
+    selected = "Cafe\u{301}"
+    expect(!editor.applyFormat(.bullets,id:old) && inserted.isEmpty,"require byte-identical selection")
+    expect(editor.previewFormat(),"refresh preview")
+    let preview = editor.selectionEdit!.id
+    expect(!editor.changeCase(.lower,id:preview) && !editor.applyFormat(.numbers,id:old),"reject stale and mismatched actions")
+    expect(editor.applyFormat(.bullets,id:preview) && inserted == ["• Cafe\u{301}"],"apply selected format locally")
+    expect(!editor.showsSelectionActions && !editor.applyFormat(.bullets,id:preview),"restore typing and commit only once")
+    reads = 0
+    editor.refresh(external:true)
+    expect(reads == 0,"normal typing does not query selected text")
+    selected = String(repeating:"x",count:8193)
+    expect(!editor.previewFormat(),"limit formatting to bounded previews")
+    selected = "Hello"
+    editor.refresh(external:true)
+    expect(editor.previewFormat(),"format before switching fields")
+    let pending = editor.selectionEdit!.id
+    editor.configureField(.normal,capitalization:.none,autoFill:.code,predictions:false)
+    reads = 0
+    editor.refresh(external:true)
+    expect(!editor.showsSelectionActions && editor.selectionEdit == nil && !editor.previewFormat() &&
+           !editor.applyFormat(.bullets,id:pending) && reads == 0 && inserted.count == 1,
+           "protected field drops previews and never exposes selected content")
 }
 // A host sends the same traits repeatedly while the user changes pages.
 do {
@@ -1072,6 +1131,11 @@ typing.toggleShift(now:2)
 // the full prediction suite. Personal overlays must stay local to the editor.
 let bundled = Predictor(try String(contentsOfFile:"Engine/model.tsv",encoding:.utf8),directory:URL(fileURLWithPath:"Engine"))
 let expanded = Predictor(base:bundled)
+expect(bundled.canRetryErasedSwap("Exatc",correction:"Exact"),"retry an unambiguous swap after erasing")
+for (raw,word) in [("wierd","wired"),("hatse","haste"),("boerd","bored"),("phoen","phone"),("wrold","world"),
+                   ("wires","worse"),("ig","if"),("idk","ilk"),("FBI","fib")] {
+    expect(!bundled.canRetryErasedSwap(raw,correction:word),"keep rejection for ambiguous or protected "+raw)
+}
 #if DUCKING_TEST_FIXTURES
 expect(bundled.verifyStrokeStorage(),"compact spelling filter retains swipe geometry, bonuses and stride")
 #endif
@@ -3043,6 +3107,33 @@ do {
         expect(text == prefix+"exatc ","keep identifier "+prefix+"exatc")
     }
     editor.capitalize = true
+    for method in ["hold","tap","choose","extend","reset"] {
+        begin("exatc",contacts:true)
+        expect(editor.highlightedOption == "Exact","highlight the swap before "+method)
+        editor.tap(" ")
+        expect(text == "Exact ","initial correction before "+method)
+        editor.beginDelete()
+        expect(text == "Exatc","Delete restores the original before "+method)
+        switch method {
+        case "hold":
+            for _ in 0..<5 { _ = editor.repeatDelete() }
+            expect(text.isEmpty,"repeat Delete clears the restored spelling")
+        case "tap":
+            editor.endDelete()
+            editor.backspace()
+            expect(text == "Exat","second Delete edits the restored spelling")
+        case "choose":
+            editor.endDelete()
+            editor.choose("Exact")
+            expect(text == "Exact ","accept the suggestion immediately after Delete")
+        case "extend": editor.tap("s")
+        default: editor.resetPreferences()
+        }
+        editor.endDelete()
+        begin("exatc",contacts:true)
+        editor.tap(".")
+        expect(text == "Exact.","do not learn a rejection from "+method)
+    }
     begin("exatcx",contacts:true)
     editor.backspace()
     expect(text == "Exatc" && editor.highlightedOption == "Exact","keep highlighted swap after Delete")

@@ -2478,6 +2478,28 @@ python3 Benchmarks/Human/mobile.py --contextual --five-only --audit-highlights "
 
 Also run the [contextual and sentence-opening checks](#contextual-highlights-on-space) below, including both compound-motion seeds. The five-letter sample uses the same filtering and weighting as the six-to-fourteen-letter sample and has no overlap with it.
 
+## Retyping after holding Delete
+
+Compile the current `Space.swift` against both [build 156](https://github.com/yajasmalhotra/ducking/commit/0fc5418) and the current editor using the [iOS spelling agreement](#ios-spelling-agreement) instructions. Each trial starts with empty preferences. Type the input, press Space, hold Delete through the word, then retype it in a new field with the same prefix. Preserve correction memory across the attempts and reset touch learning. Score the second Space, including whether Delete and a second Space preserve a deliberate rejection. Omit `--erase-retry` to measure fresh attempts separately.
+
+```sh
+python3 Benchmarks/Human/openings.py --swaps > "$d/swaps"
+python3 Benchmarks/Human/mobile.py --contextual --five-only "$mobile" > "$d/five"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" > "$d/mobile"
+for tag in 156 157; do
+    for group in swaps five mobile; do
+        flags=(--erase-retry --record-highlight)
+        if [[ "$group" == swaps ]]; then flags+=(--sentence); fi
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$group" "${flags[@]}" > "$d/$group.$tag"
+    done
+done
+python3 Benchmarks/Human/openings.py --highlight "$d/swaps.156" "$d/swaps.157"
+python3 Benchmarks/Human/mobile.py --contextual --five-only --audit-highlights "$mobile" "$d/five.156" "$d/five.157"
+python3 Benchmarks/Human/mobile.py --contextual --audit-highlights "$mobile" "$d/mobile.156" "$d/mobile.157"
+```
+
+To exercise the real keyboard, run `testEditedLetterSwap` on a simulator with Ducking selected and correction memory clear.
+
 ## Contextual highlights on Space
 
 Follow [iOS spelling agreement](#ios-spelling-agreement) with reference a52c7b0 and tags 105 and 106. Use the same `Space.swift` driver with both builds. For both runs record the highlight, the middle choice, the actual edit, and the Delete and repeat Space check. The audit now counts recoveries in the original missed set even if suggestion ranking changes later.

@@ -37,6 +37,8 @@ import UIKit
         // Optional fifth column is a scripted tap on a visible suggestion.
         // Each row starts with empty memory and uses independent fields.
         let practice = CommandLine.arguments.contains("--practice")
+        let eraseRetry = CommandLine.arguments.contains("--erase-retry")
+        precondition(!eraseRetry || !practice)
         settings.learnFromTyping = practice
         let calibrated = CommandLine.arguments.contains("--calibrated")
         if calibrated {
@@ -73,7 +75,7 @@ import UIKit
             precondition(letters.allSatisfy { Layout.centers[$0] != nil })
             let points = !practice && f.count == 5 ? f[4].split(separator:",").map { Double($0)! } : []
             precondition(points.isEmpty || points.count == letters.count*2)
-            let attempts = practice ? 2 : 0
+            let attempts = practice ? 2 : (eraseRetry ? 1 : 0)
             if practice { editor.resetTypingHabits() }
             for trial in 0...attempts {
                 if calibrated {
@@ -101,7 +103,20 @@ import UIKit
                         if i+1 == letters.count { lastTapTimes.append(elapsed) }
                     }
                 }
-                if trial < attempts {
+                if trial < attempts && eraseRetry {
+                    // Delete reverts the last correction. Keep holding until
+                    // the restored word is gone, then retype in a new field.
+                    clock += 0.1
+                    editor.tap(" ",now:clock)
+                    editor.beginDelete()
+                    while text.count > prefix.count {
+                        let count = text.count
+                        _ = editor.repeatDelete()
+                        precondition(text.count < count)
+                    }
+                    editor.endDelete()
+                    precondition(text == prefix)
+                } else if trial < attempts {
                     precondition(editor.displayedOptions.dropFirst().contains(f[4]))
                     editor.choose(f[4])
                     precondition(text == prefix+f[4]+" ")

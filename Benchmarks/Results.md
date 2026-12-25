@@ -1,5 +1,21 @@
 # Ducking keyboard benchmarks
 
+## Build 157 · Erasing a corrected word
+
+The [Delete replay](Human/README.md#retyping-after-holding-delete) measures a specific failure. Type a word, press Space, hold Delete until the word disappears, and type the same word again in a new field. [Build 156](https://github.com/yajasmalhotra/ducking/commit/0fc5418) remembered the first Delete as a rejection even when the user kept deleting. The table scores the **second attempt only**. These figures do not measure general autocorrect accuracy.
+
+| Sample | Trials | Corrected before | Corrected after | New wrong replacements |
+|---|---:|---:|---:|---:|
+| Exatc with varied tap positions | 2,000 | 0 | 2,000 | 0 |
+| exatc with different preceding words | 1,000 | 0 | 1,000 | 0 |
+| Generated adjacent swaps, all positions | 11,186 | 0 | 860 | 0 |
+| Typing37k five-letter typos | 3,346 | 0 | 6 | 0 |
+| Typing37k six to fourteen-letter typos | 12,899 | 0 | 30 | 0 |
+
+The 860 recoveries came from 2,054 swaps of the final pair. Every change agreed with the middle suggestion. Delete followed by Space still preserved the original spelling. Both builds left all 385,263 valid Typing37k inputs unchanged. Typing37k observations are weighted by their occurrence counts. The repeated Delete sequence is simulated. The samples informed tuning and do not predict how often someone erases and retypes a word.
+
+An earlier version recovered 6,603 swaps across all positions but repeated four incorrect edits in the longer Typing37k sample. The final rule only reconsiders a clear final swap, where the next Delete edits one of the reversed letters. In a separate run without the initial erase, all 35,664 output rows across the generated and two Typing37k files matched build 156 byte for byte.
+
 ## Build 155 · Adjacent swaps and edits within a word
 
 Compared with [build 154](https://github.com/yajasmalhotra/ducking/commit/f5e9a0d) using the [paired simulator replay](Human/README.md#adjacent-swaps-and-five-letter-words). Each trial starts without typing history. The public Typing37k rows use observation counts. The generated rows count each input once.

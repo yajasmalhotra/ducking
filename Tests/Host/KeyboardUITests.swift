@@ -2106,6 +2106,14 @@ final class KeyboardUITests: XCTestCase {
         let field = app.textFields["sample"]
         enter("exatc ")
         expectText(field,"Exact ")
+        let delete = app.coordinate(withNormalizedOffset:CGVector(dx:408.0/440,dy:797.0/956))
+        delete.press(forDuration:1.2)
+        expectText(field,"Write here")
+        enter("exatc")
+        expectText(field,"Exatc")
+        captureScreen("AfterErasingSwap")
+        enter(" ")
+        expectText(field,"Exact ")
         app.buttons["Clear"].tap()
         enter("exatcx")
         tap(408,797)
@@ -2855,6 +2863,34 @@ final class KeyboardUITests: XCTestCase {
         replace.tap()
         XCTAssertTrue(replace.waitForNonExistence(timeout:4))
         XCTAssertNotEqual((field.value as? String)?.lowercased(),"hello")
+    }
+
+    @MainActor func testSelectedFormatting() throws {
+        let (app,enter,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hello")
+        expectText(field,"Hello")
+        field.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)).doubleTap()
+        let format = app.buttons["Format"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout:4))
+        for name in ["Case","Write","Keyboard tools"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.isHittable,name)
+        }
+        captureScreen("SelectionActions")
+        format.tap()
+        let bullets = app.buttons["Bullet list"].firstMatch
+        XCTAssertTrue(bullets.waitForExistence(timeout:4))
+        bullets.tap()
+        expectText(field,"Hello")
+        let replace = app.buttons["Replace selection"].firstMatch
+        XCTAssertTrue(replace.waitForExistence(timeout:4))
+        captureScreen("FormatPreview")
+        replace.tap()
+        expectText(field,"• Hello")
+        XCTAssertTrue(replace.waitForNonExistence(timeout:4))
+        XCTAssertFalse(format.exists)
+        enter("x")
+        expectText(field,"• Hellox")
     }
 
     @MainActor func testChangeCase() throws {

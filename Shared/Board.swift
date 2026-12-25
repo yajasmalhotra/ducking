@@ -113,6 +113,66 @@ private struct HeaderIcon: View {
     }
 }
 
+private struct FormatPanel:View {
+    let edit:Typing.SelectionEdit
+    let back:()->Void
+    let keyboard:()->Void
+    let replace:(SelectionFormat)->Void
+    @State private var style = SelectionFormat.clean
+
+    private func label(_ format:SelectionFormat) -> (title:String,icon:String) {
+        switch format {
+        case .clean: return ("Clean","arrow.left.and.right")
+        case .join: return ("Join","arrow.turn.down.right")
+        case .bullets: return ("Bullets","list.bullet")
+        case .numbers: return ("Numbers","list.number")
+        case .plain: return ("Plain","text.alignleft")
+        }
+    }
+
+    var body:some View {
+        let preview = style.apply(edit.source)
+        VStack(spacing:4) {
+            HStack {
+                HeaderIcon(symbol:"chevron.left",label:"Back to tools",action:back)
+                Text("Format").font(.headline).frame(maxWidth:.infinity)
+                HeaderIcon(symbol:"keyboard",label:"Back to keyboard",action:keyboard)
+            }
+            HStack(spacing:2) {
+                ForEach(SelectionFormat.allCases,id:\.self) { item in
+                    let info = label(item)
+                    Button { style = item } label: {
+                        VStack(spacing:3) {
+                            Image(systemName:info.icon).font(.system(size:16,weight:.medium))
+                            Text(info.title).font(.system(size:12,weight:.medium))
+                                .lineLimit(1).minimumScaleFactor(0.78)
+                        }
+                        .frame(maxWidth:.infinity,minHeight:44)
+                        .background(Color.accentColor.opacity(item == style ? 0.18 : 0),in:RoundedRectangle(cornerRadius:12))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(SuggestionPress())
+                        .accessibilityLabel(item.rawValue)
+                        .accessibilityAddTraits(item == style ? .isSelected : [])
+                }
+            }
+            ScrollView {
+                Text(verbatim:preview)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .privacySensitive().padding(.vertical,6)
+            }
+            .scrollEdgeEffectHidden()
+            .padding(.horizontal,6)
+            .id(style)
+            Button { replace(style) } label: {
+                Label("Replace selection",systemImage:"text.insert")
+                    .foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:32)
+            }.buttonStyle(.glassProminent).disabled(preview == edit.source)
+        }
+        .padding(.horizontal,12).padding(.bottom,8)
+        .modifier(PanelEntrance())
+    }
+}
+
 // A single silhouette keeps the shoulders smooth even when the enlarged
 // cap is pushed inward at Q or P. The foot stays on the key underneath.
 private struct PreviewOutline: Shape {
@@ -579,11 +639,11 @@ struct Board: View {
                 return ("Paste","clipboard","Paste without Full Access",
                         "Touch and hold the text field, then tap Paste.")
             case .selection:
-                return ("Change case","text.cursor","Selection changed",
-                        "Select the text again before changing its case.")
+                return ("Edit selection","text.cursor","Selection changed",
+                        "Select the text again before editing.")
             case .length:
-                return ("Change case","textformat","Select a shorter passage",
-                        "Try changing the case of one paragraph at a time.")
+                return ("Edit selection","textformat","Select a shorter passage",
+                        "Try editing one paragraph at a time.")
             }
         }
     }
@@ -1136,6 +1196,59 @@ struct Board: View {
         #endif
     }
 
+    private func openTools() {
+        stopGestures()
+        choosingShortcut = false
+        toolNotice = nil
+        selectionActive = typing.hasSelection
+        toolsOpen = true
+    }
+
+    private var toolsButton:some View {
+        Button(action:openTools) {
+            Image(systemName:"square.grid.2x2.fill")
+                .font(.system(size:17))
+                .frame(width:44,height:44).contentShape(Rectangle())
+        }.accessibilityLabel("Keyboard tools")
+    }
+
+    private func selectionAction(_ title:String,_ symbol:String,action:@escaping ()->Void) -> some View {
+        Button {
+            openTools()
+            guard selectionActive else { toolNotice = .selection; return }
+            action()
+        } label: {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:6) {
+                    Image(systemName:symbol).font(.system(size:15))
+                    Text(title)
+                }.fixedSize()
+                Text(title)
+            }
+            .font(.system(size:16,weight:.medium))
+            .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(SuggestionPress()).accessibilityLabel(title)
+    }
+
+    private var selectionActions:some View {
+        HStack(spacing:0) {
+            selectionAction("Case","textformat") {
+                if !typing.previewCase() { toolNotice = typing.hasSelection ? .length : .selection }
+            }
+            Divider().frame(height:22)
+            selectionAction("Format","list.bullet") {
+                if !typing.previewFormat() { toolNotice = typing.hasSelection ? .length : .selection }
+            }
+            #if os(iOS)
+            Divider().frame(height:22)
+            selectionAction("Write","pencil.line") {
+                writingChoice = nil
+                typing.openAgent()
+            }
+            #endif
+        }
+    }
+
     private var strip: some View {
         HStack(spacing:0) {
             if calibrating {
@@ -1192,6 +1305,9 @@ struct Board: View {
                 } label: {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Dismiss dictation")
+            } else if typing.showsSelectionActions {
+                selectionActions
+                toolsButton
             } else {
                 let action = shortcut.visible(pasteEnabled:allowPaste,
                         hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo,
@@ -1235,17 +1351,7 @@ struct Board: View {
                     Divider().frame(height:24)
                     emojiButton(match).frame(width:46)
                 }
-                Button {
-                    stopGestures()
-                    choosingShortcut = false
-                    toolNotice = nil
-                    selectionActive = typing.hasSelection
-                    toolsOpen = true
-                } label: {
-                    Image(systemName:"square.grid.2x2.fill")
-                        .font(.system(size:17))
-                        .frame(width:44,height:44).contentShape(Rectangle())
-                }.accessibilityLabel("Keyboard tools")
+                toolsButton
             }
         }.frame(maxWidth:.infinity).frame(height:stripHeight)
     }
@@ -1308,10 +1414,10 @@ struct Board: View {
         .accessibilityAddTraits(shortcut == choice ? .isSelected : [])
     }
 
-    private func casePanel(_ edit:Typing.CaseEdit) -> some View {
+    private func casePanel(_ edit:Typing.SelectionEdit) -> some View {
         VStack(spacing:8) {
             HStack {
-                HeaderIcon(symbol:"chevron.left",label:"Back to tools") { typing.cancelCase() }
+                HeaderIcon(symbol:"chevron.left",label:"Back to tools") { typing.cancelSelectionEdit() }
                 Text("Change case").font(.headline).frame(maxWidth:.infinity)
                 HeaderIcon(symbol:"keyboard",label:"Back to keyboard") { resetPanels() }
             }
@@ -1614,10 +1720,23 @@ struct Board: View {
     }
 
     @ViewBuilder private var activeTool:some View {
+        if let edit = typing.selectionEdit {
+            switch edit.tool {
+            case .changeCase: casePanel(edit)
+            case .format:
+                FormatPanel(edit:edit,back:typing.cancelSelectionEdit,keyboard:resetPanels) { style in
+                    if typing.applyFormat(style,id:edit.id) { toolsOpen = false }
+                    else { toolNotice = .selection }
+                }.id(edit.id)
+            }
+        } else {
+            otherTools
+        }
+    }
+
+    @ViewBuilder private var otherTools:some View {
         #if os(iOS)
-        if let edit = typing.caseEdit {
-            casePanel(edit)
-        } else if let session = typing.agentSession, typing.permitsTextTools {
+        if let session = typing.agentSession, typing.permitsTextTools {
             AgentPanel(fullAccess:allowPaste,settings:typing.preferences,
                        writingFirst:palette,preferred:writingChoice,close:typing.closeAgent,
                        selection:{ typing.agentSelection(session:session,onDevice:$0) }) { answer,selection,local in
@@ -1796,7 +1915,7 @@ struct Board: View {
         .onDisappear { resetPanels(); showMargins = false }
     }
     private func resetPanels() {
-        typing.cancelCase()
+        typing.cancelSelectionEdit()
         typing.closeAgent()
         toolsOpen = false
         showingGIFs = false

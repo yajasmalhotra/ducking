@@ -115,6 +115,73 @@ struct SystemVocabulary: Sendable {
     }
 }
 
+enum SelectionFormat:String,CaseIterable {
+    case clean = "Clean spacing"
+    case join = "Join lines"
+    case bullets = "Bullet list"
+    case numbers = "Numbered list"
+    case plain = "Remove markers"
+
+    func apply(_ text:String) -> String {
+        var remaining = text[...]
+        var output = ""
+        var number = 0
+        var continuing = false
+        while !remaining.isEmpty {
+            // A Swift Character keeps CRLF together, even with mixed line endings.
+            let end = remaining.firstIndex(where:\.isNewline) ?? remaining.endIndex
+            let line = remaining[..<end]
+            remaining = remaining[end...]
+            let newline = remaining.popFirst()
+            guard let first = line.firstIndex(where:{ !$0.isWhitespace }),
+                  let last = line.lastIndex(where:{ !$0.isWhitespace }) else {
+                output += line
+                if let newline { output.append(newline) }
+                continue
+            }
+            let body = line[first...last]
+            if !continuing { output += line[..<first] }
+            switch self {
+            case .clean:
+                output += body.split(whereSeparator:\.isWhitespace).joined(separator:" ")
+            case .join:
+                output += body
+                let next = remaining.drop(while:{ $0.isWhitespace && !$0.isNewline }).first
+                continuing = newline != "\u{2029}" && next?.isNewline == false
+                if continuing {
+                    output.append(" ")
+                    continue
+                }
+            case .bullets, .numbers, .plain:
+                if self == .bullets { output += "• " }
+                if self == .numbers {
+                    number += 1
+                    output += "\(number). "
+                }
+                output += Self.removingMarker(body)
+            }
+            output += line[line.index(after:last)...]
+            if let newline { output.append(newline) }
+        }
+        return output
+    }
+
+    private static func removingMarker(_ body:Substring) -> Substring {
+        // Require a separate marker token. Leave signs, decimals, years and
+        // unfamiliar prefixes in the text rather than guessing their meaning.
+        guard let gap = body.firstIndex(where:\.isWhitespace) else { return body }
+        let marker = body[..<gap]
+        switch marker {
+        case "•", "-", "*", "+": break
+        default:
+            guard marker.last == "." || marker.last == ")",
+                  (2...4).contains(marker.utf8.count),
+                  marker.dropLast().allSatisfy({ $0.isASCII && $0.isNumber }) else { return body }
+        }
+        return body[gap...].drop(while:\.isWhitespace)
+    }
+}
+
 enum WritingSelection {
     // Swift equality treats different Unicode encodings as equivalent.
     // Replacing text requires the exact bytes that appeared in the preview.
@@ -162,29 +229,40 @@ final class Typing: ObservableObject {
             }
         }
     }
-    struct CaseEdit {
+    struct SelectionEdit {
+        enum Tool { case changeCase, format }
         let id = UUID()
+        let tool:Tool
         let source:String
     }
     var localSelection:()->String? = { nil }
-    @Published private(set) var caseEdit:CaseEdit?
+    @Published private(set) var selectionEdit:SelectionEdit?
+    @Published private(set) var showsSelectionActions = false
     var hasSelection:Bool { permitsTextTools && localSelection()?.isEmpty == false }
-    func previewCase() -> Bool {
+    func previewCase() -> Bool { previewSelection(.changeCase) }
+    func previewFormat() -> Bool { previewSelection(.format) }
+    private func previewSelection(_ tool:SelectionEdit.Tool) -> Bool {
+        cancelSelectionEdit()
         guard permitsTextTools, let source = localSelection(), !source.isEmpty,
               source.utf8.count <= 8192 else { return false }
-        caseEdit = CaseEdit(source:source)
+        selectionEdit = SelectionEdit(tool:tool,source:source)
         return true
     }
-    func cancelCase() {
-        if caseEdit != nil { caseEdit = nil }
+    func cancelSelectionEdit() {
+        if selectionEdit != nil { selectionEdit = nil }
     }
     func changeCase(_ style:LetterCase, id:UUID) -> Bool {
-        guard let edit = caseEdit, edit.id == id else { return false }
-        cancelCase()
-        guard permitsTextTools, let selected = localSelection(),
-              selected.utf8.elementsEqual(edit.source.utf8) else { return false }
-        let result = style.apply(selected)
-        if result != selected { insertVerbatim(result) }
+        commitSelection(.changeCase,id:id,transform:style.apply)
+    }
+    func applyFormat(_ format:SelectionFormat, id:UUID) -> Bool {
+        commitSelection(.format,id:id,transform:format.apply)
+    }
+    private func commitSelection(_ tool:SelectionEdit.Tool,id:UUID,transform:(String)->String) -> Bool {
+        guard let edit = selectionEdit, edit.tool == tool, edit.id == id else { return false }
+        cancelSelectionEdit()
+        guard permitsTextTools, WritingSelection.matches(edit.source,current:localSelection(),onDevice:true) else { return false }
+        let result = transform(edit.source)
+        if result != edit.source { insertVerbatim(result) }
         return true
     }
     @Published var options = [String]()
@@ -534,6 +612,9 @@ final class Typing: ObservableObject {
         didSet { priorSwipeMemory = nil }
     }
     private var priorSwipeMemory: EditMemory?
+    // Delete can be the start of erasing the whole word. Keep a rejection
+    // provisional until the restored spelling survives the edit.
+    private var restoredSpelling: (original:String, correction:String)?
     private var confirmation: (word:String,taps:[TouchProfile.Tap])?
     private struct SwipeLesson {
         let path: [Point]
@@ -687,6 +768,7 @@ final class Typing: ObservableObject {
         }
     }
     func resetPreferences() {
+        restoredSpelling = nil
         memory.clear()
         endSession()
         refresh()
@@ -722,7 +804,8 @@ final class Typing: ObservableObject {
     func endSession() {
         profileWrites.finish()
         habits.finishWrites()
-        cancelCase()
+        cancelSelectionEdit()
+        if showsSelectionActions { showsSelectionActions = false }
         addressSession &+= 1
         if codeSession != nil { codeSession = nil }
         closeAgent()
@@ -745,6 +828,10 @@ final class Typing: ObservableObject {
         replacing = ""
     }
     private func resetWord() {
+        if let restoredSpelling {
+            reject(restoredSpelling.original, correction:restoredSpelling.correction)
+            self.restoredSpelling = nil
+        }
         phraseCompletion = nil
         duplicateChoice = nil
         tappedRun = ""
@@ -802,6 +889,10 @@ final class Typing: ObservableObject {
         refresh(protectedInput ? nil : context(),external:external)
     }
     private func refresh(_ current:String?, external:Bool = false) {
+        // Only a hidden prefix can indicate a selection. Don't read the
+        // document proxy during ordinary typing or SwiftUI body updates.
+        let selected = current == nil && hasSelection
+        if showsSelectionActions != selected { showsSelectionActions = selected }
         if field == .email || field == .url || current?.last == "=" || !inlineActions.isEmpty ||
             (!preferences.snippets.isEmpty && current?.suffix(17).contains("/") == true) {
             let actions = availableActions(current)
@@ -1145,6 +1236,10 @@ final class Typing: ObservableObject {
         // Add an internal separator only if the user starts another word.
         if raw.first?.isLetter == true || raw.first?.isNumber == true { startFollowingWord() }
         let aligned = context() == snapshot
+        if restoredSpelling != nil, aligned, let first = raw.first,
+           first.isLetter || first.isNumber || first == "'" || first == "’" {
+            restoredSpelling = nil
+        }
         var continued = aligned && predictions && !field.literal ? reviewRows : []
         if !aligned {
             draft = .init()
@@ -1410,7 +1505,7 @@ final class Typing: ObservableObject {
         if before == snapshot, !field.literal {
             // A spelling or phrase edit is reversible even if it can't
             // teach a rejection. Other Undo actions have no edit label.
-            if let change = undo, !change.edit.isEmpty, undoLast() { return 0 }
+            if let change = undo, !change.edit.isEmpty, undoLast(fromDelete:true) { return 0 }
             if justSwiped, committed, !replacing.isEmpty, before.hasSuffix(replacing), canReplace() {
                 count = replacing.count
             }
@@ -1459,6 +1554,7 @@ final class Typing: ObservableObject {
             !Predictor.protectedCase(typed) && (taps.isEmpty || taps.count == typed.count)
         let remainingTaps = retainWord ? Array(taps.dropLast(count)) : []
         let initial = automaticInitial
+        if restoredSpelling != nil, before == snapshot { restoredSpelling = nil }
         resetWord()
         for _ in removed { erase() }
         if (retainPrefix || retainRun) && context() == expected {
@@ -1483,18 +1579,27 @@ final class Typing: ObservableObject {
         return true
     }
     var canUndo: Bool { undo != nil }
-    @discardableResult func undoLast() -> Bool {
+    private func reject(_ original:String, correction:String) {
+        memory.recordRepair(original,as:nil)
+        memory.remember(original,correction)
+    }
+    @discardableResult func undoLast() -> Bool { undoLast(fromDelete:false) }
+    private func undoLast(fromDelete:Bool) -> Bool {
         guard let old = undo, let current = context(), current == snapshot,
               old.replacement.isEmpty || (current.hasSuffix(old.replacement) && canReplace()) else { return false }
         lastSpace = -.infinity
         if let priorSwipeMemory { memory.restoreSwipes(from:priorSwipeMemory) }
-        if !old.from.isEmpty {
-            memory.recordRepair(old.from,as:nil)
-            memory.remember(old.from,old.edit)
-        }
         for _ in old.replacement { erase() }
         if !old.original.isEmpty { insert(old.original) }
         resetWord()
+        if !old.from.isEmpty {
+            if fromDelete, old.from == old.original,
+               model?.canRetryErasedSwap(old.original,correction:old.edit) == true {
+                restoredSpelling = (old.original,old.edit)
+            } else {
+                reject(old.from,correction:old.edit)
+            }
+        }
         skipCorrection = true
         refresh()
         return true
@@ -2074,6 +2179,7 @@ final class Typing: ObservableObject {
                 .contains(where: { $0.0 == word.lowercased() }) == true
         let swipeAlternative = justSwiped
         let addSpace = !deferredSpace
+        if restoredSpelling?.original == suffix, word != suffix { restoredSpelling = nil }
         resetWord()
         for _ in suffix { erase() }
         lastPath = []

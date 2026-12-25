@@ -5731,6 +5731,21 @@ extension Predictor {
             && (!checkName || !acceptsTitle())
     }
 
+    // A second Delete edits the actual swap only if it ends the word.
+    // Require an unambiguous reversal, with no rival, completion or bounce.
+    func canRetryErasedSwap(_ original:String, correction:String) -> Bool {
+        let raw = original.lowercased(), word = correction.lowercased()
+        guard raw.last != word.last, raw.utf8.count == word.utf8.count, learnableRepair(raw,word),
+              let bucket = Self.prefixBucket(raw,3) else { return false }
+        let a = Array(raw.utf8), b = Array(word.utf8)
+        let i = a.count-2
+        guard a[i-1] != a[i], a[..<i].elementsEqual(b[..<i]), Self.swapped(a,b,at:i) else { return false }
+        for item in completionsByStart[bucket] {
+            if strokes[Int(item.bucket)][Int(item.index)].text.hasPrefix(raw) { return false }
+        }
+        return !hasSpellingRival(a,except:word,budget:1)
+    }
+
     // The callers have already matched lengths and the common prefix.
     private static func swapped(_ a:[UInt8], _ b:[UInt8], at i:Int) -> Bool {
         i+1 < a.count && a[i] == b[i+1] && a[i+1] == b[i] &&
