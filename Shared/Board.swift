@@ -241,7 +241,7 @@ struct Board: View {
     var selectionFeedback: () -> Void = {}
     var systemBackdrop = false
     var allowPaste = false
-    var nextKeyboard: (() -> Void)?
+    var autoFillSwitch: AnyView? = nil
     @State private var toolsOpen = false
     @State private var showingGIFs = false
     var searchHeader: AnyView? = nil
@@ -717,11 +717,7 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Cancel review")
             } else if typing.field == .credential {
-                if let nextKeyboard {
-                    Button(action:nextKeyboard) {
-                        Label("Switch keyboard for AutoFill",systemImage:"key.fill").frame(maxWidth:.infinity,minHeight:40)
-                    }.accessibilityHint("Switch to the next keyboard. iOS handles AutoFill and your password manager.")
-                }
+                autoFillSwitch?.frame(maxWidth:.infinity,maxHeight:.infinity)
             } else if showSnippets && !typing.preferences.snippets.isEmpty {
                 ViewThatFits(in:.horizontal) {
                     snippets.fixedSize(horizontal:true,vertical:false)
@@ -1042,7 +1038,11 @@ struct Board: View {
                 if typing.field.numeric {
                     HStack {
                         if typing.field == .decimal, let switcher { switcher.frame(width:44) }
-                        Spacer()
+                        if typing.oneTimeCode, let autoFillSwitch {
+                            autoFillSwitch.frame(maxWidth:.infinity,maxHeight:.infinity)
+                        } else {
+                            Spacer()
+                        }
                         Button { typing.tap("\n") } label: {
                             Image(systemName:typing.returnAction.symbol).font(.system(size:21))
                                 .frame(width:60,height:44).contentShape(Rectangle())

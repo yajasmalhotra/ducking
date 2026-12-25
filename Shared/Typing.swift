@@ -89,7 +89,35 @@ final class Typing: ObservableObject {
         var dragSteps = 0
     }
     private var deletePress: DeletePress?
-    var capitalize = true
+    private(set) var capitalization:Capitalization = .sentences
+    // Existing editor fixtures and in-app keyboards toggle sentence case.
+    var capitalize:Bool {
+        get { capitalization != .none }
+        set { capitalization = newValue ? .sentences : .none }
+    }
+    @Published private(set) var oneTimeCode = false
+
+    func configureField(_ next:Field, capitalization requested:Capitalization,
+                        oneTimeCode code:Bool, predictions enabled:Bool) {
+        let mode:Capitalization
+        if next == .name {
+            mode = requested == .sentences ? .words : requested
+        } else if next.literal {
+            mode = code && requested == .allCharacters ? .allCharacters : .none
+        } else {
+            mode = requested
+        }
+        // A host can change traits without changing the document or its text.
+        if next != field || code != oneTimeCode || mode != capitalization {
+            endSession()
+            if symbols { symbols = false }
+            if field != next { field = next }
+            if oneTimeCode != code { oneTimeCode = code }
+            capitalization = mode
+        }
+        // Some hosts mark name fields only by requesting word capitals.
+        predictions = enabled && !next.literal && !mode.shiftsAfterWord
+    }
     var predictions = true
     private var model: Predictor?
     private var snapshot: String?
@@ -480,7 +508,7 @@ final class Typing: ObservableObject {
         return "two:"+prior+":"+typed
     }
     private func format(_ word: String, upper: Bool) -> String {
-        if capsLock { return word.uppercased() }
+        if capsLock || capitalization == .allCharacters { return word.uppercased() }
         if let saved = personal[Self.normalized(word)] { return saved }
         if Predictor.protectedCase(word) && word.contains(where:{ $0.isUppercase }) { return word }
         if upper || word == "i" || word.hasPrefix("i'") {
@@ -514,20 +542,13 @@ final class Typing: ObservableObject {
         // A selection hides the editable prefix. Only a real empty string
         // means the caret is at the beginning of an empty paragraph.
         guard let text = current else {
-            if !shiftTime.isFinite { shift = capsLock }
+            if !shiftTime.isFinite { shift = capsLock || capitalization.shifts(after:nil) }
             replacing = ""
             options = []
             return
         }
         if external { shiftTime = -.infinity }
-        let nextShift:Bool
-        if capsLock || !capitalize || text.last?.isLetter == true {
-            nextShift = capsLock
-        } else {
-            let trimmed = text.trimmingCharacters(in:.whitespaces)
-            nextShift = trimmed.isEmpty || text.last == "\n" ||
-                (text.last == " " && ".!?".contains(trimmed.last ?? " "))
-        }
+        let nextShift = capsLock || capitalization.shifts(after:text)
         if shift != nextShift { shift = nextShift }
         let partial = String(text.reversed().prefix { $0.isLetter || $0 == "'" }.reversed())
         replacing = partial
@@ -1394,7 +1415,8 @@ final class Typing: ObservableObject {
         insert(replacing)
         snapshot = context()
         committed = true
-        shift = capsLock
+        // With deferred spacing the next letter still starts a new word.
+        shift = capsLock || capitalization.shiftsAfterWord
     }
     var emojiSuggestion: EmojiSuggestion? {
         guard preferences.emojiSuggestions, predictions, field == .normal,
@@ -1609,7 +1631,7 @@ final class Typing: ObservableObject {
                 if confirm { draft.confirm(word) }
             }
             committed = true
-            shift = capsLock
+            shift = capsLock || capitalization.shiftsAfterWord
             options = []
             return
         }

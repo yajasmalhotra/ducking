@@ -33,10 +33,28 @@ import SwiftUI
 
     private var layout:UIKeyboardType {
         switch scenario {
+        case "--field=code", "--field=digits": return .numberPad
         case "--field=email": return .emailAddress
         case "--field=url": return .URL
         case "--field=web": return .webSearch
         default: return .default
+        }
+    }
+
+    private var content:UITextContentType? {
+        switch scenario {
+        case "--field=name": return .name
+        case "--field=code", "--field=textcode": return .oneTimeCode
+        default: return nil
+        }
+    }
+
+    private var capitalization:TextInputAutocapitalization {
+        switch scenario {
+        case "--field=words": return .words
+        case "--field=upper": return .characters
+        case "--field=lower": return .never
+        default: return .sentences
         }
     }
 
@@ -48,6 +66,8 @@ import SwiftUI
                     if scenario != nil {
                         TextField("Write here",text:$text)
                             .keyboardType(layout)
+                            .textContentType(content)
+                            .textInputAutocapitalization(capitalization)
                             .submitLabel(action)
                             .onSubmit { submitted = true }
                     } else if observeInsertion { TextField("Write here",text:$text,selection:$selection) }

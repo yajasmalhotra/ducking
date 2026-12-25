@@ -304,6 +304,33 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"on beeware ",ignoreCase:true)
     }
 
+    func testFieldCapitalization() throws {
+        for (kind,expected) in [("lower","ada lee"), ("words","Ada Lee"), ("upper","ADA LEE"),
+                                ("search","Ada lee"), ("name","Teh Lee ")] {
+            let (app,enter,_) = try typingFixture(kind)
+            enter(expected.lowercased())
+            expectText(app.textFields["sample"],expected)
+            app.terminate()
+        }
+    }
+
+    func testNumericInputs() throws {
+        for scenario in ["digits","code"] {
+            let (app,_,tap) = try typingFixture(scenario)
+            tap(74,684)
+            tap(220,684)
+            tap(364,684)
+            expectText(app.textFields["sample"],"123")
+            app.terminate()
+        }
+    }
+
+    func testTextCode() throws {
+        let (app,enter,_) = try typingFixture("textcode")
+        enter("teh ")
+        expectText(app.textFields["sample"],"teh ")
+    }
+
     func testActionKeys() throws {
         let (app,enter,tap) = try typingFixture("search")
         enter("duck")
@@ -1050,5 +1077,24 @@ final class KeyboardUITests: XCTestCase {
         check("werty werty")
         drag(67,684,242,684,700)
         XCTAssertNotEqual((field.value as? String ?? "").lowercased(),"werty")
+    }
+}
+
+// Keep the keyboard switch separate from tests that depend on Ducking being
+// selected. Run last on a disposable simulator with English next in the list.
+final class VerificationSwitchTests: XCTestCase {
+    func testNumericCodeSwitch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=code"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        let digit = app.keys["1"]
+        XCTAssertFalse(digit.exists,"Ducking should be selected before tapping Switch for AutoFill")
+        let field = app.textFields["sample"]
+        let before = field.value as? String
+        app.coordinate(withNormalizedOffset:CGVector(dx:180.0/440,dy:634.0/956)).tap()
+        XCTAssertTrue(digit.waitForExistence(timeout:5))
+        XCTAssertEqual(field.value as? String,before)
     }
 }

@@ -263,6 +263,57 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     return text
 }
 do {
+    func configure(_ field:Field, _ mode:Capitalization, code:Bool = false) {
+        typing.configureField(field,capitalization:mode,oneTimeCode:code,predictions:true)
+        typing.refresh(external:true)
+    }
+    configure(.normal,.sentences)
+    expect(typeLine("hello world. hey") == "Hello world. Hey","sentence boundaries")
+    configure(.normal,.none)
+    expect(typeLine("hello world. hey") == "hello world. hey","no automatic capitals")
+    configure(.normal,.words)
+    expect(typeLine("ada lee\nkim") == "Ada Lee\nKim","word capitals")
+    expect(typeLine("teh lee ") == "Teh Lee ","unmarked name spelling")
+    configure(.name,.sentences)
+    expect(typeLine("jean-luc o’connor d'angelo teh ") == "Jean-Luc O’Connor D'Angelo Teh ",
+           "capitalize name components without rewriting them")
+    expect(typing.options.isEmpty && !typing.predictions && !typing.canReview,"no name learning or review")
+    typing.toggleShift()
+    typing.tap("d")
+    expect(text.hasSuffix(" d"),"allow lowercase particles")
+    configure(.name,.none)
+    expect(typeLine("de la cruz") == "de la cruz","respect explicit lowercase name fields")
+    configure(.normal,.allCharacters)
+    expect(typeLine("idk 42b") == "IDK 42B","all characters after digits and whitespace")
+    typing.toggleShift()
+    typing.tap("x")
+    typing.tap("y")
+    expect(text == "IDK 42BxY","manual Shift changes one character")
+    typing.deferSwipeSpace = true
+    for mode in [Capitalization.allCharacters,.words] {
+        configure(.normal,mode)
+        _ = typeLine("")
+        typing.swipe(Layout.path("hello"),fallback:"h")
+        typing.tap("w")
+        expect(text == (mode == .words ? "Hello W" : "HELLO W"),"capitalize swipe and deferred next word")
+    }
+    typing.deferSwipeSpace = false
+    for field in [Field.credential,.number,.decimal] {
+        configure(field,.sentences,code:true)
+        expect(typeLine("teh ") == "teh " && typing.oneTimeCode && !typing.predictions &&
+               typing.options.isEmpty && typing.inlineActions.isEmpty && !typing.canReview,
+               "code stays literal and out of predictions")
+    }
+    configure(.number,.sentences)
+    expect(!typing.oneTimeCode,"reset code affordance for ordinary numbers")
+    configure(.normal,.none)
+    expect(typeLine("teh ") == "the ","restore corrections after protected fields")
+    configure(.normal,.words)
+    expect(typing.shift && !typing.canUndo,"new traits invalidate stale correction on same text")
+    configure(.normal,.none)
+    expect(!typing.shift,"same document can change capitalization")
+}
+do {
     expect(typeLine("hellp") == "hellp" && typing.highlightedOption == "hello","pending repair")
     // Change once during eligibility checking. The subsequent phrase
     // suggestion also asks for eligibility after the separator is inserted.

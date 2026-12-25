@@ -278,9 +278,31 @@ struct Calibration {
 }
 
 enum Field: Equatable {
-    case normal, email, url, number, decimal, credential
+    case normal, name, email, url, number, decimal, credential
     var numeric: Bool { self == .number || self == .decimal }
     var literal: Bool { self != .normal }
+}
+
+enum Capitalization {
+    case none, sentences, words, allCharacters
+
+    var shiftsAfterWord:Bool { self == .words || self == .allCharacters }
+
+    func shifts(after text:String?) -> Bool {
+        switch self {
+        case .none: return false
+        case .allCharacters: return true
+        case .words:
+            guard let text else { return false }
+            guard let last = text.last else { return true }
+            return last.isWhitespace || "-‐‑'’".contains(last)
+        case .sentences:
+            guard let text, text.last?.isLetter != true else { return false }
+            let trimmed = text.trimmingCharacters(in:.whitespaces)
+            return trimmed.isEmpty || text.last == "\n" ||
+                (text.last == " " && ".!?".contains(trimmed.last ?? " "))
+        }
+    }
 }
 
 enum ReturnAction:String, CaseIterable {

@@ -3,11 +3,23 @@ import SwiftUI
 
 private struct Globe: UIViewRepresentable {
     weak var controller: UIInputViewController?
+    var autoFill = false
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type:.system)
-        button.setImage(UIImage(systemName:"globe"),for:.normal)
+        if autoFill {
+            var style = UIButton.Configuration.plain()
+            style.title = "Switch for AutoFill"
+            style.image = UIImage(systemName:"key.fill")
+            style.imagePadding = 8
+            style.titleLineBreakMode = .byTruncatingTail
+            button.configuration = style
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.accessibilityHint = "Tap for the next keyboard or hold to choose Apple’s keyboard."
+        } else {
+            button.setImage(UIImage(systemName:"globe"),for:.normal)
+            button.accessibilityLabel = "Switch keyboard"
+        }
         button.tintColor = .label
-        button.accessibilityLabel = "Switch keyboard"
         button.addTarget(controller,action:#selector(UIInputViewController.handleInputModeList(from:with:)),for:.allTouchEvents)
         return button
     }
@@ -178,7 +190,7 @@ final class KeyboardController: UIInputViewController {
         let board = Board(typing:typing,
             switcher:switchKey ? AnyView(Globe(controller:self)) : nil,
             selectionFeedback:{ [weak self] in self?.presses.select() },systemBackdrop:true,
-            allowPaste:paste,nextKeyboard:{ [weak self] in self?.advanceToNextInputMode() },
+            allowPaste:paste,autoFillSwitch:AnyView(Globe(controller:self,autoFill:true)),
             registerGrid:{ [weak self] surface in
                 (self?.inputView as? KeyboardInputView)?.gridSurface = surface
             })
@@ -243,6 +255,11 @@ final class KeyboardController: UIInputViewController {
     }
     override func textDidChange(_ textInput: UITextInput?) { update() }
     override func selectionDidChange(_ textInput: UITextInput?) { update() }
+    private static let nameTypes:Set<UITextContentType> = [
+        .name, .namePrefix, .givenName, .middleName, .familyName, .nameSuffix, .nickname,
+        .organizationName, .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName
+    ]
+
     private func update(starting:Bool = false) {
         let proxy = textDocumentProxy
         let field: Field
@@ -260,6 +277,8 @@ final class KeyboardController: UIInputViewController {
         case _ where kind == .emailAddress: field = .email
         case .URL: field = .url
         case _ where kind == .URL: field = .url
+        case .namePhonePad: field = .name
+        case _ where kind.map(Self.nameTypes.contains) == true: field = .name
         default: field = .normal
         }
         // During cold launch UIKit can send textDidChange before attaching
@@ -267,11 +286,10 @@ final class KeyboardController: UIInputViewController {
         // in Swift's UUID bridge. Read the public getter once as nullable.
         let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
         let current = proxy.perform(getter)?.takeUnretainedValue() as? UUID
-        if current == nil || document != current || typing.field != field {
+        if current == nil || document != current {
             document = current
             if !starting { typing.endSession() }
             if typing.symbols { typing.symbols = false }
-            if typing.field != field { typing.field = field }
         }
         let layout:InputLayout
         switch proxy.keyboardType {
@@ -295,9 +313,15 @@ final class KeyboardController: UIInputViewController {
         }
         if typing.returnAction != action { typing.returnAction = action }
         typing.requiresText = proxy.enablesReturnKeyAutomatically == true
-        let literal = field.literal
-        typing.capitalize = !literal && proxy.autocapitalizationType != UITextAutocapitalizationType.none
-        typing.predictions = current != nil && !literal && proxy.autocorrectionType != .no
+        let capitalization:Capitalization
+        switch proxy.autocapitalizationType ?? .sentences {
+        case .none: capitalization = .none
+        case .words: capitalization = .words
+        case .allCharacters: capitalization = .allCharacters
+        default: capitalization = .sentences
+        }
+        typing.configureField(field,capitalization:capitalization,oneTimeCode:kind == .oneTimeCode,
+                              predictions:current != nil && proxy.autocorrectionType != .no)
         typing.refresh(external:true)
     }
 }
