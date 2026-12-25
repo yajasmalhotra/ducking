@@ -760,7 +760,10 @@ do {
         _ = typeLine(trigger,prefix:"Send ")
         expect(typing.displayedOptions == [trigger,output] && typing.highlightedOption == output,
                "offer exact iOS pair "+trigger)
-        if let offer = typing.systemOffer {
+        let row = typing.suggestionRow
+        expect(row.offer == typing.systemOffer && row.literal == trigger &&
+               row.words == [trigger,output] && row.highlighted == output,"consistent system row "+trigger)
+        if let offer = row.offer {
             typing.chooseSystem(offer,keepLiteral:false)
             expect(text == "Send "+output+" " && typing.undoLast() && text == "Send "+trigger,
                    "insert and undo "+trigger)
@@ -846,8 +849,12 @@ do {
     typing.backspace()
     typing.tap("h")
     expect(typing.systemCompletion?.output == "Patchpilot","completion after retyping")
-    if let stale = typing.systemCompletion {
+    let previousRow = typing.suggestionRow
+    expect(previousRow.offer?.output == "Patchpilot" && previousRow.literal == "patch","capture name completion")
+    if let stale = previousRow.offer {
         typing.systemVocabulary = SystemVocabulary()
+        expect(typing.suggestionRow.offer == nil && !typing.suggestionRow.words.contains("Patchpilot"),
+               "drop a removed name on the next render")
         typing.chooseSystem(stale,keepLiteral:false)
         expect(text == "patch","reject detached keyboard suggestion")
     }

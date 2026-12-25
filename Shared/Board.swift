@@ -1056,18 +1056,16 @@ struct Board: View {
         trackpad = false
         offset = 0
     }
-    private func suggestionButtons(_ words:[String],atEdge:Bool) -> some View {
-        let offer = typing.systemOffer ?? typing.systemCompletion
-        let literal = typing.literal
-        let highlighted = typing.highlightedOption
-        return ForEach(Array(words.enumerated()),id:\.offset) { i,word in
-            let best = word == highlighted
+    private func suggestionButtons(_ row:Typing.SuggestionRow,atEdge:Bool) -> some View {
+        ForEach(row.words.indices,id:\.self) { i in
+            let word = row.words[i]
+            let best = word == row.highlighted
             let edge = i == 0 && atEdge
             Button {
-                if let offer, word == offer.trigger || word == offer.output { typing.chooseSystem(offer,keepLiteral:word == offer.trigger) }
+                if let offer = row.offer, word == offer.trigger || word == offer.output { typing.chooseSystem(offer,keepLiteral:word == offer.trigger) }
                 else { typing.choose(word) }
             } label: {
-                Text(word == literal ? "“"+word+"”" : word)
+                Text(word == row.literal ? "“"+word+"”" : word)
                     .font(.system(size:18,weight:best ? .medium : .regular))
                     .foregroundStyle(ink.opacity(best ? 1 : (dark ? 0.75 : 0.88)))
                     .lineLimit(1).fixedSize(horizontal:true,vertical:false)
@@ -1075,7 +1073,7 @@ struct Board: View {
                     .frame(minWidth:0,maxWidth:.infinity,maxHeight:.infinity)
                     .background {
                         if best {
-                            SuggestionHighlight(colors:colors,leadingEdge:edge,animateEntry:literal != nil)
+                            SuggestionHighlight(colors:colors,leadingEdge:edge,animateEntry:row.literal != nil)
                         }
                     }
             }
@@ -1097,9 +1095,9 @@ struct Board: View {
         .accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
     }
 
-    private func suggestionRow(_ words:[String],atEdge:Bool,emoji:EmojiSuggestion?) -> some View {
+    private func suggestionRow(_ row:Typing.SuggestionRow,atEdge:Bool,emoji:EmojiSuggestion?) -> some View {
         SuggestionColumns {
-            suggestionButtons(words,atEdge:atEdge)
+            suggestionButtons(row,atEdge:atEdge)
             if let emoji {
                 emojiButton(emoji).overlay(alignment:.leading) {
                     Rectangle().fill(ink.opacity(dark ? 0.10 : 0.09))
@@ -1202,7 +1200,8 @@ struct Board: View {
                     shortcutButton(action)
                 }
                 let actions = typing.inlineActions
-                let words = typing.displayedOptions
+                let row = typing.suggestionRow
+                let words = row.words
                 // Use the third column for an emoji when there are only
                 // two labels. Don't reserve an empty slot beside it.
                 let match = typing.emojiSuggestion
@@ -1223,9 +1222,9 @@ struct Board: View {
                 } else if words.isEmpty { Color.clear }
                 else {
                     ViewThatFits(in:.horizontal) {
-                        suggestionRow(words,atEdge:action == nil,emoji:third)
+                        suggestionRow(row,atEdge:action == nil,emoji:third)
                         ScrollView(.horizontal,showsIndicators:false) {
-                            suggestionRow(words,atEdge:action == nil,emoji:third)
+                            suggestionRow(row,atEdge:action == nil,emoji:third)
                         }
                         .scrollEdgeEffectHidden()
                         .defaultScrollAnchor(.center)

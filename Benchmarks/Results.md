@@ -1,5 +1,16 @@
 # Ducking keyboard benchmarks
 
+## Build 153 · Suggestion bar
+
+Both layouts now share a single set of labels, highlight and replacement target for each render. It expires with that render. The keyboard still validates a replacement when tapped. The [suggestion bar fixture](Human/README.md#suggestion-bar-preparation) produced identical traces for all 143 typing states compared with [build 152](https://github.com/yajasmalhotra/ducking/commit/59681d9).
+
+| Preparing one suggestion row | Build 152 | Build 153 |
+|---|---:|---:|
+| Median | 9.18 µs | 2.47 µs |
+| p95 | 10.03 µs | 2.59 µs |
+
+Each value is the median of three optimized macOS run percentiles, in order A B B A A B. These are averages over 500 repeated reads per state. A single layout’s data preparation took about 73% less time at the median. This measures a small part of a keystroke and excludes SwiftUI drawing, touch processing, prediction and host insertion.
+
 ## Build 152 · Tool search
 
 Compared with [build 151](https://github.com/yajasmalhotra/ducking/commit/88806fd), ASCII queries now scan ASCII labels for whole words, prefixes and partial matches without splitting each label. Unicode queries and labels still use Swift’s string matching. The [local fixture](Human/README.md#local-tool-search) ran in order A B B A A B. Each cell is the median of three run percentiles on this Mac. Each run timed 600 queries after 30 warm-ups.

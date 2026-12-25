@@ -2654,6 +2654,26 @@ The analyzer reports time to the final target notification, time until the marke
 
 For a cold comparison with Ducking already selected, terminate the test host and install one simulator Release build before each launch. Use the same host and device for both versions, and add `--delayed-focus`. Use order A B B A B A A B, then B A A B A B B A. Save each new trace with its build, block and trial number, then run the analyzer separately on each build's eight files. Keep the first opening separate from the two repeats. To compare Apple English, select it with the globe and verify the selection persists after relaunch. Skip the installation step for Apple since its keyboard ships with the simulator.
 
+## Suggestion bar preparation
+
+This local fixture measures preparation of the words, literal, highlight and iOS text replacement for one layout. It types 24 synthetic drafts into an in-memory host and supplies four fabricated vocabulary entries. The trace mode outputs one row after every tap. Timing mode averages 500 reads at each state and reports percentiles over those averages. The loop includes consuming the fields in a checksum. It excludes model startup, typing the character, view layout, animation and insertion into another app.
+
+Run from the project root on macOS with build 152 in the local Git history. The baseline reads the individual properties used by the old buttons.
+
+```sh
+d=$(mktemp -d)
+git show 59681d9:Shared/Typing.swift > "$d/Typing.swift"
+swiftc -O -j 2 -D LEGACY_ROW Engine/*.swift "$d/Typing.swift" Shared/Transfer.swift Benchmarks/Human/SuggestionRow.swift -o "$d/before"
+swiftc -O -j 2 Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/SuggestionRow.swift -o "$d/after"
+"$d/before" --trace > "$d/before.txt"
+"$d/after" --trace > "$d/after.txt"
+cmp "$d/before.txt" "$d/after.txt"
+for tool in before after after before before after; do
+    echo "$tool"
+    "$d/$tool"
+done
+```
+
 ## Local tool search
 
 The optimized macOS fixture times only the in-memory command matcher. It uses fabricated data at the configured item limits of eight custom writing commands, eight keys and sixteen snippets. The live path searches actions without scanning keys or snippets. The submitted path includes those saved items. Each pass warms up with 30 queries, then times 600 searches across 15 inputs. The count includes warm-up matches and one extra per preview. UI rendering, key events, disk access and provider requests are excluded.

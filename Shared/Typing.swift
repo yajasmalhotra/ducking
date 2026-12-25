@@ -386,7 +386,9 @@ final class Typing: ObservableObject {
         }
     }
     var literal: String? {
-        if let offer = systemOffer ?? systemCompletion { return offer.trigger }
+        (systemOffer ?? systemCompletion)?.trigger ?? spellingLiteral
+    }
+    private var spellingLiteral:String? {
         guard !committed, !replacing.isEmpty, predictions, !options.isEmpty else { return nil }
         return replacing
     }
@@ -394,26 +396,46 @@ final class Typing: ObservableObject {
     // correction, repair memory, or adaptive tap targets.
     private var phraseCompletion:InlineAction?
     private var visibleCompletion:InlineAction? {
-        guard let phraseCompletion, phrase == nil, literal == typed, options.first == typed,
-              systemOffer == nil, systemCompletion == nil else { return nil }
+        guard let completion = eligiblePhrase, systemOffer == nil, systemCompletion == nil else { return nil }
+        return completion
+    }
+    private var eligiblePhrase:InlineAction? {
+        guard let phraseCompletion, phrase == nil, spellingLiteral == typed, options.first == typed else { return nil }
         return phraseCompletion
     }
-    var displayedOptions:[String] {
-        guard let completion = visibleCompletion else { return spellingOptions }
+    // Resolve the system vocabulary once for the whole strip, including
+    // both layouts in ViewThatFits. Never cache a row across edits.
+    struct SuggestionRow {
+        let words:[String]
+        let literal, highlighted:String?
+        let offer:SystemOffer?
+    }
+    var suggestionRow:SuggestionRow {
+        if let systemRow { return systemRow }
+        let literal = spellingLiteral
+        guard let completion = eligiblePhrase else {
+            return SuggestionRow(words:orderedSpellings(literal),literal:literal,
+                                 highlighted:preferredSpelling(literal),offer:nil)
+        }
         var result = [typed,completion.label]
         if let alternative = options.dropFirst().first(where:{ $0.hasPrefix(typed) && $0 != typed }),
            typed.count + completion.label.count + alternative.count <= 24 {
             result.append(alternative)
         }
-        return result
+        return SuggestionRow(words:result,literal:literal,highlighted:completion.label,offer:nil)
     }
-    var highlightedOption:String? { visibleCompletion?.label ?? highlightedSpelling }
-    private var spellingOptions: [String] {
-        if let offer = systemOffer { return [offer.trigger,offer.output] }
-        if let match = systemCompletion {
-            if let best = primaryAlongside(match) { return [match.trigger,best,match.output] }
-            return [match.trigger,match.output]
-        }
+    private var systemRow:SuggestionRow? {
+        let offer:SystemOffer, primary:String?
+        if let expansion = systemOffer { offer = expansion; primary = nil }
+        else if let match = systemCompletion { offer = match; primary = primaryAlongside(match) }
+        else { return nil }
+        let words = primary.map { [offer.trigger,$0,offer.output] } ?? [offer.trigger,offer.output]
+        return SuggestionRow(words:words,literal:offer.trigger,highlighted:primary ?? offer.output,offer:offer)
+    }
+    var displayedOptions:[String] { suggestionRow.words }
+    var highlightedOption:String? { suggestionRow.highlighted }
+    private var spellingOptions:[String] { systemRow?.words ?? orderedSpellings(spellingLiteral) }
+    private func orderedSpellings(_ literal:String?) -> [String] {
         guard let literal else {
             // Keep ranking order intact for corrections and gesture learning.
             guard options.count > 1 else { return options }
@@ -421,7 +443,13 @@ final class Typing: ObservableObject {
             displayed.swapAt(0,1)
             return displayed
         }
-        return Array(([literal]+options.filter { $0 != literal }).prefix(3))
+        var result = [literal]
+        result.reserveCapacity(3)
+        for option in options where option != literal {
+            result.append(option)
+            if result.count == 3 { break }
+        }
+        return result
     }
     private func primaryAlongside(_ match:SystemOffer) -> String? {
         guard replacing == match.trigger, let best = options.first, best != match.trigger,
@@ -431,6 +459,9 @@ final class Typing: ObservableObject {
     private var highlightedSpelling: String? {
         if let offer = systemOffer { return offer.output }
         if let match = systemCompletion { return primaryAlongside(match) ?? match.output }
+        return preferredSpelling(spellingLiteral)
+    }
+    private func preferredSpelling(_ literal:String?) -> String? {
         guard let first = options.first else { return nil }
         // Keep the quoted input available even when it is itself a word.
         // Highlight a matching continuation, never an unrelated rewrite.
