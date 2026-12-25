@@ -558,7 +558,9 @@ struct Board: View {
     var allowPaste = false
     var autoFillSwitch: ((Bool) -> AnyView)? = nil
     @AppStorage("ducking.hand") private var hand = 0
+    // A search lives through a writing preview, only while the palette is open.
     @State private var palette = false
+    @State private var paletteQuery = ""
     @State private var writingChoice:WritingChoice?
     @State private var toolsOpen = false
     @State private var selectionActive = false
@@ -1673,7 +1675,7 @@ struct Board: View {
                             typing.insertAnswer(answer,session:session,replacing:selection)
                         }.id(session)
                     } else if palette {
-                        CommandPalette(settings:typing.preferences,fullAccess:allowPaste,hand:$hand,
+                        CommandPalette(settings:typing.preferences,fullAccess:allowPaste,hand:$hand,query:$paletteQuery,
                                        close:{ palette = false },keyboard:{ resetPanels() },
                                        insert:{ value in
                             guard toolsOpen, palette, typing.permitsTextTools else { return }
@@ -1772,6 +1774,7 @@ struct Board: View {
             if emoji || toolsOpen { resetPanels() }
         }
         #endif
+        .onChange(of:palette) { _,open in if !open { paletteQuery = "" } }
         .onChange(of:typing.field) { _,_ in resetPanels() }
         .onChange(of:typing.inputLayout) { _,_ in resetPanels() }
         .onChange(of:typing.options) { _,_ in showSnippets = false }
@@ -1783,6 +1786,7 @@ struct Board: View {
         toolsOpen = false
         showingGIFs = false
         palette = false
+        paletteQuery = ""
         writingChoice = nil
         emoji = false
         showSnippets = false
@@ -2186,13 +2190,13 @@ private struct CommandPalette:View {
     let settings:Preferences
     let fullAccess:Bool
     @Binding var hand:Int
+    @Binding var query:String
     let close:()->Void
     let keyboard:()->Void
     let insert:(String)->Void
     let write:(WritingChoice?)->Void
     let action:(String)->Void
     let canReview,canGIF:Bool
-    @State private var query = ""
     @State private var searching = false
     private enum Page {
         case commands

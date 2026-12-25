@@ -86,9 +86,10 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"were ready ")
     }
 
-    private func typingFixture(_ scenario:String? = nil) throws -> (XCUIApplication, (String) -> Void, (Double, Double) -> Void) {
+    private func typingFixture(_ scenario:String? = nil, measure:Bool = false) throws -> (XCUIApplication, (String) -> Void, (Double, Double) -> Void) {
         let app = XCUIApplication()
         if let scenario { app.launchArguments = ["--field="+scenario] }
+        if measure { app.launchArguments.append("--measure-switching") }
         app.launch()
         guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
         XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
@@ -2548,13 +2549,22 @@ final class KeyboardUITests: XCTestCase {
         captureScreen("ReplySearch")
         try press("Replies")
         try press("Back to tools")
+        XCTAssertTrue(app.buttons["Clear search"].firstMatch.waitForExistence(timeout:3))
+        XCTAssertTrue(app.buttons["Replies"].firstMatch.exists)
+        captureScreen("RestoredSearch")
         try press("Search commands")
-        if app.buttons["Clear tool search"].firstMatch.exists { try press("Clear tool search") }
+        XCTAssertTrue(app.buttons["Clear tool search"].firstMatch.waitForExistence(timeout:3))
+        try press("Clear tool search")
         enter("translate")
         tap(388,850)
         XCTAssertTrue(app.buttons["Translate to English"].firstMatch.waitForExistence(timeout:4))
         try press("Back to keyboard")
         expectText(field,"hi",ignoreCase:true)
+        try press("Keyboard tools")
+        try press("Search tools")
+        XCTAssertTrue(app.buttons["Search commands"].firstMatch.waitForExistence(timeout:3))
+        XCTAssertFalse(app.buttons["Clear search"].firstMatch.exists)
+        try press("Back to keyboard")
     }
 
     @MainActor func testPaletteAndHand() throws {
@@ -3556,6 +3566,30 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching:.any)["ducking.hello"].firstMatch.waitForExistence(timeout:4))
         capture("Success")
         XCTAssertEqual(settings.frame.minY,baseline,accuracy:1)
+    }
+
+    // Compare against the current session so keyboard switches and system
+    // accessories are measured separately by testKeyboardHeights.
+    @MainActor func testHeightAfterSearch() throws {
+        let (app,enter,tap) = try typingFixture(measure:true)
+        let measure = app.buttons["measureHeight"]
+        func height() throws -> Int {
+            measure.tap()
+            return try XCTUnwrap(Int(measure.value as? String ?? ""))
+        }
+        let initial = try height()
+        XCTAssertGreaterThan(initial,0)
+        for label in ["Keyboard tools","Search tools","Search commands"] {
+            app.buttons[label].firstMatch.tap()
+        }
+        enter("paris")
+        tap(388,850)
+        XCTAssertEqual(try height(),initial)
+        app.buttons["Insert Maps link"].firstMatch.tap()
+        XCTAssertTrue((app.textFields["sample"].value as? String)?.contains("maps.apple.com") == true)
+        XCTAssertEqual(try height(),initial)
+        app.buttons["Clear"].tap()
+        XCTAssertEqual(try height(),initial)
     }
 
     // Light appearance, 3× scale, Ducking selected and English next.
