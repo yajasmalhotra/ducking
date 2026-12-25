@@ -6,6 +6,13 @@ import AppIntentsTesting
 // Use a disposable simulator with Ducking already enabled and selected.
 // The coordinates are measured on a 440 × 956 point portrait iPhone.
 final class KeyboardUITests: XCTestCase {
+    private func captureScreen(_ name:String) {
+        let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
     // Run only on the disposable English fixture with the iOS "omw"
     // shortcut. This exercises the actual UIKit lexicon without injection.
     func testSystemShortcut() throws {
@@ -410,6 +417,126 @@ final class KeyboardUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    // Opt in only on a disposable fixture whose sole shortcut is the
+    // text-only Offer Verification Code action from the setup guide.
+    @MainActor func testShareSheetCode() throws { try shareSheetCode(focused:false) }
+    @MainActor func testShareAfterFocus() throws { try shareSheetCode(focused:true) }
+
+    @MainActor private func shareSheetCode(focused:Bool) throws {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.environment["DUCKING_SHARE_FIXTURE"] == "1" else {
+            throw XCTSkip("Requires a dedicated local Shortcuts fixture")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=code","--share-sample"]
+        app.launch()
+        let offer = app.buttons["Insert code ending in 41"]
+        let field = app.textFields["sample"]
+        let keyboard = app.staticTexts["keyboardShown"]
+        if focused {
+            field.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout:8))
+        }
+        XCTAssertFalse(offer.exists)
+        app.buttons["shareSample"].tap()
+        let action = app.descendants(matching:.any)["Offer Verification Code"].firstMatch
+        guard action.waitForExistence(timeout:6) else { return XCTFail("Shortcut unavailable") }
+        if !action.isHittable { app.swipeUp() }
+        captureScreen("ShareSheet")
+        action.tap()
+        XCTAssertTrue(action.waitForNonExistence(timeout:8))
+        // The host can resign first responder when presenting Share.
+        // A keyboard extension cannot refocus the host's text field.
+        if !focused || !keyboard.waitForExistence(timeout:2) { field.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout:8))
+        guard offer.waitForExistence(timeout:15) else {
+            captureScreen("MissingOffer")
+            return XCTFail("No local code after sharing")
+        }
+        captureScreen("SharedOffer")
+        XCTAssertEqual(field.value as? String,"Write here")
+        offer.tap()
+        expectText(field,"007341")
+        captureScreen("Inserted")
+        app.buttons["Clear"].tap()
+        XCTAssertFalse(offer.waitForExistence(timeout:2))
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
+    @MainActor private func reveal(_ button:XCUIElement,in app:XCUIApplication) throws {
+        // List creates offscreen rows lazily, especially with larger text.
+        for _ in 0..<4 {
+            if button.exists && button.isHittable { return }
+            app.swipeUp()
+        }
+        guard button.exists && button.isHittable else {
+            throw NSError(domain:"Could not reveal setup button",code:1)
+        }
+    }
+
+    @MainActor private func showCodeGuide(_ app:XCUIApplication) throws {
+        XCTAssertTrue(app.navigationBars["AutoFill"].waitForExistence(timeout:6))
+        let guide = app.buttons["ducking.codeGuide"]
+        try reveal(guide,in:app)
+        guide.tap()
+        XCTAssertTrue(app.navigationBars["Share a code"].waitForExistence(timeout:5))
+    }
+
+    @MainActor func testCreateCodeShortcut() async throws {
+        guard #available(iOS 27.0, *),
+              ProcessInfo.processInfo.environment["DUCKING_SHARE_FIXTURE"] == "1" else {
+            throw XCTSkip("Requires a dedicated local Shortcuts fixture")
+        }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        try showCodeGuide(app)
+        let create = app.buttons["ducking.createCodeShortcut"]
+        try reveal(create,in:app)
+        captureScreen("CreateLink")
+        create.tap()
+        let shortcuts = XCUIApplication(bundleIdentifier:"com.apple.shortcuts")
+        XCTAssertTrue(shortcuts.wait(for:.runningForeground,timeout:6))
+        let editor = shortcuts.navigationBars.matching(NSPredicate(format:"identifier CONTAINS %@", "New Shortcut")).firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout:8))
+        captureScreen("NewShortcut")
+        app.activate()
+        XCTAssertTrue(create.waitForExistence(timeout:5))
+    }
+
+    @MainActor func testSelectedCodeGuide() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        app.launch()
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        try showCodeGuide(app)
+        let demo = app.buttons["ducking.codeDemo"]
+        guard demo.waitForExistence(timeout:4) else { return XCTFail("Missing sample") }
+        XCTAssertEqual(demo.label,"Fill sample code ending in 59")
+        captureScreen("ShareGuide")
+        try await actions["OfferCodeIntent"].makeIntent(code:"004-276").run()
+        demo.tap()
+        XCTAssertEqual(demo.label,"Sample filled. Try again")
+        captureScreen("SampleFilled")
+        demo.tap()
+        XCTAssertEqual(demo.label,"Fill sample code ending in 59")
+        app.navigationBars["Share a code"].buttons.firstMatch.tap()
+        app.navigationBars["AutoFill"].buttons["Done"].tap()
+        // The demonstration must leave a live offer untouched.
+        let (host,_,_) = try typingFixture("code")
+        let offer = host.buttons["Insert code ending in 76"]
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        XCTAssertFalse(host.buttons["Insert code ending in 59"].exists)
+        offer.tap()
+        expectText(host.textFields["sample"],"004276")
+    }
+
     @MainActor func testShortcutFromSettings() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let bundle = "com.yajasmalhotra.ducking"
@@ -509,7 +636,7 @@ final class KeyboardUITests: XCTestCase {
         let offer = app.buttons["Insert code ending in 51"]
         let switcher = app.buttons["Switch for AutoFill"]
         XCTAssertTrue(switcher.waitForExistence(timeout:4))
-        try await actions["OfferCodeIntent"].makeIntent(code:"003851").run()
+        try await actions["OfferCodeIntent"].makeIntent(code:"003\u{202F}851").run()
         guard offer.waitForExistence(timeout:5) else { return XCTFail("No code on first box") }
         XCTAssertTrue(switcher.exists && switcher.isHittable)
         if switcher.exists { XCTAssertFalse(switcher.frame.intersects(offer.frame)) }
@@ -998,16 +1125,9 @@ final class KeyboardUITests: XCTestCase {
         tap(24,684)
         expectText(app.textFields["sample"],"4q")
         tap(30,852)
-        symbolShot("AppleDigits")
+        captureScreen("AppleDigits")
         tap(34,797)
-        symbolShot("AppleAlt")
-    }
-
-    private func symbolShot(_ name:String) {
-        let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-        a.name = name
-        a.lifetime = .keepAlways
-        add(a)
+        captureScreen("AppleAlt")
     }
 
     @MainActor func testSymbolDrag() throws {
@@ -1016,7 +1136,7 @@ final class KeyboardUITests: XCTestCase {
         slideFromNumbers(app,to:156,684)
         enter("q")
         expectText(field,"4q")
-        symbolShot("DuckingSlide")
+        captureScreen("DuckingSlide")
         slideFromNumbers(app,to:370,740)
         slideFromNumbers(app,to:219,797)
         enter("p")
@@ -1034,13 +1154,13 @@ final class KeyboardUITests: XCTestCase {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
         tap(30,852)
-        symbolShot("DuckingDigits")
+        captureScreen("DuckingDigits")
         tap(24,740)
         tap(415,740)
         for x in [99.0,159,220,281,341] { tap(x,797) }
         expectText(field,"-\".,?!'")
         tap(34,797)
-        symbolShot("DuckingAlt")
+        captureScreen("DuckingAlt")
         tap(24,740)
         tap(415,740)
         tap(220,797)

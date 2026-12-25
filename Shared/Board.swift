@@ -251,7 +251,14 @@ private struct VerificationBar:View {
             // Keep the same UIKit input-mode control mounted, even if an
             // offer arrives or expires during a press on the keyboard switch.
             switcher?(compact).frame(minWidth:44,maxWidth:compact ? 44 : .infinity,minHeight:44)
-            if let code {
+            if invalid {
+                Text("Copy 4–8 digits").font(.subheadline)
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
+                    .task {
+                        try? await Task.sleep(for:.seconds(2))
+                        if !Task.isCancelled { invalid = false }
+                    }
+            } else if let code {
                 Button {
                     submit { CodeHandoff.redeem(code.id) }
                     self.code = CodeHandoff.current()
@@ -267,18 +274,17 @@ private struct VerificationBar:View {
                 } label: {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Discard code")
-            } else if invalid {
-                Text("Copy 4–8 digits").font(.subheadline)
-                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
-                    .task {
-                        try? await Task.sleep(for:.seconds(2))
-                        if !Task.isCancelled { invalid = false }
-                    }
             }
             if paste {
                 PasteButton(payloadType:String.self) { items in
                     guard items.count == 1, let value = VerificationCode(items[0]) else { invalid = true; return }
-                    submit { value.digits }
+                    invalid = false
+                    submit {
+                        // Pasting the offered digits also uses that offer.
+                        // Leave any unrelated pending code alone.
+                        if let code, code.digits == value.digits { CodeHandoff.discard(code.id) }
+                        return value.digits
+                    }
                 }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
                 .accessibilityLabel("Paste verification code")
             }

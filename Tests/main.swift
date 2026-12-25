@@ -2144,7 +2144,18 @@ do {
     expect(code.digits == "031459" && code.masked == "••59","preserve and mask verification code")
     expect(code.valid(at:issued) && !code.valid(at:issued.addingTimeInterval(-1)) &&
            !code.valid(at:issued.addingTimeInterval(60)),"short verification code lifetime")
-    for invalid in ["", "code 031459", "987", "012345678", "123 456", "👇1234", "1234\n5678",
+    for split in [" ","-","\u{00a0}","\u{202f}","\u{2009}","\u{2011}"] {
+        let selected = VerificationCode("  031"+split+"459\n",now:issued)
+        expect(selected?.digits == code.digits && selected?.masked == code.masked &&
+               selected?.valid(at:issued) == true,"normalize a selected code before masking and storage")
+    }
+    for raw in ["0000","00000","000000","0000000","00000000"] {
+        expect(VerificationCode(raw)?.digits == raw,"preserve every leading zero")
+    }
+    for invalid in ["", "code 031459", "987", "012345678", "123  456", "👇1234", "1234\n5678",
+                    "1234 5678","123-4567","12-3456","123\u{200b}456","123\n456","123\t456",
+                    "1 2 3 4","123.456","123/456","123:456","123-45a","code 031 459",
+                    "https://example.org/031-459","@example.org #031-459","031-459 000-001",
                     "１１２２", "@example.org #1234", "1234."] {
         expect(VerificationCode(invalid) == nil,"decline messages and malformed codes")
     }

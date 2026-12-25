@@ -32,7 +32,7 @@ struct Transfer: Codable {
     }
 }
 
-// Shortcuts supplies a single value selected by the user. Do not parse
+// Paste and Shortcuts supply a single value selected by the user. Do not parse
 // messages, links, or domain-bound SMS payloads. Preserve leading zeroes.
 struct VerificationCode:Codable, Equatable, Sendable {
     let id:UUID
@@ -43,9 +43,18 @@ struct VerificationCode:Codable, Equatable, Sendable {
     init?(_ input:String,now:Date = Date()) {
         guard input.utf8.count <= 32 else { return nil }
         let raw = input.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard Self.accepts(raw) else { return nil }
+        // Some senders format a six-digit code in two groups. Only accept
+        // one separator at the midpoint. Never concatenate two complete
+        // codes, strip arbitrary punctuation or scan surrounding text.
+        let canonical:String
+        if raw.count == 7, " -\u{00A0}\u{2009}\u{202F}\u{2011}".contains(raw[raw.index(raw.startIndex,offsetBy:3)]) {
+            canonical = String(raw.prefix(3) + raw.suffix(3))
+        } else {
+            canonical = raw
+        }
+        guard Self.accepts(canonical) else { return nil }
         id = UUID()
-        digits = raw
+        digits = canonical
         issued = now
     }
 

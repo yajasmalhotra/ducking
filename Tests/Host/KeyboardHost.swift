@@ -75,7 +75,7 @@ import SwiftUI
                 Spacer()
             }
             .padding()
-            .onAppear { focused = scenario != "--field=signin" }
+            .onAppear { focused = scenario != "--field=signin" && !ProcessInfo.processInfo.arguments.contains("--share-sample") }
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--measure-presentation"),
                       let probe = PresentationProbe(application:.shared) else { return }
@@ -127,6 +127,11 @@ import SwiftUI
             focused = true
         }
         if scenario == "--field=code" {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--share-sample") {
+                ShareLink("Share sample",item:"007 341").accessibilityIdentifier("shareSample")
+            }
+            #endif
             Button("Move to start") { selection = TextSelection(insertionPoint:text.startIndex) }
             if let selection, case .selection(let range) = selection.indices,
                !text.isEmpty, range.isEmpty, range.lowerBound == text.startIndex {

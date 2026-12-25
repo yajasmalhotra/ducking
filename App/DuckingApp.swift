@@ -500,10 +500,13 @@ private struct Welcome: View {
 
 struct OfferCodeIntent:AppIntent {
     static let title:LocalizedStringResource = "Offer Verification Code"
-    static let description = IntentDescription("Offer one 4–8 digit code for a minute in a verification field. Only pass the digits, never a message.")
+    static let description = IntentDescription("Offer a selected 4–8 digit code for one minute. Two groups of three digits are fine. Never pass a message.")
     static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static let isDiscoverable = true
     @Parameter(title:"Code") var code:String
+    static var parameterSummary:some ParameterSummary {
+        Summary("Offer \(\.$code) as a verification code")
+    }
 
     func perform() async throws -> some IntentResult {
         try CodeHandoff.offer(code)
@@ -546,7 +549,7 @@ private struct AutoFillGuide:View {
                     Text("Start in the first box. If the app only accepts one digit at a time, type the rest yourself. Ducking never sends a code across multiple fields.")
                 }
                 DisclosureGroup("Paste a copied code") {
-                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy just the 4–8 digits.")
+                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy only the 4–8 digit code. A space or hyphen between two groups of three digits is fine.")
                 }
             } header: {
                 Text("Verification codes")
@@ -566,11 +569,12 @@ private struct AutoFillGuide:View {
                 Text("Choose a password manager or change how iOS handles used codes. Ducking can’t read your inbox or password vault.")
             }
             Section {
-                DisclosureGroup("Offer a code with Shortcuts") {
-                    Text("Add Ducking’s Offer Verification Code action to a shortcut. Pass only the 4–8 digits as text. The offer appears on Ducking in an empty verification field. Check the app and the last two digits before tapping.")
-                    Text("The shortcut can’t verify the site. Use Apple AutoFill for site-specific codes. Never forward entire messages or speak a code to Siri.")
-                    ShortcutsLink()
+                NavigationLink {
+                    CodeShortcutGuide()
+                } label: {
+                    Label("Offer a code with Shortcuts",systemImage:"square.and.arrow.up")
                 }
+                .accessibilityIdentifier("ducking.codeGuide")
                 if let active {
                     Button("Discard code ending in \(active.digits.suffix(2))",role:.destructive) {
                         CodeHandoff.discard(active.id)
@@ -606,6 +610,92 @@ private struct AutoFillGuide:View {
             guard let active else { return }
             await active.waitForExpiry()
             if !Task.isCancelled { self.active = CodeHandoff.current() }
+        }
+    }
+}
+
+// The example is deliberately independent of the pasteboard, text fields,
+// intent and handoff store. Trying it cannot consume a pending offer.
+private struct CodeShortcutGuide:View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+    @State private var editorUnavailable = false
+    @State private var filled = false
+    private let example = VerificationCode("031 459")!
+
+    private var sample:some View {
+        VStack(spacing:16) {
+            Text("Sample code 031 459").font(.headline.monospacedDigit())
+                .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            HStack(spacing:6) {
+                ForEach(Array(example.digits.enumerated()),id:\.offset) { i,digit in
+                    ZStack {
+                        RoundedRectangle(cornerRadius:10,style:.continuous).fill(.quaternary)
+                        if filled {
+                            Text(String(digit)).font(.title2.monospacedDigit().weight(.medium))
+                                .lineLimit(1).minimumScaleFactor(0.5)
+                                .transition(reduceMotion ? .identity : .scale(scale:0.86).combined(with:.opacity))
+                        }
+                    }
+                    .frame(maxWidth:46,minHeight:48)
+                    .animation(reduceMotion ? nil : .snappy(duration:0.23).delay(Double(i)*0.032),value:filled)
+                }
+            }
+            .accessibilityHidden(true)
+            Button {
+                filled.toggle()
+            } label: {
+                if filled {
+                    Label("Try again",systemImage:"arrow.counterclockwise")
+                } else {
+                    Text("Code \(example.masked)").monospacedDigit()
+                }
+            }
+            .buttonStyle(.glass).controlSize(.large)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .accessibilityLabel(filled ? "Sample filled. Try again" : "Fill sample code ending in 59")
+            .accessibilityIdentifier("ducking.codeDemo")
+            Text(filled ? "Ducking fills the code only when you tap." : "Check the last two digits, then tap the code.")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).lineLimit(nil)
+                .fixedSize(horizontal:false,vertical:true)
+                .accessibilityIdentifier("ducking.codeHint")
+        }
+        .frame(maxWidth:.infinity).padding(.vertical,8)
+    }
+
+    var body:some View {
+        List {
+            Section { sample }
+            Section("Set up once") {
+                Label("Tap Edit if it appears. Search for Ducking and add Offer Verification Code.",systemImage:"1.circle")
+                Label("Tap the info button at the bottom. Turn on Show in Share Sheet and tap the checkmark.",systemImage:"2.circle")
+                Label("Tap the input types after Receive. Tap Clear, turn on Text and confirm.",systemImage:"3.circle")
+                Label("Hold Code and choose Shortcut Input. Go back to save.",systemImage:"4.circle")
+                Button {
+                    guard let url = URL(string:"shortcuts://create-shortcut") else { return }
+                    openURL(url) { editorUnavailable = !$0 }
+                } label: {
+                    Label("Create in Shortcuts",systemImage:"plus")
+                        .frame(maxWidth:.infinity,minHeight:44)
+                }
+                .accessibilityIdentifier("ducking.createCodeShortcut")
+            }
+            Section {
+                Text("In apps that support sharing text, select just the code and tap Share. Choose your shortcut.")
+                Text("Return to the trusted app within a minute. Tap the empty code field, check the last two digits and tap the offer above Ducking.")
+            } header: {
+                Text("Use your shortcut")
+            } footer: {
+                Text("Use Apple AutoFill when available. Shortcuts can’t check the site for you. Never share a whole message or speak a code to Siri.")
+            }
+        }
+        .navigationTitle("Share a code")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Couldn’t open Shortcuts",isPresented:$editorUnavailable) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Check that Apple’s Shortcuts app is installed. Open it and tap + to start.")
         }
     }
 }
