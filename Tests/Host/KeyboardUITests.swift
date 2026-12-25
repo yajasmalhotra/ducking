@@ -735,6 +735,67 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((app.textFields["sample"].value as? String)?.lowercased(),"go")
     }
 
+    // Use an empty disposable simulator. Never replace an existing key or
+    // submit a question from this test. Transport is tested with URLProtocol.
+    func testAgentConnection() throws {
+        #if targetEnvironment(simulator)
+        let duck = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        func settings() throws {
+            duck.launch()
+            let customize = duck.buttons["Personalize keyboard"]
+            guard customize.waitForExistence(timeout:8) else { throw XCTSkip("Finish setup first") }
+            customize.tap()
+            let link = duck.buttons["AI agent"]
+            XCTAssertTrue(link.waitForExistence(timeout:5))
+            if !link.isHittable { duck.swipeUp() }
+            link.tap()
+            XCTAssertTrue(duck.secureTextFields["agentKey"].waitForExistence(timeout:5))
+        }
+        try settings()
+        let save = duck.buttons["Save connection"]
+        guard save.exists && !duck.buttons["Remove connection"].exists else { throw XCTSkip("Use a clean Keychain") }
+        let key = duck.secureTextFields["agentKey"]
+        key.tap()
+        key.typeText("testonly")
+        save.tap()
+        let remove = duck.buttons["Remove connection"]
+        guard remove.waitForExistence(timeout:4) else {
+            return XCTFail("Could not save test key. \(duck.staticTexts.allElementsBoundByIndex.map(\.label))")
+        }
+        duck.terminate()
+
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("go")
+        func header(_ x:Double) {
+            tap(x,631)
+            RunLoop.current.run(until:Date().addingTimeInterval(0.45))
+        }
+        header(418)
+        header(85)
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Agent panel"
+        shot.lifetime = .keepAlways
+        add(shot)
+        enter("hi")
+        expectText(field,"go",ignoreCase:true)
+        header(30)
+        header(32)
+        enter("t")
+        expectText(field,"got",ignoreCase:true)
+        app.terminate()
+
+        try settings()
+        XCTAssertTrue(remove.waitForExistence(timeout:4))
+        remove.tap()
+        duck.buttons["Remove key"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout:4))
+        XCTAssertFalse(save.isEnabled)
+        #else
+        throw XCTSkip("Simulator-only Keychain fixture")
+        #endif
+    }
+
     func testAppleImport() throws {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         app.launch()

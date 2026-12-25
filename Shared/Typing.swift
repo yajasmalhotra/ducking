@@ -60,6 +60,19 @@ struct SystemVocabulary: Sendable {
 
 final class Typing: ObservableObject {
     @Published var options = [String]()
+    @Published private(set) var agentSession:UUID?
+    var permitsAgent:Bool { !oneTimeCode && !field.numeric && field != .credential }
+    func openAgent() {
+        guard permitsAgent else { return }
+        agentSession = UUID()
+    }
+    func closeAgent() {
+        if agentSession != nil { agentSession = nil }
+    }
+    func insertAnswer(_ answer:String, session:UUID) {
+        guard agentSession == session, permitsAgent else { return }
+        insertVerbatim(answer)
+    }
     @Published var shift = true
     @Published var symbols = false
     @Published var alternate = false
@@ -452,6 +465,7 @@ final class Typing: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
+        closeAgent()
         endDelete()
         draft = .init()
         cancelReview()

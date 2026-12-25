@@ -855,8 +855,11 @@ struct Board: View {
                     if choosingShortcut { choosingShortcut = false } else { toolsOpen = false }
                 }
                 #if os(iOS)
-                if !choosingShortcut && !typing.field.literal && toolsHint == nil {
-                    Color.clear.frame(width:44,height:1).allowsHitTesting(false)
+                if !choosingShortcut && typing.permitsAgent {
+                    Button("Ask") { typing.openAgent() }
+                        .font(.system(size:15,weight:.semibold))
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                        .accessibilityLabel("Ask your agent")
                 }
                 #endif
                 Text(choosingShortcut ? "Pin a shortcut" : (toolsHint ?? "Keyboard tools"))
@@ -1053,7 +1056,13 @@ struct Board: View {
                     numbers(h)
                 } else if toolsOpen && !calibrating && typing.field != .credential {
                     #if os(iOS)
-                    if showingGIFs && !typing.field.literal {
+                    if let session = typing.agentSession, typing.permitsAgent {
+                        AgentPanel(fullAccess:allowPaste,settings:typing.preferences,close:typing.closeAgent) { answer in
+                            guard typing.agentSession == session else { return }
+                            toolsOpen = false
+                            typing.insertAnswer(answer,session:session)
+                        }.id(session)
+                    } else if showingGIFs && !typing.field.literal {
                         GIFPanel(key:typing.preferences.giphyKey,fullAccess:allowPaste,
                                  settings:typing.preferences) { showingGIFs = false }
                     } else { toolsPanel }
@@ -1114,6 +1123,7 @@ struct Board: View {
         .onDisappear { resetPanels(); showMargins = false }
     }
     private func resetPanels() {
+        typing.closeAgent()
         toolsOpen = false
         showingGIFs = false
         emoji = false

@@ -155,35 +155,44 @@ private struct GIFPreview:View {
 
 // A separate editor with no document proxy, prediction model or defaults.
 // Query characters cannot enter the host app or its learning history.
-private struct GIFQuery:View {
+struct PanelQuery:View {
     @State var text:String
     let settings:Preferences
+    var agentHost:String? = nil
     let cancel:()->Void
     let submit:(String)->Void
     @StateObject private var input = Typing(url:nil,defaults:nil)
     var body:some View {
         let query = $text
         let send = submit
+        let asking = agentHost != nil
+        let limit = asking ? AgentConnection.maxQuestion : 50
         let header = HStack {
             Button(action:cancel) {
                 Image(systemName:"chevron.left").frame(width:44,height:44).contentShape(Rectangle())
-            }.accessibilityLabel("Cancel GIF search")
-            Text(text.isEmpty ? "Search GIFs" : text).lineLimit(1).truncationMode(.head)
-                .foregroundStyle(text.isEmpty ? .secondary : .primary)
-                .frame(maxWidth:.infinity,alignment:.leading)
+            }.accessibilityLabel(asking ? "Cancel question" : "Cancel GIF search")
+            VStack(alignment:.leading,spacing:1) {
+                if let agentHost {
+                    Text(agentHost).font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Text(verbatim:text.isEmpty ? (asking ? "Ask a question" : "Search GIFs") : text)
+                    .lineLimit(1).truncationMode(.head)
+                    .foregroundStyle(text.isEmpty ? .secondary : .primary)
+            }.frame(maxWidth:.infinity,alignment:.leading)
             Button { text = ""; input.refresh() } label: {
                 Image(systemName:"xmark.circle.fill").frame(width:44,height:44).contentShape(Rectangle())
-            }.accessibilityLabel("Clear GIF search")
+            }.accessibilityLabel(asking ? "Clear question" : "Clear GIF search")
         }
         Board(typing:input,systemBackdrop:true,searchHeader:AnyView(header))
             .onAppear {
                 input.predictions = false
                 input.capitalize = false
-                input.returnAction = .search
+                input.returnAction = asking ? .send : .search
                 input.context = { query.wrappedValue }
                 input.insert = { value in
                     if value == "\n" { send(query.wrappedValue) }
-                    else if query.wrappedValue.count+value.count <= 50 { query.wrappedValue += value }
+                    else if query.wrappedValue.count+value.count <= limit { query.wrappedValue += value }
                 }
                 input.erase = {
                     if !query.wrappedValue.isEmpty { query.wrappedValue.removeLast() }
@@ -223,7 +232,7 @@ struct GIFPanel:View {
     }
     var body:some View {
         if editing {
-            GIFQuery(text:query,settings:settings,cancel:{ editing = false }) { text in
+            PanelQuery(text:query,settings:settings,cancel:{ editing = false }) { text in
                 query = text
                 offset = 0
                 editing = false

@@ -254,6 +254,30 @@ do {
     editor.endSession()
     expect(editor.inlineActions.isEmpty,"forget actions across fields")
 }
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var host = ""
+    editor.context = { host }
+    editor.insert = { host += $0 }
+    editor.openAgent()
+    let original = editor.agentSession!
+    editor.endSession()
+    editor.openAgent()
+    editor.insertAnswer("stale",session:original)
+    expect(host.isEmpty,"block answers from previous document")
+    let fresh = editor.agentSession!
+    editor.insertAnswer("Track 9",session:fresh)
+    editor.insertAnswer("duplicate",session:fresh)
+    expect(host == "Track 9" && editor.agentSession == nil,"one explicit verbatim insertion")
+    for field in [Field.credential,.number,.decimal] {
+        editor.configureField(field,capitalization:.none,oneTimeCode:false,predictions:false)
+        editor.openAgent()
+        expect(editor.agentSession == nil,"agent disabled in sensitive fields")
+    }
+    editor.configureField(.normal,capitalization:.none,oneTimeCode:true,predictions:false)
+    editor.openAgent()
+    expect(editor.agentSession == nil,"agent disabled for verification codes")
+}
 typing.capitalize = false
 func typeLine(_ raw: String, prefix: String = "") -> String {
     typing.endSession()
