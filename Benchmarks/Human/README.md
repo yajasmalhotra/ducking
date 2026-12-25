@@ -2585,6 +2585,33 @@ Each run uses a fresh editor and waits for the first suggestions. Each line star
 
 The timed run measures the tap handler and reading its suggestion state. Each group reports count, p50, p95 and p99 in microseconds and total milliseconds. Add both groups' totals within each run before taking the median across runs. The final line counts change notifications, host context reads and replacement eligibility checks. Notifications can be coalesced. These numbers exclude rendering, proxy round trips and keyboard presentation.
 
+### Sustained typing with learning storage
+
+For the build 147 comparison use the same simulator, public `sample` and `errors` fixtures and `Sustained.swift` driver for both builds. Pass `--persist` to create a random, empty defaults suite per process. The driver ends the last session before removing that suite. The extra timer starts after the model is ready and includes field changes, per-field refreshes and waiting for final learning writes. Use trace mode separately from timings.
+
+```sh
+mkdir -p "$d/146"
+git archive 14684ff Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/146" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+for tag in 146 147; do
+    root="$d/146"
+    if [ "$tag" = 147 ]; then root="$PWD"; fi
+    xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$root"/Engine/*.swift "$root"/Shared/Typing.swift "$root"/Shared/Transfer.swift Benchmarks/Human/Sustained.swift -o "$d/tap$tag"
+    for f in sample errors; do
+        xcrun simctl spawn "$id" "$d/tap$tag" "$PWD/Engine/model.tsv" "$d/$f" --persist --trace > "$d/$f.$tag.trace"
+    done
+done
+for f in sample errors; do
+    cmp "$d/$f.146.trace" "$d/$f.147.trace" || exit 1
+done
+for tag in 146 147 147 146 146 147; do
+    for f in sample errors; do
+        echo "$tag $f"
+        xcrun simctl spawn "$id" "$d/tap$tag" "$PWD/Engine/model.tsv" "$d/$f" --persist
+    done
+done
+```
+
 ## Keyboard reappearance
 
 Use an absolute scratch directory `d` and a booted iOS simulator `id`. The first test measures reopening a field on the same editor. It decodes synthetic preferences on every iteration. Imported names are accompanied by up to 64 saved words. Each row gives the number of names, median and p95 in microseconds over 31 repetitions, then the opening choices. File I/O and live UIKit lexicon retrieval are excluded.

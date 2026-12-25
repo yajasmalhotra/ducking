@@ -327,6 +327,29 @@ struct EditMemory {
     }
 }
 
+// Update the in-memory models on every tap. Serialize only their aggregate
+// snapshots on one ordered queue. A rapid burst can supersede a queued
+// write, but must never let an older write overtake a reset or reload.
+struct LearningWrites {
+    private static let queue = DispatchQueue(label:"ducking.learning.persistence",qos:.utility)
+    private var pending:DispatchWorkItem?
+
+    mutating func submit(_ save:@escaping () -> Void) {
+        pending?.cancel()
+        let work = DispatchWorkItem(block:save)
+        pending = work
+        Self.queue.async(execute:work)
+    }
+
+    static func drain() { queue.sync {} }
+
+    mutating func finish() {
+        guard pending != nil else { return }
+        Self.drain()
+        pending = nil
+    }
+}
+
 // Aggregate frequencies only. The order of individual messages and the
 // spellings of words never go into this store. Use a separate reset key
 // so a user can erase usage without losing explicit swipe corrections.
@@ -337,6 +360,7 @@ struct TypingHabits {
     private let key: SymmetricKey
     private var counts: [String:Int]
     private var completed: Int
+    private var writes = LearningWrites()
     var hasHistory:Bool { !counts.isEmpty }
     // In-memory word candidates only. The persisted model remains the same
     // bounded set of keyed frequency counts used for swipe ranking.
@@ -411,6 +435,7 @@ struct TypingHabits {
 
     init(_ store:UserDefaults?) {
         self.store = store
+        if store != nil { LearningWrites.drain() }
         if let data = store?.data(forKey:Self.seed) {
             key = SymmetricKey(data:data)
             counts = store?.dictionary(forKey:Self.list) as? [String:Int] ?? [:]
@@ -450,13 +475,17 @@ struct TypingHabits {
         }
         completed += 1
         guard let store else { return }
-        if store.data(forKey:Self.seed) == nil {
-            store.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
+        writes.submit { [counts,completed,key] in
+            if store.data(forKey:Self.seed) == nil {
+                store.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
+            }
+            var saved = counts
+            saved["completed"] = completed
+            store.set(saved,forKey:Self.list)
         }
-        var saved = counts
-        saved["completed"] = completed
-        store.set(saved,forKey:Self.list)
     }
+
+    mutating func finishWrites() { writes.finish() }
 
     // Use the most specific repeated cue. If both readings are familiar
     // after that cue, a broader phrase must not overrule the tie.
@@ -491,6 +520,7 @@ struct TypingHabits {
     }
 
     mutating func clear() {
+        if store != nil { LearningWrites.drain() }
         store?.removeObject(forKey:Self.list)
         store?.removeObject(forKey:Self.seed)
         self = TypingHabits(store)

@@ -182,13 +182,11 @@ final class Predictor {
         let text: String
         let letters: [Character]
         let prior: Double
-        let mask: UInt32
 
         init(text:String,prior:Double) {
             self.text = text
             self.prior = prior
             letters = Array(text)
-            mask = Self.letterMask(letters)
         }
 
         // Each edit can add or remove at most one distinct letter.
@@ -205,8 +203,14 @@ final class Predictor {
     }
     private var words = [Word]()
     private var openingWords = [Word]()
-    private var starting = [Character:[Int32]]()
-    private var ending = [Character:[Int32]]()
+    // Keep the rejection mask next to the index. Scanning these two
+    // compact lists avoids fetching a full Word for every rejected entry.
+    private struct TapEntry {
+        let index:Int32
+        let mask:UInt32
+    }
+    private var starting = [Character:[TapEntry]]()
+    private var ending = [Character:[TapEntry]]()
     private var language: SwipeLanguage?
     // These are intentional spellings, including short informal words.
     // The same policy applies before touch remapping, in phrase search,
@@ -604,8 +608,9 @@ final class Predictor {
         }
         for (i,word) in words.enumerated() {
             if let first = word.letters.first, let last = word.letters.last {
-                starting[first,default:[]].append(Int32(i))
-                ending[last,default:[]].append(Int32(i))
+                let entry = TapEntry(index:Int32(i),mask:Word.letterMask(word.letters))
+                starting[first,default:[]].append(entry)
+                ending[last,default:[]].append(entry)
             }
         }
         // The empty field and sentence boundaries share a context-free
@@ -616,8 +621,8 @@ final class Predictor {
         for (letters,form) in optionalContractions {
             guard let first = letters.first, let bucket = starting[first] else { continue }
             func prior(_ key:String) -> Double {
-                guard let i = bucket.first(where:{ words[Int($0)].text == key }) else { return 0 }
-                return words[Int(i)].prior
+                guard let i = bucket.first(where:{ words[Int($0.index)].text == key }) else { return 0 }
+                return words[Int(i.index)].prior
             }
             if prior(form)-prior(letters) >= log(4.0) { leadingContractions.insert(letters) }
         }
@@ -728,20 +733,28 @@ final class Predictor {
         // its characters. A swap changes neither set. An interrupted swap
         // adds one letter. A completion can add any number but lose none.
         let mask = Word.letterMask(chars)
-        words.withUnsafeBufferPointer { entries in
-            var i = 0, j = 0
-            while i < a.count || j < b.count {
-                let x = i < a.count ? a[i] : Int32.max
-                let y = j < b.count ? b[j] : Int32.max
-                let index = Int(min(x,y))
-                if x <= y { i += 1 }
-                if y <= x { j += 1 }
-                let other = entries[index].mask
-                let missing = mask & ~other
-                let fits = (completions && missing == 0) ||
-                    (missing.nonzeroBitCount <= limit && (other & ~mask).nonzeroBitCount <= limit)
-                if fits { visit(entries[index]) }
+        // Reject before merging. The ending list needs only repairs,
+        // since every literal completion already occurs in the first list.
+        func next(_ entries:[TapEntry],_ cursor:inout Int,allowPrefix:Bool) -> Int32 {
+            while cursor < entries.count {
+                let item = entries[cursor]
+                cursor += 1
+                let missing = mask & ~item.mask
+                if allowPrefix && missing == 0 { return item.index }
+                if missing.nonzeroBitCount <= limit && (item.mask & ~mask).nonzeroBitCount <= limit {
+                    return item.index
+                }
             }
+            return .max
+        }
+        var i = 0, j = 0
+        var x = next(a,&i,allowPrefix:completions)
+        var y = next(b,&j,allowPrefix:false)
+        while x != .max || y != .max {
+            let index = min(x,y)
+            visit(words[Int(index)])
+            if x == index { x = next(a,&i,allowPrefix:completions) }
+            if y == index { y = next(b,&j,allowPrefix:false) }
         }
     }
     private func rank(_ previous: String, chars:[Character], edits:Int = 0, _ cost: (Word)->Double?) -> [Word] {
@@ -4139,10 +4152,16 @@ final class Predictor {
     // require a different bucket, even when a much later tap is wrong.
     private func nearbyCompletions(_ input:[UInt8], visit:(String,Double,Double)->Void) {
         let a = Int(input[0]-97), b = Int(input[1]-97), c = Int(input[2]-97)
-        var seen = Set<Int>()
+        // All but one probe start with a. Track the 26×26 suffixes
+        // directly, preserving the original order even for repeats.
+        var seen = [UInt32](repeating:0,count:26)
         func scan(_ x:Int,_ y:Int,_ z:Int) {
+            if x == a {
+                let bit = UInt32(1) << z
+                guard seen[y] & bit == 0 else { return }
+                seen[y] |= bit
+            }
             let key = 26+26*26+(x*26+y)*26+z
-            guard seen.insert(key).inserted else { return }
             for item in completionsByStart[key] where item.frequency >= 1.3 {
                 let word = strokes[Int(item.bucket)][Int(item.index)].text
                 if let slip = Self.prefixSlip(input,word) { visit(word,Double(item.frequency),slip) }

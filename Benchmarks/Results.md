@@ -1,5 +1,24 @@
 # Ducking keyboard benchmarks
 
+## Build 147 · Typing with learning enabled
+
+[Reproduction steps](Human/README.md#sustained-typing-with-learning-storage). Compared with [14684ff](https://github.com/yajasmalhotra/ducking/commit/14684ff) on an iOS 27.3 simulator using UIKit spelling and a fresh defaults suite in each process. Results are medians of three runs per build in A B B A A B order. Both builds see 85 ms between synthetic taps, with no wall-clock sleep. Separators include spaces and punctuation.
+
+| Editor metric | Sentences 146 | Sentences 147 | Typo fixtures 146 | Typo fixtures 147 |
+|---|---:|---:|---:|---:|
+| Median letter | 73.92 µs | 68.71 µs | 66.92 µs | 60.63 µs |
+| Letter p95 | 138.96 µs | 128.54 µs | 133.79 µs | 122.92 µs |
+| Median separator | 1,049.75 µs | 130.79 µs | 862.25 µs | 126.04 µs |
+| Separator p95 | 1,386.79 µs | 202.38 µs | 1,099.58 µs | 257.54 µs |
+| Total timed tap work | 4,289.72 ms | 1,446.68 ms | 5,587.40 ms | 2,743.31 ms |
+| Whole replay with session changes | 4,296.29 ms | 1,822.11 ms | 5,629.02 ms | 3,890.28 ms |
+
+Learning updates the active model immediately. A serial writer saves aggregate touch offsets and keyed frequency counts, skipping superseded queued snapshots. The whole replay includes clearing each field, refreshing suggestions and waiting for outstanding writes. These costs matter particularly on the 2,500 short typo fixtures. The simulator driver excludes UI rendering, host proxy latency and initial model loading.
+
+The 17,092 sentence taps and 34,833 typo-fixture taps gave byte-identical traces of field text, Shift, Undo, literal spelling, highlight and displayed suggestions. Counts of editor notifications, context reads and replacement checks also matched. This verifies behavior on those fixtures, without measuring on-device frame times or battery use.
+
+In a separate 103,850-tap run (both inputs twice), sampling the simulator benchmark process with `ps` every 250 ms gave observed peak resident sizes of 143.3 MiB and 144.7 MiB respectively. This single comparison includes the simulator runtime and UIKit. It does not establish an iPhone keyboard extension memory budget.
+
 ## Build 146 · Swipe matching
 
 Compared with [a93392c](https://github.com/yajasmalhotra/ducking/commit/a93392c) using the local macOS Swift 6.4.4 engine benchmark compiled with `-O`. Each cell is the median of three runs per build, ordered A B B A A B. Both builds ran the same synthetic inputs with one Accelerate thread. These timings cover recognition on finger lift and exclude keyboard rendering and host insertion.

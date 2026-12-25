@@ -7,7 +7,12 @@ import UIKit
 @main struct Sustained {
     @MainActor static func main() throws {
         let args = CommandLine.arguments
-        let editor = Typing(url:URL(fileURLWithPath:args[1]),defaults:nil)
+        // Isolate storage per run. Include learning writes without loading
+        // any existing keyboard preferences or reusing a previous run.
+        let suite = "local.ducking.benchmark." + UUID().uuidString
+        let store = args.contains("--persist") ? UserDefaults(suiteName:suite) : nil
+        defer { store?.removePersistentDomain(forName:suite) }
+        let editor = Typing(url:URL(fileURLWithPath:args[1]),defaults:store)
         let checker = UITextChecker()
         editor.systemRecognizes = { word in
             UITextChecker.hasLearnedWord(word) ||
@@ -29,6 +34,7 @@ import UIKit
             _ = RunLoop.main.run(mode:.default,before:deadline)
         }
         precondition(!editor.options.isEmpty)
+        let runStart = DispatchTime.now().uptimeNanoseconds
         var now = 100.0, events = 0, contextReads = 0, replacementChecks = 0
         var letters = [UInt64](), separators = [UInt64]()
         for (index,line) in lines.enumerated() {
@@ -55,6 +61,8 @@ import UIKit
                 }
             }
         }
+        editor.endSession()
+        let runTime = DispatchTime.now().uptimeNanoseconds - runStart
         token.cancel()
         func report(_ group:String,_ times:[UInt64]) {
             let samples = times.sorted()
@@ -66,6 +74,10 @@ import UIKit
             report("letters",letters)
             report("separators",separators)
             print("counts",events,contextReads,replacementChecks)
+            if args.contains("--persist") {
+                precondition(store != nil)
+                print("including session boundaries ms",Double(runTime)/1e6)
+            }
         }
     }
 }

@@ -460,6 +460,7 @@ final class Typing: ObservableObject {
     private var profile = TouchProfile()
     private let defaults: UserDefaults?
     private let storageKey = "ducking.touch.v1"
+    private var profileWrites = LearningWrites()
     private var taps = [TouchProfile.Tap]()
     private var typed = ""
     private var literalKeys = ""
@@ -556,6 +557,7 @@ final class Typing: ObservableObject {
     // capitalization and prediction permissions have been established.
     func beginSession(_ settings:Preferences) {
         if let id = settings.calibrationID, defaults?.string(forKey:storageKey+".seed") != id.uuidString {
+            LearningWrites.drain()
             profile = settings.calibration ?? TouchProfile()
             if let data = try? JSONEncoder().encode(profile) {
                 defaults?.set(data,forKey:storageKey)
@@ -638,6 +640,7 @@ final class Typing: ObservableObject {
     }
     func resetTouchLearning() {
         confirmation = nil
+        LearningWrites.drain()
         profile = TouchProfile()
         defaults?.removeObject(forKey:storageKey)
         taps = []
@@ -654,9 +657,18 @@ final class Typing: ObservableObject {
     }
     private func record(_ taps:[TouchProfile.Tap],word:String) {
         profile.learn(taps,word:word)
-        if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
+        guard let defaults else { return }
+        // Only the aggregate offsets leave the typing thread. Supersede
+        // queued writes during bursts, never a reset or calibration.
+        profileWrites.submit { [profile,storageKey] in
+            if let data = try? JSONEncoder().encode(profile) {
+                defaults.set(data,forKey:storageKey)
+            }
+        }
     }
     func endSession() {
+        profileWrites.finish()
+        habits.finishWrites()
         cancelCase()
         addressSession &+= 1
         if codeSession != nil { codeSession = nil }

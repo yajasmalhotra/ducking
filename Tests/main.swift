@@ -2329,6 +2329,44 @@ reloaded.resetTouchLearning()
 reloaded.tap("r",at:boundary)
 expect(text == "err","reset")
 prefs.removePersistentDomain(forName:suite)
+// A fast burst may replace pending snapshots, never the latest learned
+// values. Check the persisted state without sleeping for the writer.
+do {
+    var history = TypingHabits(prefs)
+    for _ in 0..<128 { history.record(["daily","news"]) }
+    history.finishWrites()
+    expect(prefs.dictionary(forKey:"ducking.typingHabits.v1")?["completed"] as? Int == 128,
+           "all burst updates survive the last habit save")
+    expect(TypingHabits(prefs).bonus("news",after:["daily"]) == history.bonus("news",after:["daily"]),
+           "reloaded habit matches in-memory state")
+    history.record(["daily","news"])
+    history.clear()
+    expect(!TypingHabits(prefs).hasHistory && prefs.data(forKey:"ducking.typingHabits.seed") == nil,
+           "pending history cannot undo reset")
+
+    let editor = fresh()
+    func enterWord() {
+        for c in "tree " {
+            let offset = Layout.centers[c].map { Point($0.x+0.16,$0.y) }
+            editor.tap(String(c),at:offset)
+        }
+    }
+    enterWord()
+    editor.endSession()
+    let key = "ducking.touch.v1"
+    expect(prefs.data(forKey:key) != nil,"session close flushes the last touch profile")
+    enterWord()
+    editor.resetTouchLearning()
+    editor.endSession()
+    expect(prefs.data(forKey:key) == nil,"pending touch save cannot undo reset")
+    enterWord()
+    var calibration = Preferences()
+    calibration.calibrate(nil)
+    editor.apply(calibration)
+    let neutral = try JSONDecoder().decode(TouchProfile.self,from:prefs.data(forKey:key)!)
+    expect(neutral.center("e",fast:true) == Layout.centers["e"],"calibration replaces pending touch learning")
+    prefs.removePersistentDomain(forName:suite)
+}
 print("Touch, context, undo, vocabulary and casing checks complete. Failures:",failed)
 for original in ["fuck","fucking","Fucking","FUCKING","ducking","Ducking"] {
     expect(typeLine(original+" ") == original+" ","preserve "+original)
