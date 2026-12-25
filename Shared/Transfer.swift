@@ -82,7 +82,7 @@ import Security
 import notify
 
 // Only the containing app's guided Practice field supplies this semantic
-// type. A new UUID isolates each lesson. The two notifications carry no
+// type. A new UUID isolates each lesson. The notifications carry no
 // payload and are never triggered by a key press or a draft change.
 struct PracticeField:Equatable {
     private static let prefix = "com.yajasmalhotra.ducking.practice."
@@ -101,8 +101,19 @@ struct PracticeField:Equatable {
     }
     func report(visible:Bool) { notify_post(name(visible)) }
 
+    // A user-requested animation, never a text insertion. The extension
+    // listens only while this specific Practice field has focus.
+    func replay() { notify_post(identifier + ".replay") }
+
     final class Observation {
         private var tokens = [Int32]()
+        init(replay field:PracticeField,action:@escaping @MainActor () -> Void) {
+            var token:Int32 = 0
+            let status = notify_register_dispatch(field.identifier + ".replay",&token,.main) { _ in
+                MainActor.assumeIsolated { action() }
+            }
+            if status == NOTIFY_STATUS_OK { tokens.append(token) }
+        }
         init(_ field:PracticeField,onChange:@escaping @MainActor (Bool) -> Void) {
             for visible in [true,false] {
                 var token:Int32 = 0

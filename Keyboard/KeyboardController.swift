@@ -61,6 +61,7 @@ private final class KeyboardInputView: UIInputView {
 // render a changed key. This also covers two-thumb rollover and control keys.
 private final class KeyPressObserver: UIGestureRecognizer {
     var intensity: CGFloat?
+    weak var practicePlayback:PracticePlayback?
     private var lastPosition: CGPoint?
     private var impact: UIImpactFeedbackGenerator?
     private var selection: UISelectionFeedbackGenerator?
@@ -94,6 +95,7 @@ private final class KeyPressObserver: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        practicePlayback?.cancel()
         // The bottom row has separate SwiftUI gestures. Finish a preceding
         // grid contact before Space or Return can commit out of order.
         if let surface = (view as? KeyboardInputView)?.gridSurface,
@@ -140,11 +142,27 @@ final class KeyboardController: UIInputViewController {
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
+    private var playback:PracticePlayback?
+    private var replayObservation:PracticeField.Observation?
     private var practice:PracticeField? {
         didSet {
             guard practice != oldValue else { return }
             oldValue?.report(visible:false)
-            practice?.report(visible:true)
+            playback?.cancel()
+            replayObservation = nil
+            playback = practice == nil ? nil : PracticePlayback()
+            presses.practicePlayback = playback
+            host?.rootView.practicePlayback = playback
+            if let practice {
+                replayObservation = PracticeField.Observation(replay:practice) { [weak self] in
+                    guard let self, self.active, self.practice == practice,
+                          self.typing.field == .normal, !self.typing.protectedInput,
+                          self.typing.preferences.swipeSensitivity != .off,
+                          !self.textDocumentProxy.hasText else { return }
+                    self.playback?.id = UUID()
+                }
+                practice.report(visible:true)
+            }
         }
     }
     private var vocabularyTask: Task<Void,Never>?
@@ -219,7 +237,7 @@ final class KeyboardController: UIInputViewController {
             allowPaste:paste,autoFillSwitch:{ [weak self] compact in
                 AnyView(Globe(controller:self,autoFill:true,compact:compact))
             },
-            registerGrid:{ [weak self] surface in
+            practicePlayback:playback,registerGrid:{ [weak self] surface in
                 (self?.inputView as? KeyboardInputView)?.gridSurface = surface
             })
         if let host {

@@ -403,6 +403,75 @@ private struct DomainKey:View {
     }
 }
 
+// The miniature lesson and the live letter grid use the same path. The
+// second L needs no loop, pause or lift.
+struct HelloStroke:View {
+    let diameter:CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress:CGFloat = 0
+    private static let letters = Array("HELO")
+    private static let stroke = Layout.path("helo")
+
+    var body:some View {
+        GeometryReader { bounds in
+            let points = Self.stroke.map { CGPoint(x:$0.x*bounds.size.width/10,y:$0.y*bounds.size.height/3) }
+            Path { $0.addLines(points) }
+                .trim(from:0,to:reduceMotion ? 1 : progress)
+                .stroke(Color.blue.opacity(0.78),style:StrokeStyle(lineWidth:diameter/6,lineCap:.round,lineJoin:.round))
+            ForEach(points.indices,id:\.self) { index in
+                Text(String(Self.letters[index]))
+                    .font(.system(size:diameter*0.59,weight:.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width:diameter,height:diameter)
+                    .background(.blue,in:Circle())
+                    .position(points[index])
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id:reduceMotion) {
+            guard !reduceMotion else { return }
+            progress = 0
+            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+            withAnimation(.easeInOut(duration:1.55)) { progress = 1 }
+        }
+    }
+}
+
+#if os(iOS)
+// Separate from the editor and gesture recognizers. No demonstration
+// samples reach the swipe decoder, haptics, learning or the host field.
+@MainActor @Observable final class PracticePlayback {
+    var id:UUID?
+    func cancel() { if id != nil { id = nil } }
+}
+
+private struct PracticeOverlay:View {
+    let playback:PracticePlayback
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let pitch:CGFloat
+
+    var body:some View {
+        // A trim animation can keep its outgoing view alive. Hide the
+        // entire container on touch, even during a second replay.
+        ZStack {
+            if let id = playback.id {
+                HelloStroke(diameter:min(34,pitch*0.86))
+                    .id(id)
+                    .transition(.identity)
+                    .task(id:id) {
+                        do { try await Task.sleep(for:.seconds(3)) } catch { return }
+                        if playback.id == id {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration:0.16)) { playback.cancel() }
+                        }
+                    }
+            }
+        }
+        .opacity(playback.id == nil ? 0 : 1)
+    }
+}
+#endif
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
@@ -419,6 +488,7 @@ struct Board: View {
     @State private var showSnippets = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
+    var practicePlayback:PracticePlayback? = nil
     var registerGrid: (UIView) -> Void = { _ in }
     #endif
     @State private var showMargins = false
@@ -538,6 +608,9 @@ struct Board: View {
             return
         }
         if trail.isEmpty && gridControl == nil {
+            #if os(iOS)
+            practicePlayback?.cancel()
+            #endif
             let hit = tapGrid(w,h).resolve(Point(start.x/w,start.y/h))
             if hit == .ignored { return }
             if hit == .delete || hit == .shift {
@@ -738,6 +811,14 @@ struct Board: View {
                 deleteKey.padding(.leading,TapGrid.controlSpacing*w).frame(width:1.5*w)
             }.frame(height:h).disabled(calibrating || trackpad)
         }
+        #if os(iOS)
+        .overlay {
+            if let practicePlayback, !showingSymbols, !trackpad {
+                PracticeOverlay(playback:practicePlayback,pitch:min(w,h))
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         .overlay { preview(w,h).allowsHitTesting(false).accessibilityHidden(true) }
         .frame(width:10*w+2*outerInset,height:3*h+topSlop,alignment:.bottom)
         .contentShape(Rectangle())
@@ -1350,6 +1431,19 @@ struct Board: View {
             }
             #endif
         }
+        #if os(iOS)
+        .onChange(of:practicePlayback?.id) { _,request in
+            guard request != nil else { return }
+            // Show the letter grid for an explicit replay. Keep any in-progress
+            // question or GIF search intact and never cover it with the lesson.
+            guard !showingGIFs, typing.agentSession == nil else {
+                practicePlayback?.cancel()
+                return
+            }
+            if typing.symbols { typing.symbols = false; typing.alternate = false }
+            if emoji || toolsOpen { resetPanels() }
+        }
+        #endif
         .onChange(of:typing.field) { _,_ in resetPanels() }
         .onChange(of:typing.inputLayout) { _,_ in resetPanels() }
         .onChange(of:typing.options) { _,_ in showSnippets = false }

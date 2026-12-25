@@ -38,6 +38,9 @@ import AuthenticationServices
     @State private var shared = false
     @State private var draft = ""
     @State private var lesson:PracticeLesson?
+    @Environment(\.openURL) private var openURL
+    @State private var returningToPractice = false
+    @State private var settingsUnavailable = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var practicing: Bool
     @AppStorage("ducking.setup") private var setup: SetupStep =
@@ -55,16 +58,30 @@ import AuthenticationServices
     var body: some Scene {
         WindowGroup {
             Group {
-                if setup == .done {
+                if setup == .done || setup == .practice {
                     home
                 } else {
                     Welcome(step:$setup)
                 }
             }
             .sheet(isPresented:guideBinding(inSettings:false)) { guide }
-            .onChange(of:setup) { _, stage in
-                lesson = stage == .done && draft.isEmpty ? PracticeLesson() : nil
-                if stage == .done { practicing = true }
+            .onChange(of:setup,initial:true) { previous,stage in
+                if stage == .practice {
+                    // A cold launch restores only a quiet invitation. Drafts
+                    // and the extension's field identifier stay in memory.
+                    let session = PracticeLesson()
+                    if !draft.isEmpty { session.attempt = .retry }
+                    lesson = session
+                    if previous != stage { practicing = true }
+                } else if stage != .done {
+                    lesson = nil
+                    practicing = false
+                }
+            }
+            .onChange(of:lesson?.selected) { _,selected in
+                // Visiting Settings or typing with another keyboard says
+                // nothing about whether Ducking has actually appeared.
+                if selected == true && setup == .practice { setup = .done }
             }
         }
     }
@@ -94,8 +111,31 @@ import AuthenticationServices
                 Label("Hello! Try another word.",systemImage:"checkmark.circle.fill")
                     .accessibilityIdentifier("ducking.hello")
             case .choose:
-                Label("Hold the globe and choose Ducking. If it’s missing, tap Keyboard setup below.",systemImage:"globe")
-                    .accessibilityIdentifier("ducking.chooseKeyboard")
+                if practicing {
+                    if setup == .practice {
+                        hintRow(switchHint,action:addKeyboard)
+                    } else {
+                        switchHint
+                    }
+                } else if setup == .practice {
+                    HStack {
+                        Button { practicing = true } label: {
+                            Label("Resume setup",systemImage:"keyboard")
+                                .frame(minHeight:44)
+                        }
+                        .accessibilityIdentifier("ducking.resumeSetup")
+                        Spacer(minLength:0)
+                        Button {
+                            setup = .done
+                            self.lesson = nil
+                        } label: {
+                            Image(systemName:"xmark").frame(width:44,height:44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Dismiss setup reminder")
+                        .accessibilityIdentifier("ducking.dismissSetup")
+                    }
+                }
             case .retry:
                 Button {
                     draft = ""
@@ -105,14 +145,57 @@ import AuthenticationServices
                         .frame(minHeight:44)
                 }.accessibilityIdentifier("ducking.retry")
             case .prompt:
-                Label(lesson.swipe ? "Swipe H → E → L → O." : "Type hello.",
-                      systemImage:lesson.swipe ? "hand.draw" : "keyboard")
+                let hint = Label(lesson.swipe ? "Swipe H → E → L → O." : "Type hello.",
+                                 systemImage:lesson.swipe ? "hand.draw" : "keyboard")
                     .accessibilityIdentifier("ducking.practiceTip")
+                if lesson.swipe && draft.isEmpty {
+                    hintRow(hint,action:Button {
+                        lesson.field.replay()
+                    } label: {
+                        Text("Show swipe").fontWeight(.medium).frame(minHeight:44)
+                    }.accessibilityIdentifier("ducking.showSwipe"))
+                } else {
+                    hint
+                }
             }
         }
         .font(.subheadline)
         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
         .animation(reduceMotion ? nil : .smooth(duration:0.22),value:lesson.step)
+    }
+
+    private func hintRow(_ hint:some View,action:some View) -> some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:12) { hint.fixedSize(); Spacer(minLength:0); action.fixedSize() }
+            VStack(alignment:.leading,spacing:0) { hint; action }
+        }
+    }
+
+    private var switchHint:some View {
+        Label("Hold the globe for Ducking.",systemImage:"globe")
+            .fixedSize(horizontal:false,vertical:true)
+            .accessibilityIdentifier("ducking.chooseKeyboard")
+    }
+
+    private var addKeyboard:some View {
+        Button {
+            guard let url = URL(string:UIApplication.openSettingsURLString) else {
+                settingsUnavailable = true
+                return
+            }
+            returningToPractice = true
+            practicing = false
+            openURL(url) { opened in
+                if !opened {
+                    returningToPractice = false
+                    settingsUnavailable = true
+                }
+            }
+        } label: {
+            Text("Add in Settings").fontWeight(.medium).frame(minHeight:44)
+        }
+        .accessibilityHint("Open Settings to enable Ducking if it’s missing.")
+        .accessibilityIdentifier("ducking.addKeyboard")
     }
 
     private var home: some View {
@@ -127,7 +210,7 @@ import AuthenticationServices
                 } header: {
                     Text("Practice")
                 } footer: {
-                    if let lesson { practiceHint(lesson) }
+                    if let lesson, practicing || setup == .practice { practiceHint(lesson) }
                 }
                 Section {
                     Button { showingSettings = true } label: {
@@ -173,7 +256,9 @@ import AuthenticationServices
             guard let session = lesson else { return }
             let sample = text.prefix(17)
             let word = sample.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-            if session.step == .success || sample.count > 16 || word.contains(where: { $0.isWhitespace }) {
+            if setup == .practice && !session.selected {
+                session.attempt = word.isEmpty ? .prompt : .retry
+            } else if session.step == .success || sample.count > 16 || word.contains(where: { $0.isWhitespace }) {
                 lesson = nil
             } else if word.isEmpty {
                 session.attempt = .prompt
@@ -188,12 +273,21 @@ import AuthenticationServices
                 session.attempt = "hello".hasPrefix(word) ? .prompt : .retry
             }
         }
+        .alert("Add Ducking in Settings",isPresented:$settingsUnavailable) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Go to General → Keyboard → Keyboards → Add New Keyboard and choose Ducking.")
+        }
         .sheet(isPresented:$showingSettings) {
             Personalization().sheet(isPresented:guideBinding(inSettings:true)) { guide }
         }
         .onChange(of:scene,initial:true) { _, phase in
             if phase == .background { speech.cancel() }
             if phase == .active {
+                if returningToPractice {
+                    returningToPractice = false
+                    practicing = lesson != nil
+                }
                 #if targetEnvironment(simulator)
                 // The dedicated simulator already completed setup. Let its
                 // launcher reopen Practice without changing device onboarding.
@@ -300,19 +394,13 @@ import AuthenticationServices
 // visits L once, the same gesture used to produce the double letter.
 private struct SwipeLesson: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var progress: CGFloat = 0
     @State private var replay = 0
-    private static let letters = "helo"
-    private let stroke = Layout.path(SwipeLesson.letters)
 
     var body: some View {
         VStack(spacing:10) {
             GeometryReader { bounds in
                 let pitch = bounds.size.width / 10
                 let height = bounds.size.height / 3
-                let trace = Path { path in
-                    path.addLines(stroke.map { CGPoint(x:$0.x*pitch,y:$0.y*height) })
-                }
                 ZStack {
                     ForEach(Layout.rows.flatMap { Array($0) },id:\.self) { letter in
                         if let key = Layout.centers[letter] {
@@ -327,18 +415,7 @@ private struct SwipeLesson: View {
                                 .position(x:key.x*pitch,y:key.y*height)
                         }
                     }
-                    trace.trim(from:0,to:reduceMotion ? 1 : progress)
-                        .stroke(Color.accentColor.opacity(0.75),style:StrokeStyle(lineWidth:4,lineCap:.round,lineJoin:.round))
-                    ForEach(Array(Self.letters),id:\.self) { letter in
-                        if let key = Layout.centers[letter] {
-                            Text(String(letter).uppercased())
-                                .font(.system(size:14,weight:.bold))
-                                .foregroundStyle(.white)
-                                .frame(width:24,height:24)
-                                .background(.tint,in:Circle())
-                                .position(x:key.x*pitch,y:key.y*height)
-                        }
-                    }
+                    HelloStroke(diameter:24).id(replay)
                 }
                 .accessibilityHidden(true)
             }.frame(height:102)
@@ -349,18 +426,11 @@ private struct SwipeLesson: View {
                 }.accessibilityIdentifier("ducking.replay")
             }
         }
-        .task(id:replay) {
-            guard !reduceMotion else { return }
-            progress = 0
-            try? await Task.sleep(for:.milliseconds(320))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration:1.55)) { progress = 1 }
-        }
     }
 }
 
 private enum SetupStep: String {
-    case welcome, calibrated, instructions, done
+    case welcome, calibrated, instructions, practice, done
 }
 
 private struct Welcome: View {
@@ -463,13 +533,13 @@ private struct Welcome: View {
         .safeAreaInset(edge:.bottom) {
             VStack(spacing:8) {
                 Button {
-                    if returned { step = .done } else { openSettings() }
+                    if returned { step = .practice } else { openSettings() }
                 } label: {
                     Text(returned ? "Open Practice" : "Open Settings").frame(maxWidth:.infinity)
                 }.buttonStyle(.glassProminent).controlSize(.large)
                     .accessibilityIdentifier(returned ? "ducking.openPractice" : "ducking.settings")
                 Button {
-                    if returned { openSettings() } else { step = .done }
+                    if returned { openSettings() } else { step = .practice }
                 } label: {
                     Text(returned ? "Open Settings" : "Open Practice")
                         .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
