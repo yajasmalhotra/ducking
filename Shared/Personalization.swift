@@ -152,6 +152,7 @@ struct Personalization: View {
                             Text(mode.rawValue.capitalized).tag(mode)
                         }
                     }
+                    .accessibilityIdentifier("ducking.swipeSensitivity")
                     .frame(minHeight:44)
                     .contentShape(Rectangle())
                     ViewThatFits(in:.horizontal) {

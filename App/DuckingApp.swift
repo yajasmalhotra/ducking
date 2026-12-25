@@ -9,9 +9,10 @@ import AuthenticationServices
 }
 
 @MainActor @Observable private final class PracticeLesson {
+    static let word = "hello"
     enum Step { case choose, prompt, retry, success }
     let field = PracticeField()
-    let swipe = Preferences.load().swipeSensitivity != .off
+    var swipe = Preferences.load().swipeSensitivity != .off
     @ObservationIgnored private var observation:PracticeField.Observation?
     var selected = false
     var attempt:Step = .prompt
@@ -27,6 +28,55 @@ import AuthenticationServices
     var placeholder:String {
         if !selected { return "Try Ducking here" }
         return swipe ? "Swipe hello" : "Type hello"
+    }
+}
+
+// Use the window's traits here. The keyboard can change the available
+// height without a rotation, so don't infer orientation from the list.
+private struct PracticeLayout<Content:View>:View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var vertical
+    @ViewBuilder let content:(_ compact:Bool, _ landscape:Bool) -> Content
+
+    var body:some View {
+        let compact = vertical == .compact || typeSize.isAccessibilitySize
+        NavigationStack {
+            content(compact,vertical == .compact)
+                .navigationBarTitleDisplayMode(compact ? .inline : .automatic)
+        }
+    }
+}
+
+private struct PracticeLetters:View {
+    private static let target = Array(PracticeLesson.word.uppercased())
+    let prefix:String
+    @Namespace private var letters
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body:some View {
+        // Text and lesson state can change in separate rendering passes.
+        let target = Self.target
+        let count = min(target.count-1,prefix.count)
+        HStack(spacing:12) {
+            Image(systemName:"keyboard")
+            HStack(spacing:5) {
+                ForEach(target.indices,id:\.self) { index in
+                    Text(String(target[index]))
+                        .foregroundStyle(index == count ? Color.accentColor : index < count ? Color.secondary : Color.primary)
+                        .overlay(alignment:.bottom) {
+                            if index == count {
+                                Capsule().fill(.tint).frame(height:2).offset(y:2)
+                                    .matchedGeometryEffect(id:"letter",in:letters)
+                            }
+                        }
+                }
+            }
+            .font(.system(.headline,design:.rounded))
+            .animation(reduceMotion ? nil : .smooth(duration:0.16),value:count)
+        }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("Next letter \(String(target[count])), \(count + 1) of \(target.count)")
+        .accessibilityIdentifier("ducking.practiceTip")
     }
 }
 
@@ -106,7 +156,7 @@ import AuthenticationServices
         }
     }
 
-    private func practiceHint(_ lesson:PracticeLesson) -> some View {
+    private func practiceHint(_ lesson:PracticeLesson, inline:Bool = false) -> some View {
         Group {
             switch lesson.step {
             case .success:
@@ -116,7 +166,7 @@ import AuthenticationServices
                     Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
                         .transition(reduceMotion ? .identity : .scale(scale:0.6).combined(with:.opacity))
                 }.accessibilityIdentifier("ducking.hello")
-                hintRow(ready,action:Button {
+                hintRow(ready,inline:inline,action:Button {
                     autoFill.presented = true
                 } label: {
                     Text("AutoFill & codes").fontWeight(.medium).frame(minHeight:44)
@@ -124,7 +174,7 @@ import AuthenticationServices
             case .choose:
                 if practicing {
                     if setup == .practice {
-                        hintRow(switchHint,action:addKeyboard)
+                        hintRow(switchHint,inline:inline,action:addKeyboard)
                     } else {
                         switchHint
                     }
@@ -156,29 +206,41 @@ import AuthenticationServices
                         .frame(minHeight:44)
                 }.accessibilityIdentifier("ducking.retry")
             case .prompt:
-                let hint = Label(lesson.swipe ? "Swipe H → E → L → O." : "Type hello.",
-                                 systemImage:lesson.swipe ? "hand.draw" : "keyboard")
-                    .accessibilityIdentifier("ducking.practiceTip")
                 if lesson.swipe && draft.isEmpty {
-                    hintRow(hint,action:Button {
+                    let hint = Label {
+                        ViewThatFits(in:.horizontal) {
+                            Text("Swipe H → E → L → O.").fixedSize()
+                            // Keep the path together at the largest text
+                            // sizes without shrinking the action below it.
+                            Text("H → E → L → O").lineLimit(1).minimumScaleFactor(0.75)
+                        }
+                    } icon: { Image(systemName:"hand.draw") }
+                    .accessibilityLabel("Swipe from H to E to L to O")
+                    .accessibilityIdentifier("ducking.practiceTip")
+                    hintRow(hint,inline:inline,action:Button {
                         lesson.field.replay()
                     } label: {
                         Text("Show swipe").fontWeight(.medium).frame(minHeight:44)
                     }.accessibilityIdentifier("ducking.showSwipe"))
                 } else {
-                    hint
+                    let prefix = draft.prefix(17).trimmingCharacters(in:.whitespacesAndNewlines)
+                    PracticeLetters(prefix:prefix)
                 }
             }
         }
         .font(.subheadline)
-        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+        .frame(maxWidth:.infinity,minHeight:44,alignment:inline ? .trailing : .leading)
         .animation(reduceMotion ? nil : .smooth(duration:0.22),value:lesson.step)
     }
 
-    private func hintRow(_ hint:some View,action:some View) -> some View {
-        ViewThatFits(in:.horizontal) {
-            HStack(spacing:12) { hint.fixedSize(); Spacer(minLength:0); action.fixedSize() }
-            VStack(alignment:.leading,spacing:0) { hint; action }
+    @ViewBuilder private func hintRow(_ hint:some View,inline:Bool,action:some View) -> some View {
+        if inline {
+            HStack(spacing:10) { hint.labelStyle(.iconOnly); action }
+        } else {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:12) { hint.fixedSize(); Spacer(minLength:0); action.fixedSize() }
+                VStack(alignment:.leading,spacing:0) { hint; action }
+            }
         }
     }
 
@@ -210,18 +272,28 @@ import AuthenticationServices
     }
 
     private var home: some View {
-        NavigationStack {
+        PracticeLayout { compact,landscape in
             List {
                 Section {
-                    TextField(lesson?.placeholder ?? "Try swiping hello world",text:$draft,axis:.vertical)
-                        .textContentType(lesson.map { UITextContentType(rawValue:$0.field.identifier) })
-                        .lineLimit(3...6)
-                        .focused($practicing)
-                        .accessibilityIdentifier("ducking.practice")
+                    // Keep the editor in the same view hierarchy across
+                    // rotations so the selection and keyboard stay attached.
+                    HStack(spacing:12) {
+                        TextField(lesson?.placeholder ?? "Try swiping hello world",text:$draft,axis:.vertical)
+                            .textContentType(lesson.map { UITextContentType(rawValue:$0.field.identifier) })
+                            .lineLimit(compact ? 1...3 : 3...6)
+                            .focused($practicing)
+                            .accessibilityLabel("Practice")
+                            .accessibilityIdentifier("ducking.practice")
+                        if landscape, practicing, let lesson {
+                            practiceHint(lesson,inline:true)
+                                .buttonStyle(.borderless)
+                                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        }
+                    }
                 } header: {
-                    Text("Practice")
+                    if !compact { Text("Practice") }
                 } footer: {
-                    if let lesson, practicing || setup == .practice { practiceHint(lesson) }
+                    if let lesson, practicing ? !landscape : setup == .practice { practiceHint(lesson) }
                 }
                 Section {
                     Button { showingSettings = true } label: {
@@ -265,6 +337,11 @@ import AuthenticationServices
                 }
             }
         }
+        .onChange(of:showingSettings) { _,presented in
+            if !presented, let lesson {
+                lesson.swipe = Preferences.load().swipeSensitivity != .off
+            }
+        }
         .onChange(of:draft) { previous,text in
             guard let session = lesson else { return }
             let sample = text.prefix(17)
@@ -277,13 +354,13 @@ import AuthenticationServices
                 session.attempt = .prompt
             } else if !session.selected {
                 session.attempt = .retry
-            } else if word == "hello" {
+            } else if word == PracticeLesson.word {
                 // A space after a word typed with another keyboard isn't a new attempt.
                 if previous.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() != word {
                     session.attempt = .success
                 }
             } else {
-                session.attempt = "hello".hasPrefix(word) ? .prompt : .retry
+                session.attempt = PracticeLesson.word.hasPrefix(word) ? .prompt : .retry
             }
         }
         .alert("Add Ducking in Settings",isPresented:$settingsUnavailable) {
@@ -488,7 +565,7 @@ private struct Welcome: View {
                                     complete:save,restart:resumed ? startOver : nil)
                     .transition(reduceMotion ? .identity : .opacity)
             } else {
-                instructions.transition(reduceMotion ? .identity : .move(edge:.trailing).combined(with:.opacity))
+                instructions.transition(reduceMotion ? .identity : .offset(y:12).combined(with:.opacity))
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration:0.32),value:step)

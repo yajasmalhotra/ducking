@@ -2145,7 +2145,11 @@ final class KeyboardUITests: XCTestCase {
         let skip = app.buttons["ducking.skipCalibration"]
         XCTAssertTrue(skip.waitForExistence(timeout:5))
         skip.tap()
-        app.buttons["ducking.openPractice"].tap()
+        let open = app.buttons["ducking.openPractice"]
+        guard open.waitForExistence(timeout:4), open.wait(for:\.isHittable,toEqual:true,timeout:3) else {
+            throw NSError(domain:"Open Practice unavailable after Skip",code:1)
+        }
+        open.tap()
         return app
     }
 
@@ -2313,6 +2317,119 @@ final class KeyboardUITests: XCTestCase {
         }
     }
 
+    @MainActor func testPracticeLetterHints() throws {
+        let app = try launchPractice()
+        let field = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        let tip = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        let show = app.buttons["ducking.showSwipe"].firstMatch
+        let guide = app.buttons["ducking.practiceAutoFill"].firstMatch
+        func visible(_ control:XCUIElement) {
+            // XCUITest can scroll to offscreen buttons automatically on tap.
+            // A new user must be able to see the entire control first.
+            XCTAssertTrue(control.isHittable)
+            XCTAssertGreaterThanOrEqual(control.frame.height,43.99)
+            XCTAssertLessThanOrEqual(control.frame.maxY,609)
+            XCTAssertGreaterThanOrEqual(control.frame.minY,field.frame.maxY)
+        }
+        guard show.waitForExistence(timeout:10) else { return XCTFail("Select Ducking with swipe enabled") }
+        visible(show)
+        func next(_ letter:String, _ index:Int) {
+            let expected = "Next letter " + letter + ", " + String(index) + " of 5"
+            XCTAssertTrue(tip.wait(for:\.label,toEqual:expected,timeout:3),expected)
+            XCTAssertFalse(show.exists)
+            XCTAssertTrue(field.isHittable)
+            XCTAssertLessThanOrEqual(tip.frame.maxY,609)
+        }
+        tapCalibrationKey("h",in:app)
+        next("E",2)
+        tapCalibrationKey("e",in:app)
+        next("L",3)
+        captureScreen("Partial")
+        tapCalibrationKey("l",in:app)
+        next("L",4)
+        app.coordinate(withNormalizedOffset:CGVector(dx:408.0/440,dy:797.0/956)).tap()
+        next("L",3)
+        tapCalibrationKey("l",in:app)
+        tapCalibrationKey("l",in:app)
+        next("O",5)
+        captureScreen("LastLetter")
+        tapCalibrationKey("o",in:app)
+        guard guide.waitForExistence(timeout:5) else { return XCTFail("Missing AutoFill action") }
+        visible(guide)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"hello")
+        captureScreen("Success")
+    }
+
+    // Only use on a disposable simulator with the default sensitivity.
+    @MainActor func testPracticeSwipeSetting() throws {
+        let app = try launchPractice()
+        let show = app.buttons["ducking.showSwipe"].firstMatch
+        let field = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        let tip = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        guard show.waitForExistence(timeout:10) else { return XCTFail("Start with swipe enabled") }
+        func choose(_ mode:String) throws {
+            app.buttons["Dismiss keyboard"].tap()
+            app.buttons["Personalize keyboard"].tap()
+            XCTAssertTrue(app.navigationBars["Personalize"].waitForExistence(timeout:5))
+            let picker = app.descendants(matching:.any)["ducking.swipeSensitivity"].firstMatch
+            for _ in 0..<5 {
+                if picker.exists && picker.isHittable { break }
+                app.swipeUp(velocity:.slow)
+            }
+            guard picker.exists, picker.isHittable else {
+                captureScreen("MissingSwipePicker")
+                throw NSError(domain:"Missing swipe sensitivity",code:1)
+            }
+            captureScreen("ChangeTo"+mode)
+            picker.tap()
+            let option = app.buttons[mode].firstMatch
+            guard option.waitForExistence(timeout:3) else {
+                captureScreen("NoOption")
+                throw NSError(domain:"Swipe mode unavailable",code:1)
+            }
+            option.tap()
+            app.navigationBars["Personalize"].buttons["Done"].tap()
+            field.tap()
+            XCTAssertTrue(tip.waitForExistence(timeout:7))
+        }
+        try choose("Off")
+        XCTAssertFalse(show.exists)
+        XCTAssertEqual(tip.label,"Next letter H, 1 of 5")
+        captureScreen("TapOnly")
+        tapCalibrationKey("h",in:app)
+        XCTAssertTrue(tip.wait(for:\.label,toEqual:"Next letter E, 2 of 5",timeout:3))
+        app.buttons["Clear sample"].tap()
+        try choose("Balanced")
+        XCTAssertTrue(show.waitForExistence(timeout:5))
+        captureScreen("SwipeRestored")
+    }
+
+    @MainActor func testPracticeRotation() throws {
+        let app = try launchPractice()
+        let show = app.buttons["ducking.showSwipe"].firstMatch
+        let field = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        guard show.waitForExistence(timeout:10) else { return XCTFail("Select Ducking with swipe enabled") }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        guard show.wait(for:\.isHittable,toEqual:true,timeout:4) else {
+            captureScreen("HiddenSide")
+            return XCTFail("Replay hidden on rotation")
+        }
+        captureScreen("Side")
+        XCTAssertTrue(field.isHittable)
+        XCTAssertEqual(app.frame.height,440)
+        XCTAssertGreaterThanOrEqual(show.frame.minX,field.frame.maxX)
+        XCTAssertLessThanOrEqual(max(show.frame.maxY,field.frame.maxY),210)
+        XCTAssertGreaterThanOrEqual(show.frame.height,44)
+        show.tap()
+        XCTAssertTrue(field.isHittable)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(show.wait(for:\.isHittable,toEqual:true,timeout:4))
+        captureScreen("Back")
+        tapCalibrationKey("h",in:app)
+        XCTAssertEqual((field.value as? String)?.lowercased(),"h")
+    }
+
     @MainActor func testLiveSwipeLesson() async throws {
         let app = try launchPractice()
         let entry = app.descendants(matching:.any)["ducking.practice"].firstMatch
@@ -2322,6 +2439,7 @@ final class KeyboardUITests: XCTestCase {
             return XCTFail("No replay button with Ducking selected")
         }
         let empty = entry.value as? String
+        XCTAssertTrue(show.isHittable)
         try checkStroke("BeforeStroke",visible:false)
         show.tap()
         try await Task.sleep(for:.milliseconds(850))
@@ -2393,8 +2511,12 @@ final class KeyboardUITests: XCTestCase {
         let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
         let hint = app.descendants(matching:.any)["ducking.chooseKeyboard"].firstMatch
         guard ready.waitForExistence(timeout:12) else { return XCTFail("Start with Ducking") }
+        let field = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        for c in "he" { tapCalibrationKey(c,in:app) }
+        XCTAssertTrue(ready.wait(for:\.label,toEqual:"Next letter L, 3 of 5",timeout:3))
+        let apple = app.keys.matching(NSPredicate(format:"label ==[c] 'h'")).firstMatch
         globe()
-        XCTAssertTrue(app.keys["H"].waitForExistence(timeout:6))
+        XCTAssertTrue(apple.waitForExistence(timeout:6))
         XCTAssertTrue(hint.waitForExistence(timeout:4))
         let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         shot.name = "Switched"
@@ -2404,9 +2526,15 @@ final class KeyboardUITests: XCTestCase {
             globe()
             if ready.waitForExistence(timeout:4) { break }
         }
-        XCTAssertTrue(ready.exists)
-        XCTAssertFalse(app.keys["H"].exists)
+        guard ready.exists else { return XCTFail("Ducking did not resume") }
+        XCTAssertFalse(apple.exists)
         XCTAssertFalse(hint.exists)
+        XCTAssertEqual(ready.label,"Next letter L, 3 of 5")
+        XCTAssertEqual((field.value as? String)?.lowercased(),"he")
+        captureScreen("ResumedLetters")
+        for c in "llo" { tapCalibrationKey(c,in:app) }
+        XCTAssertTrue(app.buttons["ducking.practiceAutoFill"].waitForExistence(timeout:4))
+        XCTAssertEqual((field.value as? String)?.lowercased(),"hello")
     }
 
     @MainActor func testSkipSetup() throws {
