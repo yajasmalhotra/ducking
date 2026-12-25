@@ -1046,6 +1046,55 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["AutoFill"].waitForExistence(timeout:2))
     }
 
+    // Use a disposable simulator with Ducking and English enabled, in that order.
+    @MainActor func testCodeRoundTrip() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("textcode")
+        let field = app.textFields["sample"]
+        let switcher = app.buttons["Switch for AutoFill"]
+        let apple = app.keys.matching(NSPredicate(format:"label ==[c] 'h'")).firstMatch
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let old = app.buttons["Insert code ending in 81"]
+        let latest = app.buttons["Insert code ending in 42"]
+        try await actions["OfferCodeIntent"].makeIntent(code:"000981").run()
+        guard old.waitForExistence(timeout:5) else { return XCTFail("Missing first offer") }
+        switcher.tap()
+        guard apple.waitForExistence(timeout:5) else { return XCTFail("Expected Apple English") }
+        try await actions["OfferCodeIntent"].makeIntent(code:"00A742").run()
+        XCTAssertEqual(field.value as? String,"Write here")
+        tap(46,912)
+        guard latest.waitForExistence(timeout:6) else {
+            captureScreen("Missing replacement")
+            return XCTFail("Return to Ducking should show the new masked offer")
+        }
+        captureScreen("Returned offer")
+        XCTAssertFalse(old.exists)
+        XCTAssertEqual(field.value as? String,"Write here")
+        latest.tap()
+        expectText(field,"00A742")
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout:4))
+        XCTAssertFalse(latest.exists || old.exists)
+        XCTAssertEqual(field.value as? String,"Write here")
+
+        // A partial entry on Apple's keyboard must survive the switch
+        // and suppress the offer until the user clears the field.
+        switcher.tap()
+        guard apple.waitForExistence(timeout:5) else { return XCTFail("Expected Apple English") }
+        apple.tap()
+        expectText(field,"h",ignoreCase:true)
+        try await actions["OfferCodeIntent"].makeIntent(code:"000981").run()
+        tap(46,912)
+        guard switcher.waitForExistence(timeout:6) else { return XCTFail("Expected Ducking") }
+        expectText(field,"h",ignoreCase:true)
+        XCTAssertFalse(old.exists)
+        app.buttons["Clear"].tap()
+        guard old.waitForExistence(timeout:5) else { return XCTFail("Missing offer after clear") }
+        app.buttons["Discard code"].tap()
+        XCTAssertTrue(old.waitForNonExistence(timeout:3))
+        XCTAssertEqual(field.value as? String,"Write here")
+    }
+
     @MainActor func testCodeWhileTyping() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let (app,_,tap) = try typingFixture("textcode")
@@ -2500,6 +2549,87 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching:.any)["ducking.hello"].firstMatch.waitForExistence(timeout:4))
         capture("Success")
         XCTAssertEqual(settings.frame.minY,baseline,accuracy:1)
+    }
+
+    // Light appearance, 3× scale, Ducking selected and English next.
+    @MainActor func testKeyboardHeights() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--measure-switching"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        let measure = app.buttons["measureHeight"]
+        let tools = app.buttons["Keyboard tools"].firstMatch
+        let apple = app.keys.matching(NSPredicate(format:"label ==[c] 'h'")).firstMatch
+        guard tools.waitForExistence(timeout:10), measure.exists else { return XCTFail("Start with Ducking") }
+        func globe() {
+            app.coordinate(withNormalizedOffset:CGVector(dx:46.0/440,dy:912.0/956)).tap()
+        }
+        func check(_ name:String) throws -> (height:Int, rows:[Range<Int>]) {
+            let screenshot = XCUIScreen.main.screenshot()
+            let shot = XCTAttachment(screenshot:screenshot)
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+            measure.tap()
+            let value = try XCTUnwrap(measure.value as? String)
+            let height = try XCTUnwrap(Int(value))
+            // Sample a vertical line through four key faces, away from
+            // their labels. This is independent of the host's layout guide.
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            XCTAssertEqual(image.width,1320)
+            let line = try XCTUnwrap(image.cropping(to:CGRect(x:300,y:1960,width:1,height:700)))
+            let context = try XCTUnwrap(CGContext(data:nil,width:1,height:700,bitsPerComponent:8,
+                bytesPerRow:1,space:CGColorSpaceCreateDeviceGray(),bitmapInfo:0))
+            context.draw(line,in:CGRect(x:0,y:0,width:1,height:700))
+            let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to:UInt8.self)
+            var rows = [Range<Int>]()
+            var y = 0
+            while y < 700 {
+                let start = y
+                while y < 700 && pixels[y] > 245 { y += 1 }
+                if y-start > 100 { rows.append((1960+start)..<(1960+y)) }
+                y += 1
+            }
+            XCTAssertEqual(rows.count,4,"Use light appearance")
+            print("Guide height",name,height,rows)
+            return (height,rows)
+        }
+        let initial = try check("Initial")
+        XCTAssertEqual(initial.height,347)
+        var offsets = [Int]()
+        for pass in 1...2 {
+            globe()
+            guard apple.waitForExistence(timeout:5) else { return XCTFail("Apple English must follow Ducking") }
+            let system = try check("Apple"+String(pass))
+            XCTAssertEqual(system.height,347)
+            XCTAssertEqual(initial.rows,system.rows)
+            globe()
+            guard tools.waitForExistence(timeout:6) else { return XCTFail("Ducking must follow Apple English") }
+            var samples = [try check("Ducking"+String(pass))]
+            tapCalibrationKey(pass == 1 ? "h" : "e",in:app)
+            samples.append(try check("Typed"+String(pass)))
+            if pass == 1 {
+                app.buttons["End editing"].tap()
+                app.textFields["sample"].tap()
+                XCTAssertTrue(tools.waitForExistence(timeout:5))
+                samples.append(try check("Reopened"))
+            }
+            for sample in samples {
+                XCTAssertEqual(sample.rows,system.rows)
+                offsets.append(sample.height-system.height)
+            }
+        }
+        // Keep the known discrepancy visible as one issue. Any different
+        // offset, drift between samples or shift of a key face fails.
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
+           offsets.allSatisfy({ $0 == 17 }) {
+            XCTExpectFailure("iOS 27 retains 17 pt above Ducking after a globe switch") {
+                XCTAssertEqual(Set(offsets),[0])
+            }
+        } else {
+            XCTAssertEqual(Set(offsets),[0])
+        }
+        expectText(app.textFields["sample"],"he",ignoreCase:true)
     }
 
     // Use a disposable simulator with Ducking selected and English next.

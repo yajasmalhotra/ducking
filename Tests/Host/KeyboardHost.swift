@@ -8,6 +8,7 @@ import WebKit
 @main struct KeyboardHost: App {
     @State private var text = ""
     @State private var keyboardShown = false
+    @State private var measuredHeight = ""
     @State private var selection: TextSelection?
     private let observeInsertion = ProcessInfo.processInfo.arguments.contains("--observe-insertion")
 
@@ -82,6 +83,17 @@ import WebKit
                 }
                 if keyboardShown {
                     Text("Keyboard visible").accessibilityIdentifier("keyboardShown")
+                }
+                if ProcessInfo.processInfo.arguments.contains("--measure-switching") {
+                    Button("End editing") { focused = false }
+                    Button("Measure height") {
+                        // Read the host's guide only at settled checkpoints.
+                        guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                            .flatMap(\.windows).first(where:\.isKeyWindow)?.rootViewController?.view else { return }
+                        measuredHeight = String(Int(root.keyboardLayoutGuide.layoutFrame.height.rounded()))
+                    }
+                    .accessibilityIdentifier("measureHeight")
+                    .accessibilityValue(measuredHeight)
                 }
                 Spacer()
             }
