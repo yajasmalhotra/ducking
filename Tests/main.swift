@@ -2369,6 +2369,12 @@ do {
         ("Your one-time passcode: 00rT6B","00rT6B"),
         ("A1bc23 is your Example login code.","A1bc23"),
         ("OTP: 0041","0041"),
+        ("Your sign-in code is:\r\n\r\n  00rT6B","00rT6B"),
+        ("Your login code is\n031 459","031459"),
+        ("Verification code:\n\t008-816.","008816"),
+        ("Your one\u{2011}time passcode\u{00a0}is:\u{202f}000123","000123"),
+        ("001\u{202f}521 is your sign\u{2011}in code. Don’t share it.","001521"),
+        ("OTP\n0934","0934"),
         ("  VERIFICATION CODE:008816.\n","008816")
     ] {
         let archived = try NSKeyedArchiver.archivedData(withRootObject:selection as NSString,requiringSecureCoding:true)
@@ -2384,6 +2390,10 @@ do {
         "Security code: 003971\n@example.test #003971", "OTP: 001234. https://example.test",
         "OTP: 01234\u{200b}5", "Your security code is 012345678", "OTP: 1A2B", "OTP: ABCDEF",
         "Verification code: 1234 5678", "OTP: 012345.\nDon't share it.", "OTP: 031-459/008-443",
+        "Your login code is:\n001234\n005612", "OTP:\n\n\n001234", "OTP:\n001\n234",
+        "OTP:\n001234\n@example.test #001234", "Login code:\nhttps://example.test/001234",
+        "OTP:\n001234\nDo not share this", "OTP:\n001234\nOTP: 001234", "OTP:\n#001234",
+        "Your security\ncode is 003444", "OTP:\n\u{202e}123456", "Order number:\n001234",
         "OTP: ００９８７６", "OTP: 000001. It expires in 1234 minutes.", "OTP: 012345"+String(repeating:" ",count:240)
     ] {
         expect(SharedCodeSelection(Data(selection.utf8)) == nil,"reject ambiguous, oversized or domain-bound selections")

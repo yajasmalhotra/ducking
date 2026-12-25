@@ -1075,7 +1075,7 @@ private struct CodeSharingGuide:View {
         List {
             Section { sample }
             Section {
-                Label("Select the code or a short line like “Your verification code is 031459” and tap Share.",systemImage:"1.circle")
+                Label("Select the code and tap Share. You can include its label, like “Your verification code is”, even on the line above.",systemImage:"1.circle")
                 Label("Choose Offer Code in Ducking. Check the last two characters and tap Offer for 60 seconds.",systemImage:"2.circle")
                 Label("Return to the app that requested the code. Tap the empty verification field, then tap the offer above Ducking.",systemImage:"3.circle")
             } header: {

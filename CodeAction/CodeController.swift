@@ -97,22 +97,31 @@ final class CodeController:UIViewController {
                         switch model.step {
                         case .loading: ProgressView("Checking selection…")
                         case .confirm(let preview,let fromLine):
-                            Image(systemName:"key.fill").font(.system(size:44)).foregroundStyle(.tint)
+                            Image(systemName:"key.fill").font(.system(size:38)).foregroundStyle(.tint)
                                 .transition(reduceMotion ? .identity : .scale(scale:0.86).combined(with:.opacity))
                                 .accessibilityHidden(true)
-                            if fromLine {
-                                Text("From your selection")
-                                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            VStack(spacing:6) {
+                                if fromLine {
+                                    Text("From your selection")
+                                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                                }
+                                Text("Code "+preview.masked).font(.largeTitle.bold().monospacedDigit())
+                                    .accessibilityLabel("Code ending in "+preview.ending)
+                                HStack(spacing:4) {
+                                    Text("Confirm within")
+                                    CodeCountdown(interval:preview.interval)
+                                }
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .accessibilityElement(children:.combine)
+                                .accessibilityIdentifier("ducking.reviewDeadline")
                             }
-                            Text("Code "+preview.masked).font(.largeTitle.bold().monospacedDigit())
-                                .accessibilityLabel("Code ending in "+preview.ending)
                             Text(preview.insertionHint)
                             Button(action:accept) {
                                 Text("Offer for 60 seconds").frame(maxWidth:.infinity,minHeight:32)
                             }
                             .accessibilityIdentifier("ducking.confirmOffer")
                             .buttonStyle(.glassProminent).controlSize(.large)
-                            Text(fromLine ? "Check the last two characters. Only the code will be offered. This replaces any previous offer." : "Only use this code on a site you trust. This replaces any previous offer.")
+                            Text(fromLine ? "Check the last two characters. Only the code will be offered, replacing any previous offer." : "Only use this code on a site you trust. This replaces any previous offer.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         case .invalid:
                             message("Select just the code","Share 4–8 digits or 6–8 letters and digits together. Leave out links and the rest of the message.")

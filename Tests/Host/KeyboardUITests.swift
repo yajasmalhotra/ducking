@@ -968,10 +968,16 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
-    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,field:String = "code",fixture:String? = nil) throws {
+    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,field:String = "code",fixture:String? = nil,focusedOffer:String? = nil) throws {
         app.launchArguments = ["--field="+field,"--share-sample"] + (selection ? ["--select-digits"] : [])
         if let fixture { app.launchArguments.append("--share-"+fixture) }
         app.launch()
+        if let focusedOffer {
+            app.textFields["sample"].tap()
+            guard app.buttons["Insert code ending in "+focusedOffer].waitForExistence(timeout:6) else {
+                return XCTFail("Missing previous offer on focused keyboard")
+            }
+        }
         if selection {
             let source = app.textViews["sampleMessage"]
             source.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.40)).doubleTap()
@@ -1008,6 +1014,39 @@ final class KeyboardUITests: XCTestCase {
 
     @MainActor func testSharedMailLine() throws { try checkSharedLine("mail",expected:"00rT6B") }
     @MainActor func testSharedSMSLine() throws { try checkSharedLine("sms",expected:"001521") }
+
+    @MainActor func testWrappedMailWhileFocused() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let app = XCUIApplication()
+        try await actions["OfferCodeIntent"].makeIntent(code:"001234").run()
+        try openCodeAction(app,field:"textcode",fixture:"wrapped",focusedOffer:"34")
+        let confirm = app.buttons["ducking.confirmOffer"]
+        guard confirm.waitForExistence(timeout:6) else {
+            captureScreen("WrappedSelection")
+            return XCTFail("Missing review for the code below its label")
+        }
+        XCTAssertTrue(app.staticTexts["Code ending in 6B"].exists)
+        XCTAssertTrue(app.descendants(matching:.any)["ducking.reviewDeadline"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS '00rT6B'")).firstMatch.exists)
+        captureScreen("WrappedReview")
+        confirm.tap()
+        // The host field is still focused. Never re-tap or reactivate it.
+        let field = app.textFields["sample"]
+        let offer = app.buttons["Insert code ending in 6B"]
+        guard offer.waitForExistence(timeout:6) else {
+            captureScreen("MissingReplacement")
+            return XCTFail("Focused keyboard did not refresh after sharing")
+        }
+        XCTAssertFalse(app.buttons["Insert code ending in 34"].exists)
+        XCTAssertEqual(field.value as? String,"Write here")
+        captureScreen("FocusedReplacement")
+        offer.tap()
+        expectText(field,"00rT6B")
+        app.buttons["Clear"].tap()
+        XCTAssertFalse(offer.waitForExistence(timeout:1))
+        XCTAssertFalse(app.buttons["Insert code ending in 34"].exists)
+    }
 
     @MainActor private func checkSharedLine(_ fixture:String,expected:String) throws {
         let app = XCUIApplication()
@@ -1064,8 +1103,11 @@ final class KeyboardUITests: XCTestCase {
         try openCodeAction(app)
         let confirm = app.buttons["ducking.confirmOffer"]
         guard confirm.waitForExistence(timeout:5) else { return XCTFail("No shared selection") }
+        let timer = app.descendants(matching:.any)["ducking.reviewDeadline"].firstMatch
+        XCTAssertTrue(timer.exists)
         try await Task.sleep(for:.seconds(57))
         XCTAssertTrue(app.staticTexts["Selection expired"].waitForExistence(timeout:10))
+        XCTAssertFalse(timer.exists)
         XCTAssertFalse(confirm.exists)
         captureScreen("ExpiredSelection")
         app.buttons["ducking.cancelOffer"].tap()

@@ -150,7 +150,10 @@ import WebKit
             focused = true
         }
         #if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--share-mail") {
+        if ProcessInfo.processInfo.arguments.contains("--share-wrapped") {
+            ShareLink("Share email excerpt",item:"Your sign-in code is:\r\n\r\n  00rT6B")
+                .accessibilityIdentifier("shareSample")
+        } else if ProcessInfo.processInfo.arguments.contains("--share-mail") {
             ShareLink("Share subject",item:"Your Example verification code is: 00rT6B.")
                 .accessibilityIdentifier("shareSample")
         } else if (scenario == "--field=textcode" || scenario == "--field=punctuationcode") &&

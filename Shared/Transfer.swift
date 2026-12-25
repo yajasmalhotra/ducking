@@ -125,7 +125,13 @@ struct SharedCodeSelection:Sendable {
             return
         }
         guard text.utf8.count <= 240 else { return nil }
+        // Mail and Messages can supply typographic spaces and punctuation.
+        // Never remove separators, join digits across lines or fold case.
         let line = text.trimmingCharacters(in:.whitespacesAndNewlines)
+            .replacingOccurrences(of:"\u{00a0}",with:" ")
+            .replacingOccurrences(of:"\u{202f}",with:" ")
+            .replacingOccurrences(of:"\u{2011}",with:"-")
+            .replacingOccurrences(of:"’",with:"'")
         guard let match = Self.labeled.firstMatch(in:line,range:NSRange(line.startIndex...,in:line)),
               let range = Range(match.range(at:match.range(at:1).location == NSNotFound ? 2 : 1),in:line),
               let parsed = VerificationCode(String(line[range])) else { return nil }
@@ -133,14 +139,17 @@ struct SharedCodeSelection:Sendable {
         fromLine = true
     }
 
-    // Match the complete line in either word order. An explicit sign-in
+    // Match the complete selection in either word order. An explicit sign-in
     // label is required. Links, extra codes, prose and domain-bound SMS
     // payloads don't fit. Keep original case and zeros in the capture.
     private static let labeled:NSRegularExpression = {
         let label = #"(?:(?:verification|security|sign[ -]?in|log[ -]?in|authentication|one[ -]time) (?:code|passcode)|otp)"#
         let sender = #"(?:[A-Za-z][A-Za-z'-]{0,29} ){0,3}"#
-        let token = #"([0-9]{3}[ \x{00a0}\x{2009}\x{202f}\x{2011}-][0-9]{3}|[A-Za-z0-9]{4,8})"#
-        let forward = sender + label + #"(?: is[:]? |: ?)"# + token
+        let token = #"([0-9]{3}[ \x{2009}-][0-9]{3}|[A-Za-z0-9]{4,8})"#
+        // One optional blank line between the label and a standalone code.
+        // Keep line breaks out of the token, sender and trailing notice.
+        let wrapped = #"(?: is)?:?[ \t]*(?:\r?\n[ \t]*){1,2}"#
+        let forward = sender + label + #"(?: is:? |: ?|"# + wrapped + ")" + token
         let reverse = token + " is " + sender + label
         let notice = #"(?:[.!] (?:(?:it |this code )?expires in [1-9][0-9]? minutes?|(?:do not|don't|never) share (?:it|this code)))?[.!]?"#
         return try! NSRegularExpression(pattern:#"\A(?:"# + forward + "|" + reverse + ")" + notice + #"\z"#,
@@ -152,6 +161,23 @@ struct SharedCodeSelection:Sendable {
 #if os(iOS)
 import Security
 import notify
+import SwiftUI
+
+// SwiftUI's timer expands to the proposed width and has no useful ideal
+// width of its own. Measure one minute in the caller's Dynamic Type font.
+struct CodeCountdown:View {
+    let interval:ClosedRange<Date>
+    var body:some View {
+        Text(verbatim:"0:00").hidden().accessibilityHidden(true)
+            .padding(.horizontal,2)
+            .overlay {
+                Text(timerInterval:interval,countsDown:true,showsHours:false)
+                    .multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                    .accessibilityIdentifier("ducking.codeTime")
+            }
+            .lineLimit(1).monospacedDigit().fixedSize()
+    }
+}
 
 extension VerificationCode.Preview {
     var insertionHint:LocalizedStringResource {

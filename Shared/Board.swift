@@ -237,22 +237,6 @@ private struct LetterFaces: View, Equatable {
 }
 
 #if os(iOS)
-// SwiftUI's timer expands to the proposed width and has no useful ideal
-// width of its own. Measure one minute in the caller's Dynamic Type font.
-struct CodeCountdown:View {
-    let interval:ClosedRange<Date>
-    var body:some View {
-        Text(verbatim:"0:00").hidden().accessibilityHidden(true)
-            .padding(.horizontal,2)
-            .overlay {
-                Text(timerInterval:interval,countsDown:true,showsHours:false)
-                    .multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
-                    .accessibilityIdentifier("ducking.codeTime")
-            }
-            .lineLimit(1).monospacedDigit().fixedSize()
-    }
-}
-
 // Mounted only in a oneTimeCode field. The host provides the document
 // identity so a pending Paste callback cannot follow focus to a new field.
 private struct VerificationBar:View {
