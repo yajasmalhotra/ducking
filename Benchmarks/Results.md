@@ -1,5 +1,29 @@
 # Ducking keyboard benchmarks
 
+## Build 149 · First keyboard layout
+
+Compared with [94da8d3](https://github.com/yajasmalhotra/ducking/commit/94da8d3) on a 440 × 956 point iOS 27.3 simulator. The alternate panels for numbers, tools and emoji now sit behind separate SwiftUI view boundaries. The simulator keyboard executable shrank from 6,265,344 to 5,993,056 bytes (4.3%). Memory use was not measured in this comparison.
+
+In separate diagnostic builds, a temporary timestamp at the end of `configureBoard()` and another at the first `registerGrid` callback measured the time to register the touch surface. Each trial installed one build and opened the same host with [delayed focus](Human/README.md#keyboard-reappearance), in order A B B A B A A B. The interval fell from a median **91.6 ms** (90.5–97.4) to **81.9 ms** (80.1–84.4). Registration can precede visible presentation. The timing code was removed for the release comparison.
+
+The uninstrumented Release builds ran in the same order and then with A and B swapped. The host measured time from focus to the first sample within one point of the final height. Medians include eight first openings and sixteen repeat openings per build.
+
+| Host measurement | Build 148 | Build 149 |
+|---|---:|---:|
+| First opening | 593.6 ms | 580.0 ms |
+| Repeat opening | 415.3 ms | 417.0 ms |
+| Largest sampled rise on first opening | 224.2 pt | 224.2 pt |
+
+First opening medians were 595.9 and 578.0 ms in the first block and tied at 584.3 ms in the second. Repeat openings were 5.3 ms slower in the first block and 1.9 ms faster in the second. These samples show a smaller executable and earlier grid registration more clearly than a consistent change in visible speed.
+
+The unsigned iPhone and simulator Release builds and the full local regression suite passed. The installed extension passed six UI tests covering keyboard modes, emoji scrolling, number and verification pads, decimal input, GIF setup, writing search and height after search.
+
+### First opening compared with Apple English
+
+All sixteen first openings of Ducking went through 75, 299 and 347 points. All thirty-two repeats went straight to 347 points.
+
+Apple English targeted 347 points directly on all three launches after a globe switch. A separate UIKit control with no SwiftUI, predictions or typing logic still went from 75 to 299 points. Explicitly setting the initial frame and preferred size to 440 × 272, enabling self-sizing and adding a fixed-height child produced 75 → 299 → 347 on both trials. The 224-point rise can occur without Ducking's layout work. These trials do not establish whether another extension configuration can prevent it.
+
 ## Build 148 · Prediction startup and keyboard settings
 
 Compared with [25bff83](https://github.com/yajasmalhotra/ducking/commit/25bff83) on one iOS 27.3 simulator. [Cold starts](Human/README.md#fresh-process-prediction-startup) used ten new processes per version in alternating A B B A blocks. Each process displayed **And / The / To**.

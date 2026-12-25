@@ -37,9 +37,12 @@ def score(rows, heights):
     if len(frames) < 3 or abs(frames[-1][1]-height) > 1:
         raise ValueError('Missing presentation frames or incorrect settled height')
     settled = next(t for t, h in frames if abs(h-height) <= 1)
-    steps = [b-a for (_, a), (_, b) in zip(frames, frames[1:])]
+    # Keep the sampling interval paired with the largest upward step. A
+    # long gap in display-link callbacks can hide an otherwise smooth rise.
+    rise, interval = max((b-a, end_time-start_time)
+                         for (start_time, a), (end_time, b) in zip(frames, frames[1:]))
     return changes, (next(t for t, event, h in rows if event == 'target' and h == height),
-                     settled, max(steps))
+                     settled, rise, interval)
 
 
 def main():
@@ -58,7 +61,7 @@ def main():
             groups[group].append(stats)
             print(path.name, group, targets, *(round(v, 1) for v in stats))
     for name, trials in groups.items():
-        print(name, len(trials), 'median target_ms within_1pt_ms largest_step_pt',
+        print(name, len(trials), 'median target_ms within_1pt_ms largest_step_pt step_interval_ms',
               *(round(statistics.median(column), 1) for column in zip(*trials)))
 
 

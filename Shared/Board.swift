@@ -1613,6 +1613,105 @@ struct Board: View {
         }
         .padding(.horizontal,2)
     }
+
+    @ViewBuilder private var activeTool:some View {
+        #if os(iOS)
+        if let edit = typing.caseEdit {
+            casePanel(edit)
+        } else if let session = typing.agentSession, typing.permitsTextTools {
+            AgentPanel(fullAccess:allowPaste,settings:typing.preferences,
+                       writingFirst:palette,preferred:writingChoice,close:typing.closeAgent,
+                       selection:{ typing.agentSelection(session:session) }) { answer,selection in
+                guard typing.agentSession == session else { return }
+                palette = false
+                writingChoice = nil
+                toolsOpen = false
+                typing.insertAnswer(answer,session:session,replacing:selection)
+            }.id(session)
+        } else if palette {
+            CommandPalette(settings:typing.preferences,fullAccess:allowPaste,hand:$hand,query:$paletteQuery,
+                           close:{ palette = false },keyboard:{ resetPanels() },
+                           insert:{ value in
+                guard toolsOpen, palette, typing.permitsTextTools else { return }
+                resetPanels()
+                typing.insertVerbatim(value)
+            },write:{ choice in
+                writingChoice = choice
+                typing.openAgent()
+            },action:{ name in
+                palette = false
+                switch name {
+                case "Quick Fix": toolsOpen = false; typing.proofread()
+                case "GIFs": showingGIFs = true
+                default: break
+                }
+            },canReview:typing.canReview,canGIF:!typing.field.literal)
+        } else if showingGIFs && !typing.field.literal {
+            GIFPanel(key:typing.preferences.giphyKey,fullAccess:allowPaste,
+                     settings:typing.preferences) { showingGIFs = false }
+        } else { toolsPanel }
+        #else
+        toolsPanel
+        #endif
+    }
+
+    @ViewBuilder private func numberPanel(_ h:CGFloat, reserve:CGFloat) -> some View {
+        HStack {
+            if typing.field == .decimal, let switcher { switcher.frame(width:44) }
+            if typing.protectedInput {
+                autoFillBar
+            } else {
+                #if os(iOS)
+                if let practicePlayback {
+                    // The sample has no access to VerificationBar,
+                    // pending handoffs, Paste or the document.
+                    autoFillSwitch?(true).frame(width:44,height:44)
+                    Button {
+                        practicePlayback.field.replay()
+                    } label: {
+                        Text(verbatim:PracticeField.example.value)
+                            .monospacedDigit()
+                            .frame(maxWidth:.infinity,minHeight:44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Fill sample code ending in 59")
+                    .accessibilityIdentifier("ducking.sampleKey")
+                } else { Spacer() }
+                #else
+                Spacer()
+                #endif
+            }
+            Button { typing.tap("\n") } label: {
+                Image(systemName:typing.returnAction.symbol).font(.system(size:21))
+                    .frame(width:60,height:44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(typing.returnAction.label)
+            .disabled(typing.returnDisabled)
+        }.frame(height:reserve)
+        numbers(h)
+    }
+
+    @ViewBuilder private func emojiPanel(_ h:CGFloat, width:CGFloat) -> some View {
+        // Show complete columns at rest, including after a scroll.
+        let columns = max(1,floor(width/44))
+        let cell = width/columns
+        ScrollView(.horizontal,showsIndicators:false) {
+            LazyHGrid(rows:Array(repeating:GridItem(.fixed(h),spacing:0),count:3),spacing:0) {
+                ForEach(Array("😂❤️😭🤣🥹😍😊🙏🔥🥰💀✨🙌🤔🫶😅😎🥲😄😬😔😘😁🥳😌😜😮‍💨🫡😩🙃🤦‍♀️💯👍👀💪🤝🎉👏👌🤷‍♂️😏👋✅😆😳🤗🥺🌹🫠😇💙💕😢🤍🥶😋🫣🤞🌎☕️🚀🍕🎵⚡️"),id:\.self) { c in
+                    Button { typing.tap(String(c)) } label: {
+                        Text(String(c)).font(.system(size:30))
+                            .frame(width:cell,height:h).contentShape(Rectangle())
+                    }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .frame(height:h*3)
+        .scrollTargetBehavior(.viewAligned)
+        .scrollEdgeEffectHidden()
+        .modifier(PanelEntrance())
+    }
+
     var body: some View {
         GeometryReader { bounds in
             let narrow = hand != 0 && portraitExtension && !typing.field.numeric && !toolsOpen &&
@@ -1625,104 +1724,21 @@ struct Board: View {
             let regular = portraitExtension && abs(bounds.size.height-SuggestionBar.regularHeight) < 0.5
                 && !typing.field.numeric
             let h = regular ? SuggestionBar.regularPitch : max(1,(bounds.size.height-reserve)/4)
+            // Keep the types of inactive panels out of the letter grid's
+            // first layout. Erase only whole alternate panels so keys,
+            // suggestions and their gestures retain their SwiftUI identity.
             VStack(spacing:0) {
                 if typing.field.numeric {
-                    HStack {
-                        if typing.field == .decimal, let switcher { switcher.frame(width:44) }
-                        if typing.protectedInput {
-                            autoFillBar
-                        } else {
-                            #if os(iOS)
-                            if let practicePlayback {
-                                // The sample has no access to VerificationBar,
-                                // pending handoffs, Paste or the document.
-                                autoFillSwitch?(true).frame(width:44,height:44)
-                                Button {
-                                    practicePlayback.field.replay()
-                                } label: {
-                                    Text(verbatim:PracticeField.example.value)
-                                        .monospacedDigit()
-                                        .frame(maxWidth:.infinity,minHeight:44)
-                                        .contentShape(Rectangle())
-                                }
-                                .accessibilityLabel("Fill sample code ending in 59")
-                                .accessibilityIdentifier("ducking.sampleKey")
-                            } else { Spacer() }
-                            #else
-                            Spacer()
-                            #endif
-                        }
-                        Button { typing.tap("\n") } label: {
-                            Image(systemName:typing.returnAction.symbol).font(.system(size:21))
-                                .frame(width:60,height:44).contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(typing.returnAction.label)
-                        .disabled(typing.returnDisabled)
-                    }.frame(height:reserve)
-                    numbers(h)
+                    AnyView(numberPanel(h,reserve:reserve))
                 } else if toolsOpen && !calibrating && typing.permitsTextTools {
-                    #if os(iOS)
-                    if let edit = typing.caseEdit {
-                        casePanel(edit)
-                    } else if let session = typing.agentSession, typing.permitsTextTools {
-                        AgentPanel(fullAccess:allowPaste,settings:typing.preferences,
-                                   writingFirst:palette,preferred:writingChoice,close:typing.closeAgent,
-                                   selection:{ typing.agentSelection(session:session) }) { answer,selection in
-                            guard typing.agentSession == session else { return }
-                            palette = false
-                            writingChoice = nil
-                            toolsOpen = false
-                            typing.insertAnswer(answer,session:session,replacing:selection)
-                        }.id(session)
-                    } else if palette {
-                        CommandPalette(settings:typing.preferences,fullAccess:allowPaste,hand:$hand,query:$paletteQuery,
-                                       close:{ palette = false },keyboard:{ resetPanels() },
-                                       insert:{ value in
-                            guard toolsOpen, palette, typing.permitsTextTools else { return }
-                            resetPanels()
-                            typing.insertVerbatim(value)
-                        },write:{ choice in
-                            writingChoice = choice
-                            typing.openAgent()
-                        },action:{ name in
-                            palette = false
-                            switch name {
-                            case "Quick Fix": toolsOpen = false; typing.proofread()
-                            case "GIFs": showingGIFs = true
-                            default: break
-                            }
-                        },canReview:typing.canReview,canGIF:!typing.field.literal)
-                    } else if showingGIFs && !typing.field.literal {
-                        GIFPanel(key:typing.preferences.giphyKey,fullAccess:allowPaste,
-                                 settings:typing.preferences) { showingGIFs = false }
-                    } else { toolsPanel }
-                    #else
-                    toolsPanel
-                    #endif
+                    AnyView(activeTool)
                 } else {
                     Group {
                         if let searchHeader { searchHeader } else { strip }
                     }.frame(height:reserve)
                         .padding(.bottom,emoji && !typing.field.literal ? 0 : -topSlop)
                     if emoji && !typing.field.literal {
-                        // Show complete columns at rest, including after a scroll.
-                        let columns = max(1,floor(bounds.size.width/44))
-                        let cell = bounds.size.width/columns
-                        ScrollView(.horizontal,showsIndicators:false) {
-                            LazyHGrid(rows:Array(repeating:GridItem(.fixed(h),spacing:0),count:3),spacing:0) {
-                                ForEach(Array("😂❤️😭🤣🥹😍😊🙏🔥🥰💀✨🙌🤔🫶😅😎🥲😄😬😔😘😁🥳😌😜😮‍💨🫡😩🙃🤦‍♀️💯👍👀💪🤝🎉👏👌🤷‍♂️😏👋✅😆😳🤗🥺🌹🫠😇💙💕😢🤍🥶😋🫣🤞🌎☕️🚀🍕🎵⚡️"),id:\.self) { c in
-                                    Button { typing.tap(String(c)) } label: {
-                                        Text(String(c)).font(.system(size:30))
-                                            .frame(width:cell,height:h).contentShape(Rectangle())
-                                    }
-                                }
-                            }
-                            .scrollTargetLayout()
-                        }
-                        .frame(height:h*3)
-                        .scrollTargetBehavior(.viewAligned)
-                        .scrollEdgeEffectHidden()
-                        .modifier(PanelEntrance())
+                        AnyView(emojiPanel(h,width:bounds.size.width))
                     } else { grid(w,h,narrow:narrow) }
                     // Reclaim the unused padding beneath the spacebar.
                     // The host owns everything below the extension edge.
