@@ -22,6 +22,23 @@ for (s,w) in [("teh","the"),("hellp","hello"),("wrold","world"),("thnaks","thank
 check("morning",p.suggest("mor",after:"good"))
 check("you",p.suggest("",after:"thank"))
 precondition(p.swipe([]).isEmpty && p.suggest(String(repeating:"a",count:100)).isEmpty)
+// The swipe matcher reuses its interpolation buffers across different
+// path lengths, zero-length segments and stationary samples.
+do {
+    let a = Point(0,0), b = Point(7,0), c = Point(7,16)
+    let expected = (0...23).map { i in Point(Double(min(i,7)),Double(max(0,i-7))) }
+    precondition(Predictor.sample([]).isEmpty)
+    precondition(Predictor.sample([a]) == Array(repeating:a,count:24))
+    precondition(Predictor.sample([b,b,b]) == Array(repeating:b,count:24))
+    precondition(Predictor.sample([a,a,b,b,c]) == expected)
+    let dense = expected.flatMap { Array(repeating:$0,count:128) }
+    precondition(Predictor.sample(dense) == expected)
+    // Exercise growth beyond the initial 24 waypoints.
+    let long = "electroencephalographically"
+    p.setPersonal([long])
+    precondition(p.swipe(Layout.path(long)).contains(long))
+    p.setPersonal([])
+}
 // Compare both cutoffs with full alignment, including repeats and swaps.
 do {
     var samples = [[Character]()]

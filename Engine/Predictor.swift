@@ -686,16 +686,33 @@ final class Predictor {
     }
     static func sample(_ points: [Point]) -> [Point] {
         guard let first = points.first else { return [] }
-        var length = [0.0]
-        for (a,b) in zip(points,points.dropFirst()) { length.append(length.last! + a.distance(b)) }
-        guard let total = length.last, total > 0 else { return Array(repeating:first,count:24) }
-        var j = 1
-        return (0..<24).map { i in
-            let target = total*Double(i)/23
-            while j < length.count-1 && length[j] <= target { j += 1 }
-            let a = points[j-1], b = points[j]
-            let t = (target-length[j-1])/max(0.000001,length[j]-length[j-1])
-            return Point(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+        var result = Array(repeating:first,count:24)
+        resample(points,into:&result)
+        return result
+    }
+
+    // A template needs just one cumulative distance per key. Let Swift use
+    // temporary stack storage for short inputs and handle longer traces too.
+    private static func resample(_ points:[Point],into result:inout [Point]) {
+        withUnsafeTemporaryAllocation(of:Double.self,capacity:points.count) { length in
+            length[0] = 0
+            var total = 0.0
+            for i in 1..<points.count {
+                total += points[i-1].distance(points[i])
+                length[i] = total
+            }
+            guard total > 0 else {
+                for i in result.indices { result[i] = points[0] }
+                return
+            }
+            var j = 1
+            for i in result.indices {
+                let target = total*Double(i)/23
+                while j < points.count-1 && length[j] <= target { j += 1 }
+                let a = points[j-1], b = points[j]
+                let t = (target-length[j-1])/max(0.000001,length[j]-length[j-1])
+                result[i] = Point(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+            }
         }
     }
     // Prefix completions and corrections must share at least one endpoint.
@@ -792,16 +809,17 @@ final class Predictor {
         var prior = Array(repeating:Double.infinity,count:n+1)
         var row = prior
         var best = Double.infinity
+        var shape = keys
+        var reference = Array(repeating:keys[0],count:24)
         for rounding in [0.0,0.08,0.16] {
             if keys.count < 3 && rounding > 0 { break }
-            var shape = keys
             if rounding > 0 {
                 for i in 1..<(keys.count-1) {
                     let a = keys[i-1], b = keys[i], c = keys[i+1]
                     shape[i] = Point(b.x+rounding*(a.x+c.x-2*b.x),b.y+rounding*(a.y+c.y-2*b.y))
                 }
             }
-            let reference = sample(shape)
+            resample(shape,into:&reference)
             prior[0] = 0
             for j in 1...n { prior[j] = .infinity }
             for i in 1...n {
@@ -1320,39 +1338,73 @@ final class Predictor {
     #endif
     private struct TemplateFit {
         let trail:[Point]
-        // Reuse the same storage for all three rounding passes and all
-        // candidates. Grow only for unusually long dictionary entries.
-        var lengths = Array(repeating:0.0,count:24)
-        var template = Array(repeating:Point(0,0),count:24)
-        // Compare both the straight polyline and a path with rounded turns.
-        // Short paths and repeated letters retain their actual endpoints.
-        mutating func error(_ path:[Point],_ rounding: Double, cutoff: Double) -> Double {
-            if path.count > lengths.count {
-                lengths = Array(repeating:0,count:path.count)
-                template = Array(repeating:trail[0],count:path.count)
+        // Reuse one buffer across candidates and rounding passes. Keep the
+        // cumulative distance beside its point so a segment needs two reads.
+        private struct Waypoint {
+            var point = Point(0,0)
+            var length = 0.0
+        }
+        private var template = Array(repeating:Waypoint(),count:24)
+
+        init(trail:[Point]) { self.trail = trail }
+
+        // A rounded path pays a fixed penalty even with a perfect fit.
+        // Stop once the remaining budget cannot improve on the best score.
+        mutating func bestError(_ path:[Point], limit:Double) -> Double {
+            var best = error(path,0,cutoff:limit)
+            guard path.count > 2 else { return best }
+            // Round the pruning threshold outwards to keep ties eligible.
+            for (rounding,penalty) in [(0.095,0.07),(0.18,0.19)] {
+                let budget = min(limit,best)
+                if budget < penalty { break }
+                let cutoff = (budget.nextUp-penalty).nextUp
+                best = min(best,error(path,rounding,cutoff:cutoff)+penalty)
             }
-            template[0] = path[0]
-            for i in 1..<path.count {
-                var q = path[i]
-                if rounding > 0 && i+1 < path.count {
-                    let before = path[i-1], after = path[i+1]
-                    q = Point(q.x+(before.x+after.x-2*q.x)*rounding,q.y+(before.y+after.y-2*q.y)*rounding)
+            return best
+        }
+
+        private mutating func error(_ path:[Point],_ rounding:Double, cutoff:Double) -> Double {
+            if path.count > template.count {
+                template = Array(repeating:Waypoint(),count:path.count)
+            }
+            let trail = self.trail
+            return template.withUnsafeMutableBufferPointer { buffer in
+                var previous = path[0], length = 0.0
+                buffer[0] = Waypoint(point:previous)
+                for i in 1..<path.count {
+                    var q = path[i]
+                    if rounding > 0 && i+1 < path.count {
+                        let before = path[i-1], after = path[i+1]
+                        q = Point(q.x+(before.x+after.x-2*q.x)*rounding,q.y+(before.y+after.y-2*q.y)*rounding)
+                    }
+                    length += previous.distance(q)
+                    buffer[i] = Waypoint(point:q,length:length)
+                    previous = q
                 }
-                lengths[i] = lengths[i-1]+template[i-1].distance(q)
-                template[i] = q
+                // Advance the segment only at a boundary. Most adjacent
+                // samples share both endpoints and the same denominator.
+                let step = length/Double(trail.count-1)
+                var i = 1, total = 0.0
+                var start = buffer[0]
+                for j in 1..<path.count {
+                    let end = buffer[j]
+                    let span = max(0.000001,end.length-start.length)
+                    let u = start.point, v = end.point
+                    let dx = v.x-u.x, dy = v.y-u.y
+                    while i < trail.count-1 {
+                        let target = step*Double(i)
+                        if target >= end.length && j < path.count-1 { break }
+                        let t = (target-start.length)/span
+                        let x = u.x+dx*t-trail[i].x, y = u.y+dy*t-trail[i].y
+                        total += (x*x+y*y).squareRoot()
+                        if total >= cutoff*5 { return total/5 }
+                        i += 1
+                    }
+                    if i == trail.count-1 { break }
+                    start = end
+                }
+                return total/5
             }
-            var j = 1, total = 0.0
-            let step = lengths[path.count-1]/Double(trail.count-1)
-            for i in 1..<(trail.count-1) {
-                let target = step*Double(i)
-                while j < path.count-1 && lengths[j] <= target { j += 1 }
-                let t = (target-lengths[j-1])/max(0.000001,lengths[j]-lengths[j-1])
-                let u = template[j-1], v = template[j]
-                let dx = u.x+(v.x-u.x)*t-trail[i].x, dy = u.y+(v.y-u.y)*t-trail[i].y
-                total += (dx*dx+dy*dy).squareRoot()
-                if total >= cutoff*5 { break }
-            }
-            return total/5
         }
     }
 
@@ -1405,6 +1457,7 @@ final class Predictor {
             queue.insert(hit,at:lo)
         }
         var path = [Point]()
+        path.reserveCapacity(24)
         var alignment = TemplateFit(trail:trail)
         // Every rounded template stays inside its keys' bounding box.
         // Distance outside either axis lower-bounds the full shape error,
@@ -1483,16 +1536,14 @@ final class Predictor {
                 for byte in stroke.text.utf8 where (97...122).contains(byte) {
                     path.append(Self.keys[Int(byte-97)])
                 }
-                let direct = alignment.error(path,0,cutoff:limit)
-                let softened = path.count > 2 ? alignment.error(path,0.095,cutoff:min(limit,direct))+0.07 : direct
-                let curved = path.count > 2 ? alignment.error(path,0.18,cutoff:min(limit,direct,softened))+0.19 : direct
-                let score = bias + min(direct,softened,curved)
+                let cost = alignment.bestError(path,limit:limit)
+                let score = bias + cost
                 if best.count == shortlist && score >= best[shortlist-1].score { continue }
-                if specific && min(direct,softened,curved) < shapeLimit {
+                if specific && cost < shapeLimit {
                     offer((stroke.text,score+0.36,stroke.prior),to:&best)
                     continue
                 }
-                if recovery, min(direct,softened,curved) < recoveryLimit,
+                if recovery, cost < recoveryLimit,
                    score < (reserve?.score ?? .infinity) {
                     reserve = (stroke.text,score,stroke.prior)
                 }
@@ -2184,10 +2235,7 @@ final class Predictor {
             if explore {
                 let hits = index.search(nearby,trail:trail,length:length,radius:radius,keys:Self.keys) { path,cutoff in
                     let limit = min(cutoff,2.8+2.8*detail)
-                    let direct = alignment.error(path,0,cutoff:limit)
-                    let softened = alignment.error(path,0.095,cutoff:min(limit,direct))+0.07
-                    let curved = alignment.error(path,0.18,cutoff:min(limit,direct,softened))+0.19
-                    let cost = min(direct,softened,curved)
+                    let cost = alignment.bestError(path,limit:limit)
                     guard cost < limit else { return nil }
                     return cost
                 }

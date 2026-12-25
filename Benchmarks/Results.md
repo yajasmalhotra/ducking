@@ -1,5 +1,19 @@
 # Ducking keyboard benchmarks
 
+## Build 146 · Swipe matching
+
+Compared with [a93392c](https://github.com/yajasmalhotra/ducking/commit/a93392c) using the local macOS Swift 6.4.4 engine benchmark compiled with `-O`. Each cell is the median of three runs per build, ordered A B B A A B. Both builds ran the same synthetic inputs with one Accelerate thread. These timings cover recognition on finger lift and exclude keyboard rendering and host insertion.
+
+| Phrase replay | Median before | Median after | p95 before | p95 after |
+|---|---:|---:|---:|---:|
+| Standard | 0.538 ms | 0.478 ms | 1.461 ms | 1.300 ms |
+| With history | 0.570 ms | 0.510 ms | 1.705 ms | 1.530 ms |
+| Fresh phrases | 0.570 ms | 0.505 ms | 1.436 ms | 1.266 ms |
+
+For this comparison, both benchmark binaries also printed the ordered lowercased candidates after timing each phrase swipe, two-letter swipe, original and additional 100-word run, and imprecise gesture. All 9,672 rows matched byte for byte. The standard replay kept 3,028 first choices correct out of 3,072. Tap repairs stayed at 19/30 automatic and 30/30 including one-tap options. The same preservation case changed (`youre`), and all 50 shorthand cases stayed unchanged.
+
+Across the entire benchmark, including the extra output, median elapsed time fell from 8.35 to 7.42 seconds and retired instructions fell from 109.24 to 89.89 billion. Peak process memory was similar at 38.60 and 38.44 MB. These are local benchmark measurements. The iPhone extension's latency and memory still need device measurements.
+
 ## Build 121 · Optional phrase completions
 
 Run `bash benchmark.sh` to replay the [101 sentence openings](Words.swift). The host supplies earlier words, and the benchmark taps the final word at key centers. It checks the highlighted suggestion before Space and the resulting text after Space. The phrase count measures how often Ducking offers a continuation. The test has no labels for what the user intended to write next.
