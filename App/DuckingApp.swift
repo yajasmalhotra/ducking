@@ -887,6 +887,50 @@ struct OfferCodeIntent:AppIntent {
     }
 }
 
+// Keep excerpt review separate from the existing bare-code action. Only
+// the masked preview goes into the snippet. No code in the spoken dialog.
+struct ReviewCodeIntent:AppIntent {
+    static let title:LocalizedStringResource = "Review Verification Text"
+    static let description = IntentDescription("Check a short verification line from Mail or Messages on this device. Confirm before offering the code on Ducking for one minute.")
+    static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    static let supportedModes:IntentModes = .background
+    @Parameter(title:"Verification text") var excerpt:String
+    static var parameterSummary:some ParameterSummary {
+        Summary("Review verification text") { \.$excerpt }
+    }
+
+    enum Failure:LocalizedError {
+        case invalid, expired
+        var errorDescription:String? {
+            switch self {
+            case .invalid: "Choose one short line with a label like “Verification code” or “OTP”. Leave out links. For a code alone, use Offer Verification Code."
+            case .expired: "The review timed out. Run the shortcut again with a current code."
+            }
+        }
+    }
+
+    func perform() async throws -> some IntentResult {
+        guard let code = SharedCodeSelection.labeledCode(in:excerpt) else { throw Failure.invalid }
+        let preview = code.preview
+        try await requestConfirmation(dialog:"Offer this code on Ducking for 60 seconds? This replaces any pending code.") {
+            HStack(spacing:12) {
+                Image(systemName:"key.fill").foregroundStyle(.tint).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Code \(preview.masked)").font(.headline.monospacedDigit())
+                        .accessibilityLabel("Code ending in \(preview.ending)")
+                    Text("Continue only if you requested this code.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .padding()
+        }
+        try Task.checkCancellation()
+        guard code.valid(at:Date()) else { throw Failure.expired }
+        try CodeHandoff.offer(code.value)
+        return .result()
+    }
+}
+
 // Only help has spoken invocations. Keep the secret out of
 // suggested phrases, Siri responses, notifications and intent results.
 struct ExplainDuckingCodes:AppIntent {
@@ -1124,6 +1168,7 @@ private struct CodeSharingGuide:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @State private var editorUnavailable = false
+    @State private var reviewText = false
     @State private var field = PracticeField()
     @State private var visibility:PracticeField.Observation?
     @State private var replay:PracticeField.Observation?
@@ -1213,22 +1258,58 @@ private struct CodeSharingGuide:View {
     }
 
     var body:some View {
+        ScrollViewReader { list in
+            instructions
+                .onChange(of:reviewText) {
+                    withAnimation(reduceMotion ? nil : .smooth(duration:0.28)) {
+                        list.scrollTo("shortcutPicker",anchor:.top)
+                    }
+                }
+        }
+        .navigationTitle("Share a code")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var instructions:some View {
         List {
             Section { sample }
             Section {
-                Label("Select the code and tap Share. You can include its label, like “Your verification code is”, even on the line above.",systemImage:"1.circle")
-                Label("Choose Offer Code in Ducking. Check the last two characters and tap Offer for 60 seconds.",systemImage:"2.circle")
-                Label("Return to the app that requested the code. Tap the empty verification field, then tap the offer above Ducking.",systemImage:"3.circle")
+                Label("Select the code or its verification line and tap Share.",systemImage:"1.circle")
+                Label("Choose Offer Code in Ducking. Check the ending and tap Offer for 60 seconds.",systemImage:"2.circle")
+                Label("Return to the sign-in screen. Tap the empty field, then the code above Ducking.",systemImage:"3.circle")
             } header: {
                 Text("Share selected text")
             } footer: {
-                Text("Ducking checks your selection on this iPhone. Only the confirmed code goes into Keychain, for one use. It expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask. Check the site before filling. For Shortcuts, use only the code.")
+                Text("Ducking checks the selection on your iPhone. Only the confirmed code goes into Keychain, for one use. It expires after 60 seconds. Check the site before filling.")
             }
-            Section("Optional shortcut") {
-                Label("Tap Edit if it appears. Search for Ducking and add Offer Verification Code.",systemImage:"1.circle")
+            Section {
+                Picker("Shortcut input",selection:$reviewText) {
+                    Text("Code only").tag(false)
+                    Text("Labeled text").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("ducking.shortcutInput")
+                .id("shortcutPicker")
+                VStack(alignment:.leading,spacing:6) {
+                    Text(reviewText ? "Review Verification Text" : "Offer Verification Code")
+                        .font(.headline)
+                        .accessibilityIdentifier("ducking.shortcutAction")
+                    Text(verbatim:reviewText ? "Your verification code is 031459" : "031459")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                    Text(reviewText
+                        ? "Choose one short line from Mail or Messages. Check the masked code before you continue."
+                        : "Select just the code. Running the shortcut makes it available in Ducking immediately.")
+                        .font(.subheadline)
+                }
+                .fixedSize(horizontal:false,vertical:true)
+                .padding(.vertical,4)
+                .contentTransition(.opacity)
+                Label("Tap Editor if it appears. Search for Ducking and add the action shown above.",systemImage:"1.circle")
                 Label("Tap the info button at the bottom. Turn on Show in Share Sheet and tap the checkmark.",systemImage:"2.circle")
                 Label("Tap the input types after Receive. Tap Clear, turn on Text and confirm.",systemImage:"3.circle")
-                Label("Hold Code and choose Shortcut Input. Go back to save.",systemImage:"4.circle")
+                Label(reviewText
+                    ? "Expand the action, hold Verification text and choose Shortcut Input. Go back to save."
+                    : "Hold Code and choose Shortcut Input. Go back to save.",systemImage:"4.circle")
                 Button {
                     guard let url = URL(string:"shortcuts://create-shortcut") else { return }
                     openURL(url) { editorUnavailable = !$0 }
@@ -1237,10 +1318,13 @@ private struct CodeSharingGuide:View {
                         .frame(maxWidth:.infinity,minHeight:44)
                 }
                 .accessibilityIdentifier("ducking.createCodeShortcut")
+            } header: {
+                Text("Optional shortcut")
+            } footer: {
+                Text("Use Shortcut Input so the shortcut doesn’t save a real code in its steps. Never dictate codes to Siri.")
             }
         }
-        .navigationTitle("Share a code")
-        .navigationBarTitleDisplayMode(.inline)
+        .animation(reduceMotion ? nil : .smooth(duration:0.22),value:reviewText)
         .alert("Couldn’t open Shortcuts",isPresented:$editorUnavailable) {
             Button("OK",role:.cancel) {}
         } message: {

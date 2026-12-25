@@ -671,10 +671,7 @@ struct AgentPanel:View {
     }
 
     private var selectionUnchanged:Bool {
-        let current = selection(onDevice)
-        if !onDevice { return current == source }
-        guard let source, let current else { return false }
-        return current.utf8.elementsEqual(source.utf8)
+        WritingSelection.matches(source,current:selection(onDevice),onDevice:onDevice)
     }
 
     private func editLocally(_ id:UUID) async {
@@ -690,7 +687,7 @@ struct AgentPanel:View {
                 error = "Selection changed. Select the text again."
                 return
             }
-            if result == source { error = "No changes suggested." }
+            if WritingSelection.replacement(result,for:source) == source { error = "No changes suggested." }
             else { answer = result }
         } catch {
             guard !Task.isCancelled, request == id else { return }
@@ -700,7 +697,8 @@ struct AgentPanel:View {
 
     private func run(_ command:AgentCommand,_ input:String,custom:String? = nil) {
         if onDevice {
-            guard request == nil, custom == nil, DeviceWriting.actions.contains(command), source == input else { return }
+            guard request == nil, custom == nil, DeviceWriting.actions.contains(command),
+                  WritingSelection.matches(source,current:input,onDevice:true) else { return }
             replies = command == .reply
             localCommand = command
             request = UUID()
@@ -822,7 +820,8 @@ struct AgentPanel:View {
                             }
                         } else {
                             ScrollView {
-                                Text(verbatim:chosenReply ?? answer).frame(maxWidth:.infinity,alignment:.leading)
+                                Text(verbatim:WritingSelection.replacement(chosenReply ?? answer,for:source))
+                                    .frame(maxWidth:.infinity,alignment:.leading)
                                     .privacySensitive().padding(.vertical,6)
                             }
                             .scrollEdgeEffectHidden()

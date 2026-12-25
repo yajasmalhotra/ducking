@@ -46,6 +46,14 @@ private final class Stub:URLProtocol {
             }
             precondition(result == "Preview")
         }
+        // Keep the model response independent of the selection's separators.
+        // The editor restores them when previewing and applying the result.
+        let padded = "\tMeet me \r\n"
+        let rewritten = try await DeviceWriting.rewrite(.friendly,selection:padded) { _,source in
+            precondition(source.utf8.elementsEqual(padded.utf8))
+            return "\n Join me  \n"
+        }
+        precondition(rewritten == "Join me")
         for text in ["   ",String(repeating:"a",count:401)] {
             do {
                 _ = try await DeviceWriting.rewrite(.fix,selection:text) { _,_ in fatalError("invalid selection") }

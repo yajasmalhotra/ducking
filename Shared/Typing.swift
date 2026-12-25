@@ -115,6 +115,26 @@ struct SystemVocabulary: Sendable {
     }
 }
 
+enum WritingSelection {
+    // Swift equality treats different Unicode encodings as equivalent.
+    // Replacing text requires the exact bytes that appeared in the preview.
+    static func matches(_ source:String?, current:String?, onDevice:Bool) -> Bool {
+        guard let source else { return !onDevice && current == nil }
+        guard let current else { return false }
+        return current.utf8.elementsEqual(source.utf8)
+    }
+
+    // The model trims its output. Keep selected separators with the edit
+    // so replacing a phrase cannot join it to the following word.
+    static func replacement(_ answer:String, for source:String?) -> String {
+        guard let source, let first = source.firstIndex(where:{ !$0.isWhitespace }),
+              let last = source.lastIndex(where:{ !$0.isWhitespace }) else { return answer }
+        let body = answer.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !body.isEmpty else { return "" }
+        return String(source[..<first]) + body + String(source[source.index(after:last)...])
+    }
+}
+
 final class Typing: ObservableObject {
     enum LetterCase:String, CaseIterable {
         case upper = "UPPERCASE", lower = "lowercase", words = "Capitalize Words", sentence = "Sentence case"
@@ -185,11 +205,9 @@ final class Typing: ObservableObject {
     }
     func insertAnswer(_ answer:String, session:UUID, replacing expected:String? = nil, onDevice:Bool = false) {
         guard agentSession == session, permitsTextTools else { return }
-        if onDevice {
-            guard let expected, let current = agentSelection(session:session,onDevice:true),
-                  current.utf8.elementsEqual(expected.utf8) else { return }
-        } else if agentSelection(session:session) != expected { return }
-        insertVerbatim(answer)
+        let current = agentSelection(session:session,onDevice:onDevice)
+        guard WritingSelection.matches(expected,current:current,onDevice:onDevice) else { return }
+        insertVerbatim(WritingSelection.replacement(answer,for:expected))
     }
     @Published var shift = true
     @Published var symbols = false {

@@ -352,6 +352,9 @@ do {
     editor.insertAnswer("wrong",session:writing,replacing:source)
     editor.insertAnswer("wrong",session:writing)
     expect(host == "Track 9","do not overwrite a changed selection or insert a plain answer into it")
+    selected = "cafe\u{301}"
+    editor.insertAnswer("wrong",session:writing,replacing:"café")
+    expect(host == "Track 9" && editor.agentSession == writing,"provider edit requires a byte-identical selection")
     editor.insertAnswer("Shorter",session:writing,replacing:selected)
     expect(host == "Track 9Shorter" && editor.agentSession == nil,"commit once after selection review")
     reads = 0
@@ -378,6 +381,31 @@ do {
     editor.openAgent()
     expect(editor.agentSession == nil,"agent disabled for verification codes")
     expect(editor.agentSelection(session:writing) == nil && reads == 0,"no reading a protected field")
+}
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var selected:String?
+    var inserted = ""
+    editor.localSelection = { selected }
+    editor.readSelection = { selected }
+    editor.insert = { inserted = $0 }
+    for local in [false,true] {
+        for (source,expected) in [("meet me ","join me "),("\t meet me\r\n","\t join me\r\n"),
+                                  ("\nmeet me\u{a0}","\njoin me\u{a0}"),("meet me","join me")] {
+            selected = source
+            editor.openAgent()
+            let preview = WritingSelection.replacement("join me",for:source)
+            expect(preview.utf8.elementsEqual(expected.utf8),"selection preview preserves the original separators")
+            editor.insertAnswer("  join me\n",session:editor.agentSession!,replacing:source,onDevice:local)
+            expect(inserted.utf8.elementsEqual(preview.utf8),"selection edit inserts the preview without doubled spacing")
+            inserted = ""
+        }
+    }
+    expect(WritingSelection.replacement("same",for:" same ") == " same ","unchanged local rewrite keeps its boundaries")
+    selected = nil
+    editor.openAgent()
+    editor.insertAnswer(" raw\n",session:editor.agentSession!)
+    expect(inserted == " raw\n","plain answer insertion remains verbatim")
 }
 do {
     let editor = Typing(url:nil,defaults:nil)
@@ -2591,7 +2619,11 @@ do {
         }
         let paste = SharedCodeSelection(text:selection)
         expect(paste?.fromLine == true && paste?.code.value == value,"labeled Paste requires a preview")
-        expect(VerificationCode(selection) == nil,"Shortcuts and immediate insertion still require only the code")
+        expect(SharedCodeSelection.labeledCode(in:selection)?.value == value,"review preserves the labeled code")
+        expect(VerificationCode(selection) == nil,"Offer Verification Code and immediate insertion still require only the code")
+    }
+    for bare in ["031459","000 234","003-971","00aB07"] {
+        expect(SharedCodeSelection.labeledCode(in:bare) == nil,"review requires a sign-in label")
     }
     for selection in [
         "Your code is 903814", "Order number: 001234", "Your postal code is 12345", "Discount code: SALE123",
@@ -2611,7 +2643,8 @@ do {
         "Your security\ncode is 003444", "OTP:\n\u{202e}123456", "Order number:\n001234",
         "OTP: ００９８７６", "OTP: 000001. It expires in 1234 minutes.", "OTP: 012345"+String(repeating:" ",count:240)
     ] {
-        expect(SharedCodeSelection(Data(selection.utf8)) == nil && SharedCodeSelection(text:selection) == nil,
+        expect(SharedCodeSelection(Data(selection.utf8)) == nil && SharedCodeSelection(text:selection) == nil &&
+               SharedCodeSelection.labeledCode(in:selection) == nil,
                "reject ambiguous, oversized or domain-bound shares and pastes")
     }
     expect(preview.id == code.id && preview.ending == "59" && preview.masked == "••59",

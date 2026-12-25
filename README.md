@@ -121,6 +121,8 @@ Open the four squares and tap **Tools**. The three layout buttons move the portr
 
 ### Edit a selection on iPhone
 
+Selecting a phrase often includes the space after it. Ducking preserves the selection’s outer spaces, tabs and line breaks when you replace it. If you change the selected text during a rewrite, reselect it and start a new edit.
+
 Select up to 400 characters and tap **Keyboard tools → Write**. When [Apple’s on-device model](https://developer.apple.com/documentation/FoundationModels/generating-content-and-performing-tasks-with-foundation-models) is available and the keyboard has no active provider, the header says **On device**. This works with Full Access off and without an API key. Fix grammar, shorten, change tone, clean dictation, summarize or draft replies. Review the preview and tap **Replace selection** to apply it. If the edit fails, Ducking never retries it with a remote provider.
 
 With Full Access and a saved connection, the header identifies the provider before you choose an action. Translation, custom instructions, style preferences and editing pasted text require a provider. Say “Open Ducking writing setup” to Siri or run the writing setup action in Shortcuts to open the connection form. Enter keys only in the app.
@@ -209,22 +211,31 @@ If AutoFill isn’t available and the app supports sharing selected text, use **
 
 Switching layouts leaves the code unused and keeps its original deadline. Number and decimal pads without **ABC** never show mixed offers. If you have already typed part of the code, you can finish typing or clear the field to see the offer. To paste a mixed code with Ducking, switch to **ABC** before tapping Paste.
 
-The [iOS Action extension](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Action.html) checks one plain text selection on the device. If you include surrounding text, select one code with a recognized English label such as “verification code”, “sign-in code” or “OTP”. The sheet shows **From your selection** and the last two characters. Only the confirmed code goes into Keychain. Ducking doesn’t fetch email or SMS, keep the surrounding text or send it to an agent. For longer messages, links, multiple codes or unsupported wording, select just the code. Shortcuts requires the code alone.
+The [iOS Action extension](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Action.html) checks one plain text selection on the device. If you include surrounding text, select one code with a recognized English label such as “verification code”, “sign-in code” or “OTP”. The sheet shows **From your selection** and the last two characters. Only the confirmed code goes into Keychain. Ducking doesn’t fetch email or SMS, keep the surrounding text or send it to an agent. For longer messages, links, multiple codes or unsupported wording, select just the code.
 
 Share and Paste also recognize a short service name after “for” and a one-time password label. For example, “Your one-time password for Example Mail is 00aB07. It expires in 5 minutes. Never share this code.” Up to one expiry and one sharing warning can appear in either order. The parser rejects labeled card security codes.
 
 Under **Ducking → AutoFill & codes → Share a code with Ducking**, tap the six boxes to practice on the keyboard. Tap **031459** above Ducking or type the sample digits. This lesson uses a fixed example and leaves pending offers alone.
 
-For a custom workflow, the optional **Offer Verification Code** action in Shortcuts takes one code as text and preserves leading zeros. To create your own [Share Sheet shortcut](https://support.apple.com/guide/shortcuts/apd163eb9f95/ios) on iOS 27, follow these steps.
+For a custom workflow, choose the Shortcuts action that matches your input. Both require local device authentication.
 
-1. Tap **Create in Shortcuts** in the guide. This opens [Apple’s shortcut editor](https://support.apple.com/guide/shortcuts/apda283236d7/ios). Tap **Edit** if it appears, search for Ducking and add **Offer Verification Code**.
+| Shortcut action | Example input | What happens |
+|---|---|---|
+| **Offer Verification Code** | `031 459` | Offers the code immediately. Use this only with a code you have isolated. |
+| **Review Verification Text** | `Your verification code is 031459` | Checks one labeled excerpt on your device and asks you to confirm. The offer starts after confirmation. |
+
+Review accepts short selections of up to 240 UTF-8 bytes using the same labels as Share. A number alone, multiple codes, links and domain-bound SMS payloads are rejected. Canceling or letting the one-minute review expire leaves an existing offer alone. Use a variable for the text so you don’t save real codes in the shortcut. Ducking returns no text to later actions.
+
+To create your own [Share Sheet shortcut](https://support.apple.com/guide/shortcuts/apd163eb9f95/ios) on iOS 27, follow these steps.
+
+1. Tap **Create in Shortcuts** in the guide. This opens [Apple’s shortcut editor](https://support.apple.com/guide/shortcuts/apda283236d7/ios). Tap **Editor** if it appears, search for Ducking and add your chosen action.
 2. Tap the info button at the bottom, enable **Show in Share Sheet** and confirm.
 3. Tap the input types after **Receive**, tap **Clear**, enable **Text** and confirm.
-4. Hold **Code**, choose **Shortcut Input** and go back to save.
+4. Hold **Code** or expand the review action and hold **Verification text**. Choose **Shortcut Input** and go back to save.
 
-In an app that supports sharing selected text, highlight just the code and choose your shortcut from Share. A space or hyphen between two groups of three digits is accepted here too.
+In an app that supports sharing selected text, highlight the code or labeled line and choose the matching shortcut from Share.
 
-Apple also offers [Email and Message triggers](https://support.apple.com/guide/shortcuts/apdd711f9dff/ios). Ducking neither installs automations nor gets access to your inbox. Keep any automation specific to a trusted sender and review its input. This action requires local authentication. Never dictate codes to Siri.
+Apple also offers [Email and Message triggers](https://support.apple.com/guide/shortcuts/apdd711f9dff/ios). If you set up a personal automation, limit it to a trusted sender and a specific subject or message filter. Pass only a short labeled verification line to **Review Verification Text**. Ducking cannot verify who sent it or which site is requesting it. Ducking doesn’t install automations or access your inbox. Never dictate codes to Siri.
 
 Return to a trusted app with an empty, marked verification field. If the keyboard closed while sharing, tap the field again.
 
@@ -314,6 +325,10 @@ Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War 
 Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand, sentence repair, undo and touch benchmarks. See [the benchmark report](Benchmarks/Results.md) for baseline reproduction, interpretation and limitations.
 
 ## Reopen a configured local iPhone
+
+For verification text, run `testCodeReviewGuide`, `testInvalidReviewPreservesOffer`, `testReviewedCodeHandoff` and `testShortcutCode` with Ducking selected. These cover both input modes, rejecting ambiguous or domain-bound text, leading zeros and single use. The intent test runner proceeds through confirmation automatically.
+
+To check the actual confirmation on a disposable simulator, open a blank shortcut, add **Review Verification Text**, expand it and type the synthetic line `OTP: 031459`. Run a separate **Offer Verification Code** action with `004379` to seed a pending offer. Run the review and check that the system sheet displays only the ending **59**. Cancel and verify that the keyboard still offers the earlier code. Run the review again, choose Continue and tap the keyboard offer in the test host. It should insert `031459` once. Use only synthetic inputs for this check.
 
 Enable Ducking in Settings, select it with the globe and complete or skip calibration once. Install updates in place on that simulator. Run `xcrun simctl list devices` to find its ID, then `zsh scripts/open-practice.sh <simulator-id>`. The launcher boots the saved device and focuses Practice. It leaves the keyboard selection and Full Access setting alone.
 

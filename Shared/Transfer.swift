@@ -101,12 +101,18 @@ struct VerificationCode:Codable, Equatable, Sendable {
     var masked:String { preview.masked }
 }
 
-// A user-invoked share or paste can supply one short labeled selection.
-// Only the parsed code survives this initializer. Shortcuts still takes
-// a bare token and never parses surrounding text.
+// Share, Paste and the review action can supply one short labeled selection.
+// The original Offer Verification Code shortcut still takes a bare token.
 struct SharedCodeSelection:Sendable {
     let code:VerificationCode
     let fromLine:Bool
+
+    // A message automation can supply arbitrary text. A standalone number
+    // (such as a delivery ID) is never sufficient evidence on this path.
+    static func labeledCode(in excerpt:String) -> VerificationCode? {
+        guard let selection = Self(text:excerpt), selection.fromLine else { return nil }
+        return selection.code
+    }
 
     #if DUCKING_CODE_ACTION || DUCKING_TEST_FIXTURES
     init?(_ data:Data) {

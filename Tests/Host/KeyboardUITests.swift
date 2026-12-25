@@ -1832,6 +1832,65 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(offer.exists)
     }
 
+    @MainActor func testCodeReviewGuide() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        try showCodeGuide(app)
+        let picker = app.segmentedControls["ducking.shortcutInput"]
+        let labeled = picker.buttons["Labeled text"]
+        try reveal(labeled,in:app)
+        let title = app.staticTexts["ducking.shortcutAction"]
+        try reveal(title,in:app)
+        XCTAssertEqual(title.label,"Offer Verification Code")
+        labeled.tap()
+        XCTAssertTrue(app.staticTexts["Your verification code is 031459"].waitForExistence(timeout:3))
+        XCTAssertEqual(title.label,"Review Verification Text")
+        captureScreen("ReviewVerificationText")
+        picker.buttons["Code only"].tap()
+        XCTAssertEqual(title.label,"Offer Verification Code")
+    }
+
+    @MainActor func testInvalidReviewPreservesOffer() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"004379").run()
+        for input in ["031459","Your verification code is 010234 or 014321","OTP: 031459\n@example.test #031459"] {
+            let intent = try actions["ReviewCodeIntent"].makeIntent(excerpt:input)
+            do {
+                try await intent.run()
+                XCTFail("Invalid input reached the code handoff")
+            } catch {
+                XCTAssertFalse(error.localizedDescription.contains(input))
+            }
+        }
+        let (host,_,_) = try typingFixture("code")
+        let offer = host.buttons["Insert code ending in 79"]
+        XCTAssertTrue(offer.waitForExistence(timeout:5))
+        offer.tap()
+        expectText(host.textFields["sample"],"004379")
+    }
+
+    // AppIntentsTesting accepts the confirmation during run(). Check
+    // that only the extracted token reaches the keyboard and only once.
+    @MainActor func testReviewedCodeHandoff() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["ReviewCodeIntent"].makeIntent(excerpt:"Your verification code is 031 459").run()
+        let (host,_,_) = try typingFixture("code")
+        let offer = host.buttons["Insert code ending in 59"]
+        XCTAssertTrue(offer.waitForExistence(timeout:5))
+        let field = host.textFields["sample"]
+        XCTAssertNotEqual(field.value as? String,"031459")
+        offer.tap()
+        expectText(field,"031459")
+        host.buttons["Clear"].tap()
+        XCTAssertFalse(offer.exists)
+    }
+
     @MainActor func testShortcutCode() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
