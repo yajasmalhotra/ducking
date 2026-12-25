@@ -209,6 +209,14 @@ final class KeyboardController: UIInputViewController {
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return nil }
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""
         }
+        typing.readSelection = { [weak self] in
+            guard let self, self.hasFullAccess, let document = self.document else { return nil }
+            let proxy = self.textDocumentProxy
+            let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
+            guard proxy.isSecureTextEntry != true, (proxy.textContentType ?? nil) != .oneTimeCode,
+                  (proxy.perform(getter)?.takeUnretainedValue() as? UUID) == document else { return nil }
+            return proxy.selectedText
+        }
         typing.hostHasText = { [weak self] in self?.textDocumentProxy.hasText ?? false }
         typing.startsNamePart = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.isSecureTextEntry != true,

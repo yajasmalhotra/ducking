@@ -2274,6 +2274,82 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((app.textFields["sample"].value as? String)?.lowercased(),"go")
     }
 
+    #if targetEnvironment(simulator)
+    // Only on a fresh, disposable simulator. No network request or real key.
+    @MainActor func testAgentProviders() throws {
+        guard ProcessInfo.processInfo.environment["DUCKING_AGENT_FIXTURE"] == "1" else {
+            throw XCTSkip("Requires a disposable simulator with an empty Keychain")
+        }
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        func settings() throws {
+            app.launch()
+            let customize = app.buttons["Personalize keyboard"]
+            guard customize.waitForExistence(timeout:8) else { throw XCTSkip("Finish setup first") }
+            customize.tap()
+            let link = app.buttons["AI agent"]
+            try reveal(link,in:app)
+            link.tap()
+            XCTAssertTrue(app.secureTextFields["agentKey"].waitForExistence(timeout:5))
+        }
+        let picker = app.descendants(matching:.any)["agentProvider"].firstMatch
+        let model = app.textFields["agentModel"]
+        let key = app.secureTextFields["agentKey"]
+        let save = app.buttons["Save connection"]
+        let remove = app.buttons["Remove connection"]
+        let use = app.buttons["Use for Ask"]
+        func choose(_ name:String,modelID:String) throws {
+            if !picker.isHittable { app.swipeDown() }
+            picker.tap()
+            let item = app.buttons[name].firstMatch
+            guard item.waitForExistence(timeout:4) else {
+                captureScreen("ProviderMenu")
+                throw NSError(domain:"Missing "+name,code:1)
+            }
+            item.tap()
+            expectText(model,modelID)
+        }
+        func connect() throws {
+            guard save.exists && !remove.exists else { throw XCTSkip("Never overwrite a saved connection") }
+            XCTAssertFalse(save.isEnabled)
+            key.tap()
+            key.typeText("fixtureonly")
+            save.tap()
+            XCTAssertTrue(remove.waitForExistence(timeout:4))
+            XCTAssertFalse(use.exists)
+        }
+        func disconnect() throws {
+            try reveal(remove,in:app)
+            remove.tap()
+            app.buttons["Remove key"].tap()
+            XCTAssertTrue(save.waitForExistence(timeout:4))
+            XCTAssertFalse(save.isEnabled)
+        }
+        try settings()
+        captureScreen("Providers")
+        guard save.exists && !remove.exists else { throw XCTSkip("Use an empty fixture") }
+        key.tap()
+        key.typeText("unsaved")
+        XCTAssertTrue(save.isEnabled)
+        try choose("Claude",modelID:"claude-haiku-5-5")
+        try connect()
+        captureScreen("ProviderSaved")
+        try choose("Gemini",modelID:"gemini-3.1-flash-lite")
+        try connect()
+        try choose("Claude",modelID:"claude-haiku-5-5")
+        XCTAssertTrue(use.waitForExistence(timeout:4))
+        use.tap()
+        app.terminate()
+        try settings()
+        XCTAssertEqual(model.value as? String,"claude-haiku-5-5")
+        XCTAssertFalse(use.exists)
+        try disconnect()
+        try choose("Gemini",modelID:"gemini-3.1-flash-lite")
+        XCTAssertTrue(use.waitForExistence(timeout:4))
+        captureScreen("OnlyGemini")
+        try disconnect()
+    }
+    #endif
+
     // Use an empty disposable simulator. Never replace an existing key or
     // submit a question from this test. Transport is tested with URLProtocol.
     func testAgentConnection() throws {

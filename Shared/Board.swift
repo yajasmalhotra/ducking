@@ -1509,10 +1509,11 @@ struct Board: View {
                 } else if toolsOpen && !calibrating && typing.permitsTextTools {
                     #if os(iOS)
                     if let session = typing.agentSession, typing.permitsTextTools {
-                        AgentPanel(fullAccess:allowPaste,settings:typing.preferences,close:typing.closeAgent) { answer in
+                        AgentPanel(fullAccess:allowPaste,settings:typing.preferences,close:typing.closeAgent,
+                                   selection:{ typing.agentSelection(session:session) }) { answer,selection in
                             guard typing.agentSession == session else { return }
                             toolsOpen = false
-                            typing.insertAnswer(answer,session:session)
+                            typing.insertAnswer(answer,session:session,replacing:selection)
                         }.id(session)
                     } else if showingGIFs && !typing.field.literal {
                         GIFPanel(key:typing.preferences.giphyKey,fullAccess:allowPaste,

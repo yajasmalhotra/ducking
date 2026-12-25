@@ -251,83 +251,123 @@ struct Personalization: View {
 
 #if os(iOS)
 private struct AgentSettings:View {
-    @State private var custom = false
+    @State private var provider = AgentProvider.openAI
+    @State private var accounts = AgentAccounts()
     @State private var address = ""
-    @State private var model = "gpt-5.4-mini"
+    @State private var model = AgentProvider.openAI.defaultModel
     @State private var key = ""
-    @State private var savedHost:String?
     @State private var failure:String?
     @State private var deleting = false
+    @FocusState private var editing:Bool
 
-    private var destination:String { custom ? address : AgentConnection.openAI }
+    private var custom:Bool { provider == .custom }
+    private var saved:AgentConnection? { accounts[provider] }
+    private var keyPage:URL? {
+        switch provider {
+        case .openAI: URL(string:"https://platform.openai.com/api-keys")
+        case .claude: URL(string:"https://platform.claude.com/keys/api-keys")
+        case .gemini: URL(string:"https://aistudio.google.com/apikey")
+        case .custom: nil
+        }
+    }
+
+    private func select(_ next:AgentProvider) {
+        key = ""
+        editing = false
+        provider = next
+        model = accounts[next]?.model ?? next.defaultModel
+        address = next == .custom ? accounts[next]?.endpoint.absoluteString ?? "" : ""
+        failure = nil
+    }
+
+    private func update(_ edit:(inout AgentAccounts) throws -> Void) {
+        do {
+            var current = try AgentVault.load()
+            guard current == accounts else { throw AgentConnection.Failure.changed }
+            try edit(&current)
+            try AgentVault.save(current)
+            accounts = current
+            select(provider)
+        } catch { failure = (error as? AgentConnection.Failure ?? .storage).localizedDescription }
+    }
+
     var body:some View {
         Form {
             Section {
-                Picker("Provider",selection:Binding(get:{custom},set:{ next in
-                    if next != custom {
-                        key = ""
-                        model = next ? "" : "gpt-5.4-mini"
-                        custom = next
+                Picker("Provider",selection:Binding(get:{ provider },set:select)) {
+                    ForEach(AgentProvider.allCases,id:\.self) { option in
+                        Text(option.name).tag(option)
                     }
-                })) {
-                    Text("OpenAI").tag(false)
-                    Text("Custom").tag(true)
-                }.pickerStyle(.segmented)
+                }
+                .accessibilityIdentifier("agentProvider")
                 if custom {
                     TextField("HTTPS Chat Completions URL",text:$address)
                         .keyboardType(.URL).accessibilityIdentifier("agentURL")
                         .onChange(of:address) { _,_ in key = "" }
                 }
-                TextField(custom ? "Model or agent ID" : "Model",text:$model)
-                    .accessibilityIdentifier("agentModel")
-                SecureField(savedHost == nil ? "API key" : "New API key",text:$key)
+                LabeledContent("Model") {
+                    TextField(custom ? "Model or agent ID" : "Model ID",text:$model)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("agentModel")
+                }
+                SecureField(saved == nil ? "API key" : "New API key",text:$key)
                     .textContentType(.password).accessibilityIdentifier("agentKey")
+                    .focused($editing)
+                    .submitLabel(.done)
+                Button(saved == nil ? "Save connection" : "Replace connection") {
+                    update { accounts in
+                        try accounts.save(AgentConnection(provider:provider,model:model,token:key,custom:address))
+                    }
+                }
+                .disabled(key.isEmpty || model.isEmpty || (custom && address.isEmpty))
             } footer: {
-                Text(custom ? "Enter the full endpoint, including the path. Use a trusted agent with a restricted, read-only key. Only an agent you’ve connected to your mail or messages can look them up." : "Questions go to api.openai.com. An API key alone doesn’t grant access to mail or messages. Provider charges may apply.")
+                if custom {
+                    Text("Enter the full HTTPS endpoint. Use a trusted agent with a restricted key. Saving makes this the default for Ask.")
+                } else {
+                    Text("Ask sends requests directly to \(provider.host). Saving makes \(provider.name) the default. Ducking is free. Your API provider may charge for requests.")
+                }
             }
             .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Section {
-                Button(savedHost == nil ? "Save connection" : "Replace connection") {
-                    do {
-                        let connection = try AgentConnection(address:destination,model:model,token:key)
-                        try AgentVault.save(connection)
-                        savedHost = connection.endpoint.host
-                        key = ""
-                        failure = nil
-                    } catch { failure = (error as? AgentConnection.Failure ?? .storage).localizedDescription }
-                }.disabled(key.isEmpty || model.isEmpty || destination.isEmpty)
-                if let failure { Text(failure).foregroundStyle(.red) }
-                if let host = savedHost {
-                    LabeledContent("Saved",value:host)
+            if let failure { Text(failure).foregroundStyle(.red) }
+            if let saved {
+                Section {
+                    LabeledContent("Saved",value:saved.endpoint.host ?? provider.name)
+                    if accounts.preferred == provider {
+                        Label("Default for Ask",systemImage:"checkmark.circle.fill").foregroundStyle(.secondary)
+                            .accessibilityIdentifier("agentDefault")
+                    } else {
+                        Button("Use for Ask") { update { try $0.choose(provider) } }
+                    }
                     Button("Remove connection",role:.destructive) { deleting = true }
                         .confirmationDialog("Remove this key from Ducking?",isPresented:$deleting) {
-                            Button("Remove key",role:.destructive) {
-                                do {
-                                    try AgentVault.remove()
-                                    savedHost = nil
-                                    key = ""
-                                    address = ""
-                                    failure = nil
-                                } catch { failure = AgentConnection.Failure.storage.localizedDescription }
-                            }
+                            Button("Remove key",role:.destructive) { update { $0.remove(provider) } }
                         }
+                } footer: {
+                    Text("Keys stay in this device’s Keychain. Saving makes no network request. To change models, enter your key again.")
+                }
+            }
+            Section {
+                if let keyPage {
+                    Link(destination:keyPage) {
+                        Label("\(provider.name) API keys",systemImage:"arrow.up.right.square")
+                    }
+                }
+                DisclosureGroup("Use Ask on the keyboard") {
+                    Text("Allow Full Access for Ducking. Open Keyboard tools → Ask. To switch providers for one question, tap the arrows beside the provider.")
+                    Text("For writing actions, select text before opening Ask. Review the result, then tap Replace selection.")
+                }
+                DisclosureGroup("What gets sent?") {
+                    Text("Ask sends your question. Tapping a writing action sends only your selection and the editing instructions. An API key alone gives no access to mail or messages. A connected agent may use its own tools when you submit.")
                 }
             } footer: {
-                Text("Ducking stores the connection in this device’s Keychain. Saving makes no network request. Use a separate key with a spending limit.")
-            }
-            Section("Ask from the keyboard") {
-                Text("Enable Allow Full Access for Ducking, then tap Keyboard tools → Ask. Type a question and tap the send arrow. Review the answer before inserting it.")
-                Text("Only the question you submit goes to your provider. Its data policies apply. An agent may use tools when you ask, even if you never insert its reply.")
+                Text("Use a dedicated API key with a spending limit. A chat subscription is separate from API access.")
             }
         }
         .navigationTitle("AI agent").navigationBarTitleDisplayMode(.inline)
         .onAppear {
             do {
-                guard let saved = try AgentVault.load() else { return }
-                savedHost = saved.endpoint.host
-                custom = saved.endpoint.absoluteString != AgentConnection.openAI
-                address = custom ? saved.endpoint.absoluteString : ""
-                model = saved.model
+                accounts = try AgentVault.load()
+                select(accounts.preferred ?? accounts.saved.first?.provider ?? .openAI)
             } catch { failure = AgentConnection.Failure.storage.localizedDescription }
         }
     }

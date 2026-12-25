@@ -5,17 +5,27 @@ private final class Stub:URLProtocol {
     override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
     override func startLoading() {
         let url = request.url!
-        precondition(url.host == "agent.invalid")
-        precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer test-only")
+        if url.host == "agent.invalid" {
+            precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer test-only")
+        } else {
+            precondition(["api.openai.com","api.anthropic.com","generativelanguage.googleapis.com"].contains(url.host))
+        }
         let path = url.lastPathComponent
         let status = Int(path) ?? 200
         let body:Data
-        switch path {
-        case "oversize": body = Data(repeating:65,count:65537)
-        case "tool": body = Data(#"{"choices":[{"message":{"content":null},"finish_reason":"tool_calls"}]}"#.utf8)
-        case "partial": body = Data(#"{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"#.utf8)
-        case "empty": body = Data("{}".utf8)
-        default: body = Data(#"{"choices":[{"message":{"content":"  Track 9  "},"finish_reason":"stop"}]}"#.utf8)
+        switch url.host {
+        case "api.anthropic.com":
+            body = Data(#"{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Track 9"}],"stop_reason":"end_turn"}"#.utf8)
+        case "generativelanguage.googleapis.com":
+            body = Data(#"{"candidates":[{"content":{"parts":[{"text":"hidden","thought":true},{"text":"Track "},{"text":"9"}]},"finishReason":"STOP"}]}"#.utf8)
+        default:
+            switch path {
+            case "oversize": body = Data(repeating:65,count:65537)
+            case "tool": body = Data(#"{"choices":[{"message":{"content":null},"finish_reason":"tool_calls"}]}"#.utf8)
+            case "partial": body = Data(#"{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"#.utf8)
+            case "empty": body = Data("{}".utf8)
+            default: body = Data(#"{"choices":[{"message":{"content":"  Track 9  "},"finish_reason":"stop"}]}"#.utf8)
+            }
         }
         let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:nil,headerFields:nil)!
         client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
@@ -26,11 +36,90 @@ private final class Stub:URLProtocol {
 }
 
 @main struct AgentTests {
+    static func nativeProviders(using client:URLSession) async throws {
+        var accounts = AgentAccounts()
+        let question = "Which platform?"
+        for provider in [AgentProvider.openAI,.claude,.gemini] {
+            let token = "local-"+provider.rawValue
+            let connection = try AgentConnection(provider:provider,model:provider.defaultModel,token:token,custom:"https://wrong.invalid")
+            accounts.save(connection)
+            let request = try connection.request(question)
+            precondition(request.url?.host == provider.host && request.url?.query == nil)
+            precondition(!request.url!.absoluteString.contains(token))
+            precondition(!String(decoding:request.httpBody!,as:UTF8.self).contains(token))
+            let body = try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+            let bearer = request.value(forHTTPHeaderField:"Authorization")
+            let anthropic = request.value(forHTTPHeaderField:"x-api-key")
+            let google = request.value(forHTTPHeaderField:"x-goog-api-key")
+            if provider != .gemini {
+                precondition(body["model"] as? String == provider.defaultModel)
+                precondition(body["messages"] as? [[String:String]] == [["role":"user","content":question]])
+            }
+            switch provider {
+            case .openAI:
+                precondition(bearer == "Bearer "+token && anthropic == nil && google == nil)
+                precondition(request.url?.absoluteString == AgentConnection.openAI)
+                precondition(body["store"] as? Bool == false && body["max_completion_tokens"] as? Int == 1024)
+            case .claude:
+                precondition(anthropic == token && bearer == nil && google == nil)
+                precondition(request.url?.absoluteString == "https://api.anthropic.com/v1/messages")
+                precondition(request.value(forHTTPHeaderField:"anthropic-version") != nil)
+                precondition(body["max_tokens"] as? Int == 1024)
+            case .gemini:
+                precondition(google == token && bearer == nil && anthropic == nil)
+                precondition(request.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/"+provider.defaultModel+":generateContent")
+                let inputs = body["contents"] as! [[String:Any]]
+                precondition(inputs.count == 1 && inputs[0]["role"] as? String == "user")
+                precondition(inputs[0]["parts"] as? [[String:String]] == [["text":question]])
+            case .custom: preconditionFailure()
+            }
+            let reply = try await connection.answer(question,using:client)
+            precondition(reply == "Track 9")
+            for command in AgentCommand.allCases {
+                let prompt = command.prompt("IG I'll be 5 min late.")!
+                precondition(prompt.hasSuffix("IG I'll be 5 min late."))
+                precondition((try? connection.request(prompt)) != nil)
+                precondition(command.prompt("   ") == nil && command.prompt(String(repeating:"x",count:401)) == nil)
+            }
+        }
+        for model in ["", "a?key=x", "a:otherMethod", "a/../b", "a%2f", "a#b", "models/id"] {
+            precondition((try? AgentConnection(provider:.gemini,model:model,token:"test")) == nil)
+        }
+        let invalid:[(AgentProvider,String)] = [
+            (.claude,#"{"content":[{"type":"text","text":"partial"}],"stop_reason":"max_tokens"}"#),
+            (.claude,#"{"content":[{"type":"tool_use"}],"stop_reason":"end_turn"}"#),
+            (.claude,#"{"content":[{"type":"text","text":"no"}],"stop_reason":"refusal"}"#),
+            (.gemini,#"{"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":"MAX_TOKENS"}]}"#),
+            (.gemini,#"{"candidates":[{"content":{"parts":[{"text":"hidden","thought":true}]},"finishReason":"STOP"}]}"#),
+            (.gemini,#"{"candidates":[{"content":{"parts":[{"functionCall":{}}]},"finishReason":"STOP"}]}"#),
+            (.openAI,#"{"choices":[{"message":{"content":"partial"}}]}"#)
+        ]
+        for (provider,body) in invalid {
+            precondition((try? accounts[provider]!.output(Data(body.utf8))) == nil)
+        }
+        precondition(accounts.preferred == .gemini && accounts.saved.count == 3)
+        try accounts.choose(.openAI)
+        let roundtrip = try AgentAccounts.read(JSONEncoder().encode(accounts))
+        precondition(roundtrip == accounts)
+        accounts.remove(.openAI)
+        precondition(accounts.preferred == nil && accounts[.openAI] == nil && accounts.saved.count == 2)
+        precondition((try? accounts.choose(.openAI)) == nil)
+        for (url,provider) in [(AgentConnection.openAI,AgentProvider.openAI),("https://agent.invalid/ask",.custom)] {
+            let legacy = try JSONSerialization.data(withJSONObject:["endpoint":url,"token":"old","model":"legacy"])
+            let old = try AgentAccounts.read(legacy)
+            precondition(old.preferred == provider && old[provider]?.model == "legacy")
+            let mismatched = try JSONSerialization.data(withJSONObject:["endpoint":url,"token":"old","model":"legacy","provider":"claude"])
+            precondition((try? AgentAccounts.read(mismatched)) == nil)
+        }
+        print("OpenAI, Claude and Gemini contracts, writing actions and key migration passed")
+    }
+
     static func main() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Stub.self]
         let client = URLSession(configuration:config,delegate:AgentTransport(),delegateQueue:nil)
         defer { client.invalidateAndCancel() }
+        try await nativeProviders(using:client)
         func agent(_ address:String, key:String = "test-only") throws -> AgentConnection {
             try AgentConnection(address:address,model:"reader",token:key)
         }

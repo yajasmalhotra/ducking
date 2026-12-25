@@ -159,6 +159,7 @@ struct PanelQuery:View {
     @State var text:String
     let settings:Preferences
     var agentHost:String? = nil
+    var agentPicker:AnyView? = nil
     let cancel:()->Void
     let submit:(String)->Void
     @StateObject private var input = Typing(url:nil,defaults:nil)
@@ -180,6 +181,7 @@ struct PanelQuery:View {
                     .lineLimit(1).truncationMode(.head)
                     .foregroundStyle(text.isEmpty ? .secondary : .primary)
             }.frame(maxWidth:.infinity,alignment:.leading)
+            agentPicker
             Button { text = ""; input.refresh() } label: {
                 Image(systemName:"xmark.circle.fill").frame(width:44,height:44).contentShape(Rectangle())
             }.accessibilityLabel(asking ? "Clear question" : "Clear GIF search")

@@ -298,6 +298,21 @@ do {
     editor.insertAnswer("Track 9",session:fresh)
     editor.insertAnswer("duplicate",session:fresh)
     expect(host == "Track 9" && editor.agentSession == nil,"one explicit verbatim insertion")
+    var selected:String? = "A short selection"
+    var reads = 0
+    editor.readSelection = { reads += 1; return selected }
+    editor.openAgent()
+    let writing = editor.agentSession!
+    expect(editor.agentSelection(session:fresh) == nil && reads == 0,"closed panel cannot read another selection")
+    let source = editor.agentSelection(session:writing)
+    expect(source == selected,"only current Ask can review the selection")
+    selected = "A new selection"
+    editor.insertAnswer("wrong",session:writing,replacing:source)
+    editor.insertAnswer("wrong",session:writing)
+    expect(host == "Track 9","do not overwrite a changed selection or insert a plain answer into it")
+    editor.insertAnswer("Shorter",session:writing,replacing:selected)
+    expect(host == "Track 9Shorter" && editor.agentSession == nil,"commit once after selection review")
+    reads = 0
     for field in [Field.credential,.number,.decimal,.numbersAndPunctuation] {
         editor.configureField(field,capitalization:.none,autoFill:.none,predictions:false)
         editor.openAgent()
@@ -306,6 +321,7 @@ do {
     editor.configureField(.normal,capitalization:.none,autoFill:.code,predictions:false)
     editor.openAgent()
     expect(editor.agentSession == nil,"agent disabled for verification codes")
+    expect(editor.agentSelection(session:writing) == nil && reads == 0,"no reading a protected field")
 }
 // A host sends the same traits repeatedly while the user changes pages.
 do {

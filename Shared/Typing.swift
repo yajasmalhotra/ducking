@@ -119,6 +119,12 @@ final class Typing: ObservableObject {
     @Published var options = [String]()
     @Published private(set) var agentSession:UUID?
     var permitsTextTools:Bool { !protectedInput && !field.numeric && field != .numbersAndPunctuation }
+    var readSelection:()->String? = { nil }
+    func agentSelection(session:UUID) -> String? {
+        guard agentSession == session, permitsTextTools,
+              let text = readSelection(), !text.isEmpty else { return nil }
+        return text
+    }
     func openAgent() {
         guard permitsTextTools else { return }
         agentSession = UUID()
@@ -126,8 +132,8 @@ final class Typing: ObservableObject {
     func closeAgent() {
         if agentSession != nil { agentSession = nil }
     }
-    func insertAnswer(_ answer:String, session:UUID) {
-        guard agentSession == session, permitsTextTools else { return }
+    func insertAnswer(_ answer:String, session:UUID, replacing expected:String? = nil) {
+        guard agentSession == session, permitsTextTools, agentSelection(session:session) == expected else { return }
         insertVerbatim(answer)
     }
     @Published var shift = true
