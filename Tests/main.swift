@@ -355,6 +355,20 @@ do {
     editor.insertAnswer("Shorter",session:writing,replacing:selected)
     expect(host == "Track 9Shorter" && editor.agentSession == nil,"commit once after selection review")
     reads = 0
+    var local = "café"
+    editor.localSelection = { local }
+    editor.openAgent()
+    let privateEdit = editor.agentSession!
+    let privateSource = editor.agentSelection(session:privateEdit,onDevice:true)
+    expect(privateSource == local && reads == 0,"local writing reads only the current selection")
+    local = "cafe\u{301}"
+    editor.insertAnswer("changed",session:privateEdit,replacing:privateSource,onDevice:true)
+    editor.insertAnswer("missing",session:privateEdit,onDevice:true)
+    editor.insertAnswer("old",session:writing,replacing:local,onDevice:true)
+    expect(host == "Track 9Shorter" && reads == 0,"byte changes and stale or missing selections block local edits")
+    editor.insertAnswer("Coffee",session:privateEdit,replacing:local,onDevice:true)
+    editor.insertAnswer("duplicate",session:privateEdit,replacing:local,onDevice:true)
+    expect(host == "Track 9ShorterCoffee" && reads == 0 && editor.agentSession == nil,"local edit commits once without provider access")
     for field in [Field.credential,.number,.decimal,.numbersAndPunctuation] {
         editor.configureField(field,capitalization:.none,autoFill:.none,predictions:false)
         editor.openAgent()

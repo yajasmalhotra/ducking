@@ -1556,6 +1556,34 @@ final class KeyboardUITests: XCTestCase {
         expectText(host.textFields["sample"],"004276")
     }
 
+    @MainActor func testWritingSetupShortcut() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let app = try launchPractice()
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let personal = app.buttons["Personalize keyboard"]
+        XCTAssertTrue(personal.waitForExistence(timeout:6))
+        func open() async throws {
+            try await actions["OpenDuckingWritingSetup"].makeIntent().run()
+            let bar = app.navigationBars["AI agent"]
+            guard bar.waitForExistence(timeout:6) else {
+                captureScreen("MissingWritingSetup")
+                return XCTFail("Writing shortcut must open the provider form")
+            }
+            XCTAssertTrue(app.secureTextFields["agentKey"].exists)
+            XCTAssertFalse(app.buttons["Save connection"].isEnabled)
+            captureScreen("WritingSetup")
+            bar.buttons["Done"].tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout:4))
+        }
+        try await open()
+        if app.buttons["Dismiss keyboard"].exists { app.buttons["Dismiss keyboard"].tap() }
+        personal.tap()
+        let settings = app.navigationBars["Personalize"]
+        XCTAssertTrue(settings.waitForExistence(timeout:5))
+        try await open()
+        XCTAssertTrue(settings.waitForExistence(timeout:4))
+    }
+
     @MainActor func testShortcutFromSettings() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let bundle = "com.yajasmalhotra.ducking"
@@ -2697,6 +2725,49 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(tools.waitForExistence(timeout:3))
         XCTAssertEqual(tools.frame,initial)
         expectText(field,"go",ignoreCase:true)
+    }
+
+    // Use a clean fixture with Full Access off. No provider keys are needed.
+    @MainActor func testWritingSetupHint() throws {
+        let (app,enter,_) = try typingFixture()
+        enter("hello")
+        app.buttons["Keyboard tools"].firstMatch.tap()
+        app.buttons["Ask your agent"].firstMatch.tap()
+        let hint = app.staticTexts["ducking.writingSetupHint"].firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout:4))
+        XCTAssertTrue(hint.label.contains("Open Ducking writing setup"))
+        captureScreen("WritingSetupHint")
+        app.buttons["Back to tools"].firstMatch.tap()
+        app.buttons["Back to keyboard"].firstMatch.tap()
+        expectText(app.textFields["sample"],"hello",ignoreCase:true)
+    }
+
+    @MainActor func testDeviceWriting() throws {
+        let (app,enter,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hello")
+        field.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)).doubleTap()
+        app.buttons["Keyboard tools"].firstMatch.tap()
+        app.buttons["Edit selection"].firstMatch.tap()
+        guard app.staticTexts["On device"].firstMatch.waitForExistence(timeout:4) else {
+            captureScreen("DeviceWritingUnavailable")
+            throw XCTSkip("Requires an available on-device model and no active provider")
+        }
+        captureScreen("LocalCommands")
+        XCTAssertFalse(app.buttons["To English"].exists)
+        let action = app.buttons["Friendly"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout:4))
+        action.tap()
+        let replace = app.buttons["Replace selection"].firstMatch
+        guard replace.waitForExistence(timeout:25) else {
+            captureScreen("MissingRewrite")
+            return XCTFail("No rewrite available")
+        }
+        expectText(field,"hello",ignoreCase:true)
+        captureScreen("DeviceWritingPreview")
+        replace.tap()
+        XCTAssertTrue(replace.waitForNonExistence(timeout:4))
+        XCTAssertNotEqual((field.value as? String)?.lowercased(),"hello")
     }
 
     @MainActor func testChangeCase() throws {

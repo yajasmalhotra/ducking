@@ -119,6 +119,12 @@ Open the four squares and tap **Tools**. The three layout buttons move the portr
 - Tap a named service to send a lookup. Apple Maps shows place names and available addresses. Wikipedia shows article titles. Tap a result to insert its name and link. Back returns to the search without changing your draft. You can also insert a Google or Maps search link without making a request. [Open-Meteo](https://open-meteo.com/) receives the city name and the coordinates of its first match for current temperature. To see Exchange, enter an amount and two different currency codes, such as `25 USD EUR` or `25usd to eur`. [Frankfurter](https://frankfurter.dev/) receives only the currency codes. The estimate uses a dated reference rate.
 - In Apple Shortcuts, add Ducking’s **Create Calendar Event** or **Create Reminder** action. Review the confirmation before saving. Calendar uses write-only permission. Reminders requires full permission and the action saves to the default list.
 
+### Edit a selection on iPhone
+
+Select up to 400 characters and tap **Keyboard tools → Write**. When [Apple’s on-device model](https://developer.apple.com/documentation/FoundationModels/generating-content-and-performing-tasks-with-foundation-models) is available and the keyboard has no active provider, the header says **On device**. This works with Full Access off and without an API key. Fix grammar, shorten, change tone, clean dictation, summarize or draft replies. Review the preview and tap **Replace selection** to apply it. If the edit fails, Ducking never retries it with a remote provider.
+
+With Full Access and a saved connection, the header identifies the provider before you choose an action. Translation, custom instructions, style preferences and editing pasted text require a provider. Say “Open Ducking writing setup” to Siri or run the writing setup action in Shortcuts to open the connection form. Enter keys only in the app.
+
 ### Ask your AI agent on iPhone
 
 Ducking is free and has no AI subscription. Bring an API key from one or more providers. Requests go directly to the provider, whose charges and data policies apply. A chat subscription is separate from API access.

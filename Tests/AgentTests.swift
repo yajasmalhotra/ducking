@@ -36,6 +36,45 @@ private final class Stub:URLProtocol {
 }
 
 @main struct AgentTests {
+    static func localWriting() async throws {
+        precondition(DeviceWriting.supports(nil) && DeviceWriting.supports(.builtIn(.reply)))
+        precondition(!DeviceWriting.supports(.custom("Shorten")) && !DeviceWriting.supports(.builtIn(.english)))
+        for command in DeviceWriting.actions {
+            let result = try await DeviceWriting.rewrite(command,selection:"Selected words") { instructions,source in
+                precondition(source == "Selected words" && !instructions.contains(source))
+                return "  Preview\n"
+            }
+            precondition(result == "Preview")
+        }
+        for text in ["   ",String(repeating:"a",count:401)] {
+            do {
+                _ = try await DeviceWriting.rewrite(.fix,selection:text) { _,_ in fatalError("invalid selection") }
+                fatalError("accepted invalid selection")
+            } catch DeviceWriting.Failure.invalid {}
+        }
+        do {
+            _ = try await DeviceWriting.rewrite(.english,selection:"Hello") { _,_ in fatalError("translation") }
+            fatalError("accepted translation")
+        } catch DeviceWriting.Failure.invalid {}
+        for output in ["  ",String(repeating:"b",count:1201)] {
+            do {
+                _ = try await DeviceWriting.rewrite(.fix,selection:"Hello") { _,_ in output }
+                fatalError("invalid rewrite")
+            } catch DeviceWriting.Failure.invalid {}
+        }
+        let cancelled = Task {
+            try await DeviceWriting.rewrite(.shorten,selection:"Hello there") { _,_ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return "Hello"
+            }
+        }
+        do {
+            _ = try await cancelled.value
+            fatalError("accepted cancelled result")
+        } catch is CancellationError {}
+        print("Local writing boundaries and cancellation passed")
+    }
+
     static func nativeProviders(using client:URLSession) async throws {
         var accounts = AgentAccounts()
         let question = "Which platform?"
@@ -115,6 +154,7 @@ private final class Stub:URLProtocol {
     }
 
     static func main() async throws {
+        try await localWriting()
         func search(_ value:String) -> [WritingChoice] {
             ToolSearch(value,target:"Spanish",custom:["Make a Slack update","Replies"]).items.compactMap {
                 if case .preview(let choice) = $0 { return choice }

@@ -1621,12 +1621,12 @@ struct Board: View {
         } else if let session = typing.agentSession, typing.permitsTextTools {
             AgentPanel(fullAccess:allowPaste,settings:typing.preferences,
                        writingFirst:palette,preferred:writingChoice,close:typing.closeAgent,
-                       selection:{ typing.agentSelection(session:session) }) { answer,selection in
+                       selection:{ typing.agentSelection(session:session,onDevice:$0) }) { answer,selection,local in
                 guard typing.agentSession == session else { return }
                 palette = false
                 writingChoice = nil
                 toolsOpen = false
-                typing.insertAnswer(answer,session:session,replacing:selection)
+                typing.insertAnswer(answer,session:session,replacing:selection,onDevice:local)
             }.id(session)
         } else if palette {
             CommandPalette(settings:typing.preferences,fullAccess:allowPaste,hand:$hand,query:$paletteQuery,

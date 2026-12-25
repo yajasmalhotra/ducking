@@ -171,9 +171,9 @@ final class Typing: ObservableObject {
     @Published private(set) var agentSession:UUID?
     var permitsTextTools:Bool { !protectedInput && !field.numeric && field != .numbersAndPunctuation }
     var readSelection:()->String? = { nil }
-    func agentSelection(session:UUID) -> String? {
+    func agentSelection(session:UUID, onDevice:Bool = false) -> String? {
         guard agentSession == session, permitsTextTools,
-              let text = readSelection(), !text.isEmpty else { return nil }
+              let text = (onDevice ? localSelection : readSelection)(), !text.isEmpty else { return nil }
         return text
     }
     func openAgent() {
@@ -183,8 +183,12 @@ final class Typing: ObservableObject {
     func closeAgent() {
         if agentSession != nil { agentSession = nil }
     }
-    func insertAnswer(_ answer:String, session:UUID, replacing expected:String? = nil) {
-        guard agentSession == session, permitsTextTools, agentSelection(session:session) == expected else { return }
+    func insertAnswer(_ answer:String, session:UUID, replacing expected:String? = nil, onDevice:Bool = false) {
+        guard agentSession == session, permitsTextTools else { return }
+        if onDevice {
+            guard let expected, let current = agentSelection(session:session,onDevice:true),
+                  current.utf8.elementsEqual(expected.utf8) else { return }
+        } else if agentSelection(session:session) != expected { return }
         insertVerbatim(answer)
     }
     @Published var shift = true
