@@ -2042,6 +2042,32 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"https://duck.com")
     }
 
+    func testEditedLetterSwap() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("exatc ")
+        expectText(field,"Exact ")
+        app.buttons["Clear"].tap()
+        enter("exatcx")
+        tap(408,797)
+        expectText(field,"Exatc")
+        enter(" ")
+        expectText(field,"Exact ")
+        tap(408,797)
+        expectText(field,"Exatc")
+        enter(" ")
+        expectText(field,"Exatc ")
+        for pick in 1...2 {
+            app.buttons["Clear"].tap()
+            enter("exatc")
+            tap(220,634)
+            expectText(field,"Exact ")
+            app.buttons["Clear"].tap()
+            enter("exatc ")
+            expectText(field,pick == 2 ? "Exact " : "Exatc ")
+        }
+    }
+
     func testHighlightedContext() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

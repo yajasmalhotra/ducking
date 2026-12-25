@@ -251,7 +251,7 @@ final class KeyboardController: UIInputViewController {
         typing.canReplace = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return false }
             guard let next = proxy.documentContextAfterInput?.first else { return true }
-            return next.isWhitespace || ".,!?:;)".contains(next)
+            return next.isWhitespace || ".,!?:;)]\"”".contains(next)
         }
         let checker = UITextChecker()
         typing.systemRecognizes = { word in

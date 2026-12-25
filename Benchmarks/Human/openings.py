@@ -7,6 +7,22 @@ from pathlib import Path
 import sys
 
 
+def swaps():
+    # Generate the intended word first. Space.swift passes only the raw
+    # letters into the editor. Keep valid alternatives as ambiguity tests.
+    words = (line.strip() for line in Path("Engine/recognized.txt").read_text().splitlines()
+             if not line.startswith("#"))
+    for rank, word in enumerate(words):
+        if rank >= 3000:
+            break
+        if not (word.isascii() and word.isalpha() and 5 <= len(word) <= 14):
+            continue
+        for i in range(len(word) - 1):
+            if word[i] != word[i + 1]:
+                raw = word[:i] + word[i + 1] + word[i] + word[i + 2:]
+                print("swap", word, raw, "_", sep="\t")
+
+
 def controls():
     # Exercise all controls with at least one unseen window, a necessary
     # condition for the added pass. Keep both centered and jittered samples.
@@ -89,10 +105,15 @@ if __name__ == "__main__":
     parser.add_argument("--contextual", action="store_true", help="Compare lowercase runs with preceding text")
     parser.add_argument("--trace", action="store_true", help="Attribute wrong outputs in --record-taps runs")
     parser.add_argument("--controls", action="store_true")
+    parser.add_argument("--swaps", action="store_true", help="Generate adjacent swaps for Space.swift --sentence")
     parser.add_argument("--highlight", action="store_true", help="Both runs used --record-highlight")
     parser.add_argument("runs", type=Path, nargs="*")
     args = parser.parse_args()
-    if args.trace and args.runs and not (args.controls or args.highlight or args.contextual):
+    if args.swaps:
+        if args.runs or args.controls or args.highlight or args.contextual or args.trace:
+            parser.error("Use --swaps alone")
+        swaps()
+    elif args.trace and args.runs and not (args.controls or args.highlight or args.contextual):
         for path in args.runs:
             trace(path)
     elif args.trace:

@@ -1996,6 +1996,16 @@ do {
     enterRepair()
     editor.tap(" ")
     expect(text == "in fuschia ","reject learned correction in subsequent fields")
+    pickRepair()
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuschia ","one pick does not erase a rejection")
+    editor = fresh()
+    pickRepair()
+    editor = fresh()
+    enterRepair()
+    editor.tap(" ")
+    expect(text == "in fuchsia ","two fresh picks can restore an undone repair across restarts")
     editor.resetPreferences()
     pickRepair()
     pickRepair()
@@ -2952,6 +2962,82 @@ noLearning.dragDelete(steps:1)
 noLearning.endDelete()
 for c in "zebra " { noLearning.tap(String(c)) }
 expect(prefs.data(forKey:"ducking.swipeExamples.v1") == nil,"unrelated retype ignored")
+// A Backspace inside a fully tapped word should keep its remaining letters
+// eligible for correction, without adopting any text supplied by the host.
+do {
+    let editor = fresh()
+    func begin(_ raw:String, prefix:String = "", contacts:Bool = false) {
+        editor.endSession()
+        text = prefix
+        editor.refresh()
+        for c in raw {
+            editor.tap(String(c),at:contacts ? Layout.centers[c] : nil,fixedTarget:true)
+        }
+    }
+    begin("exatcx")
+    editor.backspace()
+    expect(editor.highlightedOption == "exact","offer the repair after deleting an extra letter")
+    editor.tap(" ")
+    expect(text == "exact ","commit the repair on Space after Backspace")
+    editor.backspace()
+    expect(text == "exatc","Delete restores the edited spelling")
+    editor.tap(" ")
+    expect(text == "exatc ","respect rejection after editing a typo")
+    editor.resetPreferences()
+    begin("wrolxx")
+    editor.backspace()
+    editor.backspace()
+    editor.tap("d")
+    editor.tap("!")
+    expect(text == "world!","repair a retyped ending on punctuation")
+    begin("hx",prefix:"te")
+    editor.backspace()
+    editor.tap(" ")
+    expect(text == "teh ","do not adopt the host's word prefix after deleting")
+    begin("tehx")
+    text = "elsewhere tehx"
+    editor.backspace()
+    editor.tap(" ")
+    expect(text == "elsewhere teh ","a changed document invalidates the tapped prefix")
+    for (prefix,delimiter) in [("“","”"),("[","]"),("(",")"),("say \"","\""),("say “"," ")] {
+        begin("exatc",prefix:prefix,contacts:true)
+        editor.tap(delimiter)
+        expect(text == prefix+"exact"+delimiter,"repair a delimited word inside "+prefix)
+    }
+    for prefix in ["@","/","https://","foo[","name."] {
+        begin("exatc",prefix:prefix,contacts:true)
+        editor.tap(" ")
+        expect(text == prefix+"exatc ","keep identifier "+prefix+"exatc")
+    }
+    editor.capitalize = true
+    begin("exatcx",contacts:true)
+    editor.backspace()
+    expect(text == "Exatc" && editor.highlightedOption == "Exact","keep highlighted swap after Delete")
+    editor.tap(" ")
+    expect(text == "Exact ","commit highlighted swap after Delete")
+    editor.backspace()
+    editor.tap(" ")
+    expect(text == "Exatc ","respect rejection of the swap")
+    for pick in 1...2 {
+        begin("exatc",contacts:true)
+        editor.choose("Exact")
+        expect(text == "Exact ","a deliberate selection still works after rejection")
+        begin("exatc",contacts:true)
+        editor.tap(" ")
+        expect(text == (pick == 2 ? "Exact " : "Exatc "),"require two new choices to restore an undone swap")
+    }
+    editor.backspace()
+    expect(text == "Exatc","the restored repair is still reversible")
+    begin("exatc",contacts:true)
+    editor.tap(" ")
+    expect(text == "Exatc ","another rejection takes effect immediately")
+    editor.systemRecognizes = { $0.lowercased() == "tomorrow" }
+    begin("tommorowx",contacts:true)
+    editor.backspace()
+    editor.tap(" ")
+    expect(text == "Tomorrow ","preserve automatic Shift and contacts after Backspace")
+    editor.resetPreferences()
+}
 // A new spelling can be taught without adding any raw words or
 // gesture examples to preferences. Only the active field can reuse it.
 do {
@@ -3474,7 +3560,7 @@ do {
                         "competitive","beautiful","separately","religion","spacecraft","articles",
                         "surprised","immediately","information","returning","interest","surprising",
                         "probably","security","someday","happiness","generous","interesting",
-                        "business","living","beware","tonight","anniversary"])
+                        "business","living","beware","tonight","anniversary","president","goodbye"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("is ","expexted","expected"), ("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
@@ -3487,7 +3573,8 @@ do {
                               ("on ","bussiness","business"), ("is ","probalbly","probably"),
                               ("or ","tonnight","tonight"), ("my ","anniverssary","anniversary"),
                               ("is ","problably","probably"),
-                              ("public ","spmeday","someday"), ("","intetesting","Interesting")] {
+                              ("public ","spmeday","someday"), ("","intetesting","Interesting"),
+                              ("","goodbey","Goodbye"), ("the ","presidetn","president")] {
         opening(raw,prefix:prefix)
         let original = text
         expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)

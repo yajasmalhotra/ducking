@@ -73,7 +73,14 @@ struct EditMemory {
         choices.removeAll { $0.input == input }
         if let word {
             let pair = tag(raw,word)
-            choices = Array(choices.suffix(63)) + [TapChoice(input:input,pair:pair,repeated:prior?.pair == pair)]
+            let repeated = prior?.pair == pair
+            // Undo clears the vote. Two new, matching selections can
+            // reverse that decision without erasing unrelated preferences.
+            if repeated, let rejection = edits.firstIndex(of:pair) {
+                edits.remove(at:rejection)
+                store?.set(edits,forKey:Self.list)
+            }
+            choices = Array(choices.suffix(63)) + [TapChoice(input:input,pair:pair,repeated:repeated)]
             store?.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
         }
         store?.set(try? JSONEncoder().encode(choices),forKey:Self.picks)

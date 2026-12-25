@@ -2461,6 +2461,23 @@ python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/mobile.74" "$d/mob
 python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/start.74" "$d/start.104" "$d/start.105"
 ```
 
+## Adjacent swaps and five-letter words
+
+For build 155, follow [iOS spelling agreement](#ios-spelling-agreement) with reference `f5e9a0d` and tags 154 and 155. Use the same UIKit checker, model and simulator for both editors. Generate the intended words from the first 3,000 ranked entries, then reverse each distinct adjacent pair in each eligible word. This includes ambiguous inputs such as “three” produced by swapping two letters of “there”. The editor receives only the typed letters. The report counts matches to the intended word ignoring case and checks the initial capital separately.
+
+```sh
+python3 Benchmarks/Human/openings.py --swaps > "$d/swaps"
+python3 Benchmarks/Human/mobile.py --contextual --five-only "$mobile" > "$d/five"
+for tag in 154 155; do
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/swaps" --record-highlight --sentence > "$d/swaps.$tag"
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/five" --record-highlight > "$d/five.$tag"
+done
+python3 Benchmarks/Human/openings.py --highlight "$d/swaps.154" "$d/swaps.155"
+python3 Benchmarks/Human/mobile.py --contextual --five-only --audit-highlights "$mobile" "$d/five.154" "$d/five.155"
+```
+
+Also run the [contextual and sentence-opening checks](#contextual-highlights-on-space) below, including both compound-motion seeds. The five-letter sample uses the same filtering and weighting as the six-to-fourteen-letter sample and has no overlap with it.
+
 ## Contextual highlights on Space
 
 Follow [iOS spelling agreement](#ios-spelling-agreement) with reference a52c7b0 and tags 105 and 106. Use the same `Space.swift` driver with both builds. For both runs record the highlight, the middle choice, the actual edit, and the Delete and repeat Space check. The audit now counts recoveries in the original missed set even if suggestion ranking changes later.

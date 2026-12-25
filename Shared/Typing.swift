@@ -751,6 +751,13 @@ final class Typing: ObservableObject {
         swipeRetry = nil
         hasDraftChoice = false
     }
+    // A quote or bracket may open a word at a normal text boundary.
+    // Do not treat punctuation inside an identifier as a new token.
+    private static func startsWord(_ prefix:Substring) -> Bool {
+        guard let last = prefix.last else { return true }
+        if last.isWhitespace || last == "(" { return true }
+        return "[\"“".contains(last) && prefix.dropLast().last?.isWhitespace != false
+    }
     private func tokens(_ text: String) -> (String,String) {
         let suffix = text.reversed().prefix { $0.isLetter || $0 == "'" }
         let previous = text.reversed().dropFirst(suffix.count)
@@ -978,17 +985,17 @@ final class Typing: ObservableObject {
         phrase = (candidate.replacement,candidate.original,separator,nil)
         options = candidate.replacement.count > 12 ? [candidate.replacement] : [candidate.replacement]+Array(options.prefix(2))
     }
-    private func automaticOpening(_ word:String) -> Bool {
+    private func automaticOpening(_ word:String, minimum:Int = 6) -> Bool {
         automaticInitial && field == .normal && !capsLock && !skipCorrection &&
-        (6...14).contains(word.utf8.count) && taps.count == word.utf8.count &&
+        (minimum...14).contains(word.utf8.count) && taps.count == word.utf8.count &&
         word == typed && typed == tappedRun && typed == literalKeys &&
         word.first?.isUppercase == true && word.dropFirst().allSatisfy { $0.isLowercase && $0.isASCII }
     }
     private var canLearnRepair:Bool { useHabits && tappedSpelling }
     private var tappedSpelling:Bool {
         field == .normal && !capsLock && !skipCorrection &&
-        (6...14).contains(typed.utf8.count) && typed == literalKeys && typed == tappedRun &&
-        taps.count == typed.utf8.count && (typed == typed.lowercased() || automaticOpening(typed)) &&
+        (5...14).contains(typed.utf8.count) && typed == literalKeys && typed == tappedRun &&
+        taps.count == typed.utf8.count && (typed == typed.lowercased() || automaticOpening(typed,minimum:5)) &&
         literal == typed && systemOffer == nil && systemCompletion == nil &&
         personal[Self.normalized(typed)] == nil && !protectsSpelling(typed) && !draft.contains(typed)
     }
@@ -1032,9 +1039,9 @@ final class Typing: ObservableObject {
            !systemRecognizes(typed.capitalized), !systemRecognizes(literalKeys.capitalized) {
             return choice.word.lowercased()
         }
-        guard field == .normal, !capsLock, !skipCorrection, (6...14).contains(typed.utf8.count),
+        guard field == .normal, !capsLock, !skipCorrection, (5...14).contains(typed.utf8.count),
               typed == literalKeys, typed == tappedRun, taps.count == typed.utf8.count,
-              typed == typed.lowercased() || automaticOpening(typed),
+              typed == typed.lowercased() || automaticOpening(typed,minimum:5),
               systemOffer == nil, systemCompletion == nil, literal == typed,
               let visible = options.first(where:{ $0 != typed }) else { return nil }
         let raw = typed.lowercased(), option = visible.lowercased()
@@ -1161,7 +1168,7 @@ final class Typing: ObservableObject {
         var initial = aligned && !typed.isEmpty && automaticInitial
         if predictions, field == .normal, !skipCorrection, let before = snapshot,
            aligned, key == raw, value.count == 1, value.first?.isWhitespace == false {
-            if before.isEmpty || before.last?.isWhitespace == true || before.last == "(" {
+            if Self.startsWord(before[...]) {
                 run = value
                 initial = automaticShift && value != raw
             } else if !tappedRun.isEmpty, tappedRun.utf8.count + value.utf8.count <= 64,
@@ -1199,12 +1206,12 @@ final class Typing: ObservableObject {
             if [" ",".",",","!","?",";",":"].contains(key), !digitSuffix.isEmpty, typed.isEmpty, !recent.isEmpty {
                 history = recent+[digitSuffix]
             }
-            if [" ",".",",","!","?",";",":","\n"].contains(key),
+            if [" ",".",",","!","?",";",":","\n",")","]","\"","”"].contains(key),
                predictions, !skipCorrection, !typed.isEmpty, let model,
                aligned, let before = snapshot, canReplace() {
                 let (previous,partial) = tokens(before)
                 let prefix = before.dropLast(partial.count)
-                let clean = prefix.last.map { $0.isWhitespace || $0 == "(" } ?? true
+                let clean = Self.startsWord(prefix)
                 let restoringApostrophe = model.apostropheRepair(typed) != nil
                 // Record only a verified token we tapped ourselves. Never
                 // pull earlier words from the host into the training window.
@@ -1427,11 +1434,23 @@ final class Typing: ObservableObject {
         let retainRun = !committed && predictions && field == .normal && before == snapshot &&
             count < tappedRun.count && before.hasSuffix(tappedRun)
         let run = retainRun ? String(tappedRun.dropLast(count)) : ""
+        // Keep the surviving contacts only when the whole token came from
+        // our taps. A host prefix, rejected edit or remapped key is ambiguous.
+        let retainWord = retainRun && !skipCorrection && !capsLock &&
+            typed == tappedRun && typed == literalKeys && typed == replacing &&
+            !Predictor.protectedCase(typed) && (taps.isEmpty || taps.count == typed.count)
+        let remainingTaps = retainWord ? Array(taps.dropLast(count)) : []
         let initial = automaticInitial
         resetWord()
         for _ in removed { erase() }
         if (retainPrefix || retainRun) && context() == expected {
-            editedDraftPrefix = remainder
+            if retainWord {
+                typed = run
+                literalKeys = run
+                taps = remainingTaps
+            } else {
+                editedDraftPrefix = remainder
+            }
             tappedRun = run
             automaticInitial = initial
         }
@@ -2029,7 +2048,7 @@ final class Typing: ObservableObject {
         let spellingPick = picked && tappedSpelling && spellingOptions.dropFirst().contains(word) &&
             eligibleRepair(word)
         let duplicatePick = picked && duplicateChoice?.word == word
-        let vote = tracked && spellingPick && !memory.contains(typed,word) && !systemRecognizes(typed)
+        let vote = tracked && spellingPick && !systemRecognizes(typed)
         let teachTypo = useHabits && picked && !duplicatePick && !contraction && !vote &&
             typed.count >= 5 && typed == typed.lowercased() &&
             !word.lowercased().hasPrefix(typed) && model?.recognizes(typed) == false &&

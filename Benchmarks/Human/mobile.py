@@ -11,6 +11,7 @@ parser.add_argument("runs", nargs="*", type=Path)
 parser.add_argument("--audit-highlights", action="store_true",
                     help="Group unapplied highlights by edit type and count the cost of accepting them")
 parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
+parser.add_argument("--five-only", action="store_true", help="With --contextual, replay just five-letter inputs")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--practice", action="store_true", help="Score scripted repeated selections from Space.swift --practice")
 mode.add_argument("--contextual", action="store_true", help="Replay 6–14 letter lowercase words after a typed word in Space.swift")
@@ -18,6 +19,9 @@ mode.add_argument("--openings", action="store_true", help="Score title-cased fir
 mode.add_argument("--prefixes", action="store_true", help="Score completions of correctly typed alphabetic words")
 mode.add_argument("--suggestions", action="store_true", help="Score two alternatives beside the quoted input")
 args = parser.parse_args()
+if args.five_only and not args.contextual:
+    parser.error("--five-only requires --contextual")
+word_lengths = range(5, 6) if args.five_only else range(6, 15)
 if args.audit_highlights and (not args.runs or not (args.contextual or args.openings)):
     parser.error("--audit-highlights needs --contextual or --openings and a --record-highlight replay")
 digest = hashlib.sha256(args.data.read_bytes()).hexdigest()
@@ -40,7 +44,7 @@ with args.data.open() as source:
                     queries[typed.lower(), left][split, gold] += row["count"]
                 break
             if args.contextual or args.practice:
-                if left != "_" and typed.isascii() and typed.isalpha() and typed.islower() and 6 <= len(typed) <= 14:
+                if left != "_" and typed.isascii() and typed.isalpha() and typed.islower() and len(typed) in word_lengths:
                     queries[typed, left][split, gold] += row["count"]
             elif args.prefixes:
                 if typed.isalpha() and typed.lower() in gold:
@@ -212,6 +216,8 @@ for key, stats in sorted(totals.items()):
     print(*key, dict(stats))
 if args.prefixes:
     assert totals["all", 0]["words"] == 4459062
+elif args.five_only:
+    assert (len(queries), totals["all", 0]["words"], totals["all", 0]["typos"]) == (5871, 127970, 3346)
 elif args.contextual:
     assert (len(queries), totals["all", 0]["words"], totals["all", 0]["typos"]) == (18607, 273538, 12899)
 elif args.openings:

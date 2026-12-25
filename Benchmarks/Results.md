@@ -1,5 +1,22 @@
 # Ducking keyboard benchmarks
 
+## Build 155 · Adjacent swaps and edits within a word
+
+Compared with [build 154](https://github.com/yajasmalhotra/ducking/commit/f5e9a0d) using the [paired simulator replay](Human/README.md#adjacent-swaps-and-five-letter-words). Each trial starts without typing history. The public Typing37k rows use observation counts. The generated rows count each input once.
+
+| Sample | Typo trials | Correct before | Correct after | Wrong replacements before and after |
+|---|---:|---:|---:|---:|
+| Generated adjacent swaps, automatic Shift | 11,186 | 9,573 | 9,836 | 24 |
+| Typing37k, five letters after another word | 3,346 | 1,029 | 1,030 | 67 |
+| Typing37k, six to fourteen letters after another word | 12,899 | 3,194 | 3,200 | 69 |
+| Typing37k, sentence openings | 4,352 | 814 | 815 | 43 |
+
+The targeted swap replay improved from 85.58% to 87.93%. All 263 changed results agreed with the displayed middle choice. Delete and repeat Space passed throughout. Across the three public samples, eight more typos were fixed, no previous fixes were lost, and neither version spoiled any of the 524,336 valid inputs. These sets informed tuning. They give regression coverage and cannot establish the error rate on a particular phone.
+
+Both builds corrected a fresh “Exatc” in 2,000 simulated variations of key position and lowercase “exatc” after 1,000 preceding words. The single-word replays omit edits and past rejections. Separate editor tests exercise deleting a trailing character, restoring a rejected correction with two deliberate selections, and respecting another Undo.
+
+The first experiment changed three uncommon spellings and made incorrect replacements on simulated compound typos. After restricting the new rule to familiar words, all 28,402 dictionary control rows and 63,700 compound-motion rows matched the baseline byte for byte. This preserves existing mistakes in those sets.
+
 ## Build 154 · Prediction and learning saves
 
 Compared with [build 153](https://github.com/yajasmalhotra/ducking/commit/27dfd30) on a local iOS simulator using the [sustained typing benchmark](Human/README.md#build-154-replay). Each cell is the median of three runs per build in A B B A A B order. Both used the same UIKit spelling checks, model and a new temporary preferences suite per process.

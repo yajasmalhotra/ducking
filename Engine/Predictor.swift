@@ -5571,7 +5571,7 @@ extension Predictor {
     // Even an explicit pick can be a completion or a change of mind.
     // Only generalize close edits of an unknown spelling.
     func learnableRepair(_ raw:String, _ word:String) -> Bool {
-        guard (6...14).contains(raw.utf8.count), (5...16).contains(word.utf8.count),
+        guard (5...14).contains(raw.utf8.count), (5...16).contains(word.utf8.count),
               !recognizes(raw), recognizes(word), ordinaryTapWord(word),
               !word.hasPrefix(raw), !raw.hasPrefix(word), !raw.hasSuffix("in"),
               personal[raw] == nil, personal[word] == nil else { return false }
@@ -5582,6 +5582,12 @@ extension Predictor {
         }
         let a = Array(raw.utf8)
         for i in 2..<a.count where a[i] == a[i-1] && a[i] == a[i-2] { return false }
+        // For shorter tokens learn only a reversal of two adjacent keys.
+        if a.count == 5 {
+            let b = Array(word.utf8)
+            guard b.count == a.count, let i = a.indices.first(where:{ a[$0] != b[$0] }) else { return false }
+            return Self.swapped(a,b,at:i)
+        }
         // Require a single typing slip or a unique local rearrangement.
         // Arbitrary substitutions often replace a name with prose.
         return Self.nearbyEdits(a,Array(word.utf8),mode:.suggestion,budget:1) ||
@@ -5725,12 +5731,18 @@ extension Predictor {
             && (!checkName || !acceptsTitle())
     }
 
+    // The callers have already matched lengths and the common prefix.
+    private static func swapped(_ a:[UInt8], _ b:[UInt8], at i:Int) -> Bool {
+        i+1 < a.count && a[i] == b[i+1] && a[i+1] == b[i] &&
+        a[(i+2)...].elementsEqual(b[(i+2)...])
+    }
+
     // One plausible typo in the actual highlighted word can be better
     // evidence than a different spelling requiring two independent errors.
     // The caller also checks UIKit, the exact tap history and rejections.
     func highlightedSlip(_ raw:String, preview:String, previous:String) -> Bool {
         let n = raw.utf8.count
-        guard (6...14).contains(n), preview.utf8.count == n,
+        guard (5...14).contains(n), preview.utf8.count == n,
               let detailIndex, (recognized[preview] ?? .max) < 12000,
               !recognizes(raw), !Self.shorthand.contains(raw), !Self.deliberateOnly.contains(raw),
               !Self.fragments.contains(raw), !Self.clippedNegatives.contains(raw),
@@ -5742,18 +5754,15 @@ extension Predictor {
         guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
               !detailIndex.contains(a), let i = a.indices.first(where:{ a[$0] != b[$0] })
         else { return false }
-        // With a prior word, demand positive grammatical evidence or an
-        // attested pair. Without it, require an unusual letter sequence
-        // inside a familiar word. Never extend a prefix on this path.
-        let left = previous.lowercased()
-        let lift = language?.classLift(preview,after:left) ?? 0
-        let strong = pairs[left]?[preview] != nil || lift >= 1
-        guard strong || left.isEmpty || lift > 0 else { return false }
-        let span = language?.spelling?.unusual(a)
-        let familiar = spoken[preview] != nil
         if a[(i+1)...].elementsEqual(b[(i+1)...]) {
-            guard Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2 else { return false }
-            if let span {
+            // A substitution needs grammatical support or an unusual sequence.
+            guard n >= 6, Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2 else { return false }
+            let left = previous.lowercased()
+            let lift = language?.classLift(preview,after:left) ?? 0
+            let strong = pairs[left]?[preview] != nil || lift >= 1
+            guard strong || left.isEmpty || lift > 0 else { return false }
+            let familiar = spoken[preview] != nil
+            if let span = language?.spelling?.unusual(a) {
                 guard span.first+3 >= i, span.last <= i,
                       strong || (familiar && (!left.isEmpty || i > 0 || span.count >= 2))
                 else { return false }
@@ -5761,16 +5770,21 @@ extension Predictor {
                 guard familiar, strong, n >= 7, i > 0,
                       i+1 < n || (!raw.hasSuffix("s") && !preview.hasSuffix("s")) else { return false }
             }
+            // A substitution can mask a dropped plural ending. A broad
+            // grammatical class cannot disambiguate the two inflections.
+            if let base = recognized[preview], let plural = recognized[preview+"s"],
+               common.contains(preview+"s"), Int(plural) <= 4 * Int(base) { return false }
         } else {
-            guard familiar, let span, span.first+3 >= i, span.last <= i+1,
-                  i+1 < n, a[i] == b[i+1], a[i+1] == b[i],
-                  a[(i+2)...].elementsEqual(b[(i+2)...]) else { return false }
+            // A reversal preserves every letter. Even a common sequence
+            // can be out of order. Stick to familiar targets and require
+            // extra evidence for short words with many possible neighbors.
+            guard Self.swapped(a,b,at:i),
+                  spoken[preview] != nil || (n >= 7 && (recognized[preview] ?? .max) < 6000),
+                  optionalContractions[preview] == nil, contractionsByLetters[preview] == nil,
+                  n > 5 || language?.spelling?.attested(raw) == false,
+                  n >= 7 || known.contains(preview) || language?.spelling?.unusual(a) != nil
+            else { return false }
         }
-        // A missing final s and a slip inside the stem can look like
-        // a single error in the singular. A coarse grammatical class
-        // cannot disambiguate two similarly frequent inflections.
-        if let base = recognized[preview], let plural = recognized[preview+"s"],
-           common.contains(preview+"s"), Int(plural) <= 4 * Int(base) { return false }
         for j in 2..<n where a[j] == a[j-1] && a[j] == a[j-2] { return false }
         return !hasSpellingRival(a,except:preview,budget:1)
     }
