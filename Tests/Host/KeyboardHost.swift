@@ -44,7 +44,7 @@ import SwiftUI
     private var content:UITextContentType? {
         switch scenario {
         case "--field=name": return .name
-        case "--field=code", "--field=textcode": return .oneTimeCode
+        case "--field=code", "--field=textcode", "--field=uppercode": return .oneTimeCode
         default: return nil
         }
     }
@@ -52,7 +52,7 @@ import SwiftUI
     private var capitalization:TextInputAutocapitalization {
         switch scenario {
         case "--field=words": return .words
-        case "--field=upper": return .characters
+        case "--field=upper", "--field=uppercode": return .characters
         case "--field=lower": return .never
         default: return .sentences
         }
@@ -62,54 +62,18 @@ import SwiftUI
         WindowGroup {
             VStack(alignment:.leading,spacing:20) {
                 Text("Keyboard test").font(.title.bold())
-                Group {
-                    if scenario == "--field=code" {
-                        TextField("Write here",text:$text,selection:$selection)
-                            .keyboardType(layout)
-                            .textContentType(content)
-                            .submitLabel(action)
-                            .onSubmit { submitted = true }
-                    } else if scenario != nil {
-                        TextField("Write here",text:$text)
-                            .keyboardType(layout)
-                            .textContentType(content)
-                            .textInputAutocapitalization(capitalization)
-                            .submitLabel(action)
-                            .onSubmit { submitted = true }
-                    } else if observeInsertion { TextField("Write here",text:$text,selection:$selection) }
-                    else { TextField("Write here",text:$text) }
+                if scenario == "--field=signin" || scenario == "--field=account" {
+                    SignInFields(hasPassword:scenario == "--field=signin")
+                } else {
+                    sample
                 }
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("sample")
-                .focused($focused)
-                Button("Clear") {
-                    text = ""
-                    focused = true
-                }
-                if scenario == "--field=code" {
-                    Button("Move to start") { selection = TextSelection(insertionPoint:text.startIndex) }
-                    if let selection, case .selection(let range) = selection.indices,
-                       !text.isEmpty, range.isEmpty, range.lowerBound == text.startIndex {
-                        Text("At start").accessibilityIdentifier("startOfCode")
-                    }
-                }
-                if submitted { Text("Submitted").accessibilityIdentifier("submitted") }
                 if keyboardShown {
                     Text("Keyboard visible").accessibilityIdentifier("keyboardShown")
-                }
-                if observeInsertion {
-                    Button("Move to first space") {
-                        guard let space = text.firstIndex(of:" ") else { return }
-                        selection = TextSelection(insertionPoint:space)
-                    }
-                    if atFirstSpace {
-                        Text("Cursor at first space").accessibilityIdentifier("insertionBoundary")
-                    }
                 }
                 Spacer()
             }
             .padding()
-            .onAppear { focused = true }
+            .onAppear { focused = scenario != "--field=signin" }
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--measure-presentation"),
                       let probe = PresentationProbe(application:.shared) else { return }
@@ -133,6 +97,93 @@ import SwiftUI
                 keyboardShown = false
             }
         }
+    }
+
+    @ViewBuilder private var sample:some View {
+        Group {
+            if scenario == "--field=code" {
+                TextField("Write here",text:$text,selection:$selection)
+                    .keyboardType(layout)
+                    .textContentType(content)
+                    .submitLabel(action)
+                    .onSubmit { submitted = true }
+            } else if scenario != nil {
+                TextField("Write here",text:$text)
+                    .keyboardType(layout)
+                    .textContentType(content)
+                    .textInputAutocapitalization(capitalization)
+                    .submitLabel(action)
+                    .onSubmit { submitted = true }
+            } else if observeInsertion { TextField("Write here",text:$text,selection:$selection) }
+            else { TextField("Write here",text:$text) }
+        }
+        .textFieldStyle(.roundedBorder)
+        .accessibilityIdentifier("sample")
+        .focused($focused)
+        Button("Clear") {
+            text = ""
+            focused = true
+        }
+        if scenario == "--field=code" {
+            Button("Move to start") { selection = TextSelection(insertionPoint:text.startIndex) }
+            if let selection, case .selection(let range) = selection.indices,
+               !text.isEmpty, range.isEmpty, range.lowerBound == text.startIndex {
+                Text("At start").accessibilityIdentifier("startOfCode")
+            }
+        }
+        if submitted { Text("Submitted").accessibilityIdentifier("submitted") }
+        if observeInsertion {
+            Button("Move to first space") {
+                guard let space = text.firstIndex(of:" ") else { return }
+                selection = TextSelection(insertionPoint:space)
+            }
+            if atFirstSpace {
+                Text("Cursor at first space").accessibilityIdentifier("insertionBoundary")
+            }
+        }
+    }
+}
+
+// Keep focus changes within one host process, as on a multipage sign-in
+// form. The secure field is only focused to check the system handoff.
+private struct SignInFields:View {
+    let hasPassword:Bool
+    @State private var account = ""
+    @State private var pass = ""
+    @State private var member = ""
+    @State private var verification = ""
+    @State private var note = ""
+    @FocusState private var focus:Step?
+    private enum Step { case account, password, member, code, note }
+    var body:some View {
+        Group {
+            TextField("Email username",text:$account)
+                .textContentType(.username).keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.next).focused($focus,equals:.account)
+                .onSubmit { focus = hasPassword ? .password : .member }
+                .accessibilityIdentifier("account")
+            if hasPassword {
+                SecureField("Password",text:$pass)
+                    .textContentType(.password).focused($focus,equals:.password)
+                    .accessibilityIdentifier("password")
+            }
+            TextField("Member ID",text:$member)
+                .textContentType(.username).keyboardType(.numberPad)
+                .submitLabel(.next).focused($focus,equals:.member)
+                .onSubmit { focus = .code }
+                .accessibilityIdentifier("member")
+            TextField("Verification code",text:$verification)
+                .textContentType(.oneTimeCode).keyboardType(.numberPad)
+                .submitLabel(.done).focused($focus,equals:.code)
+                .onSubmit { focus = .note }
+                .accessibilityIdentifier("verification")
+            TextField("Note",text:$note)
+                .focused($focus,equals:.note)
+                .accessibilityIdentifier("note")
+        }
+        .textFieldStyle(.roundedBorder)
+        .onAppear { focus = .account }
     }
 }
 

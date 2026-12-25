@@ -318,6 +318,83 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if canImport(AppIntentsTesting) && targetEnvironment(simulator)
+    @MainActor func testSignInForm() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        try await exerciseSignIn(hasPassword:true)
+    }
+    @MainActor func testAccountForm() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        try await exerciseSignIn(hasPassword:false)
+    }
+    @available(iOS 27.0, *)
+    @MainActor private func exerciseSignIn(hasPassword:Bool) async throws {
+        let (app,enter,tap) = try typingFixture(hasPassword ? "signin" : "account")
+        let account = app.textFields["account"]
+        let member = app.textFields["member"]
+        let code = app.textFields["verification"]
+        let note = app.textFields["note"]
+        let switchKey = app.buttons["Switch for AutoFill"]
+        let offer = app.buttons["Insert code ending in 92"]
+        func capture(_ name:String) {
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = (hasPassword ? "Mixed" : "Account") + name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        capture("Username")
+        // iOS may reserve usernames for its own keyboard, especially
+        // when the form also contains a secure field.
+        if !app.keys["@"].exists { XCTAssertTrue(switchKey.waitForExistence(timeout:5)) }
+        XCTAssertFalse(app.buttons["Keyboard tools"].exists)
+        enter("teh")
+        tap(262,852) // @ on an email keyboard
+        enter("ig")
+        tap(305,852) // .
+        enter("io")
+        capture("Address")
+        expectText(account,"teh@ig.io")
+        tap(385,852) // Next
+        if hasPassword {
+            XCTAssertTrue(app.keys.firstMatch.waitForExistence(timeout:6))
+            XCTAssertFalse(switchKey.exists)
+            capture("Secure")
+            member.tap()
+        }
+        let native = app.keys["1"].waitForExistence(timeout:2)
+        if !native { XCTAssertTrue(app.buttons["1"].firstMatch.waitForExistence(timeout:5)) }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"005992").run()
+        capture("Member")
+        if !native { XCTAssertTrue(switchKey.exists) }
+        XCTAssertFalse(offer.exists)
+        tap(74,684)
+        expectText(member,"1")
+        if native { code.tap() } else { tap(408,634) }
+        // Some versions keep the system keyboard for the transition from
+        // a username to a code field. Verify both paths through actual input.
+        let systemPad = app.keys["1"].waitForExistence(timeout:2)
+        capture("Code")
+        XCTAssertEqual(code.value as? String,"Verification code")
+        if systemPad {
+            XCTAssertFalse(offer.exists)
+            for key in "005992" { app.keys[String(key)].tap() }
+        } else {
+            guard offer.waitForExistence(timeout:5) else { return XCTFail("Missing Ducking code offer") }
+            offer.tap()
+            XCTAssertFalse(offer.exists)
+        }
+        expectText(code,"005992")
+        if systemPad { note.tap() } else { tap(408,634) }
+        XCTAssertFalse(offer.exists)
+        XCTAssertTrue(app.buttons["Keyboard tools"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(switchKey.exists)
+        enter("teh ")
+        expectText(note,"The ")
+        capture("Recovered")
+        XCTAssertEqual(member.value as? String,"1")
+        XCTAssertEqual(account.value as? String,"teh@ig.io")
+    }
+
     @MainActor func testShortcutGuide() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let bundle = "com.yajasmalhotra.ducking"
@@ -435,6 +512,20 @@ final class KeyboardUITests: XCTestCase {
         let (app,enter,_) = try typingFixture("textcode")
         enter("teh ")
         expectText(app.textFields["sample"],"teh ")
+    }
+
+    func testUppercaseCodeEditing() throws {
+        let (app,enter,_) = try typingFixture("uppercode")
+        let field = app.textFields["sample"]
+        enter("tehig")
+        expectText(field,"TEHIG")
+        XCTAssertTrue(app.buttons["Switch for AutoFill"].waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["Keyboard tools"].exists)
+        let delete = app.coordinate(withNormalizedOffset:CGVector(dx:408.0/440,dy:797.0/956))
+        delete.press(forDuration:1.1)
+        expectText(field,"Write here")
+        enter("idk")
+        expectText(field,"IDK")
     }
 
     func testActionKeys() throws {

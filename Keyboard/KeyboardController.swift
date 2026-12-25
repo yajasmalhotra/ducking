@@ -131,6 +131,7 @@ final class KeyboardController: UIInputViewController {
     private var host: UIHostingController<Board>?
     private var document: UUID?
     private var vocabularyTask: Task<Void,Never>?
+    private var active = false
     private var height: NSLayoutConstraint?
     private var boardHeight: NSLayoutConstraint?
     override func loadView() {
@@ -232,13 +233,7 @@ final class KeyboardController: UIInputViewController {
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         if typing.symbols { typing.symbols = false }
         typing.beginSession(.load())
-        vocabularyTask?.cancel()
-        vocabularyTask = typing.preferences.useAppleSuggestions ? Task { [weak self] in
-            guard let lexicon = await self?.requestSupplementaryLexicon(), !Task.isCancelled else { return }
-            let entries = lexicon.entries.map { ($0.userInput,$0.documentText) }
-            let vocabulary = await Task.detached(priority:.utility) { SystemVocabulary(entries) }.value
-            if !Task.isCancelled { self?.typing.systemVocabulary = vocabulary }
-        } : nil
+        active = true
         presses.intensity = typing.preferences.keyImpact
         presses.prepare()
         update(starting:true)
@@ -246,9 +241,8 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        vocabularyTask?.cancel()
-        vocabularyTask = nil
-        typing.systemVocabulary = SystemVocabulary()
+        active = false
+        updateVocabulary()
         typing.endSession()
     }
     override func viewWillLayoutSubviews() {
@@ -272,15 +266,25 @@ final class KeyboardController: UIInputViewController {
         let proxy = textDocumentProxy
         let field: Field
         let kind = proxy.textContentType ?? nil
-        let sensitive = proxy.isSecureTextEntry == true || kind == .username || kind == .password ||
-            kind == .newPassword || kind == .oneTimeCode || kind == .creditCardNumber ||
-            kind == .creditCardSecurityCode
+        let purpose:Typing.AutoFillPurpose
+        if proxy.isSecureTextEntry == true {
+            purpose = .login
+        } else {
+            switch kind {
+            case .oneTimeCode: purpose = .code
+            case .username: purpose = proxy.keyboardType == .emailAddress ? .emailLogin : .login
+            case .password, .newPassword: purpose = .login
+            case .creditCardNumber, .creditCardSecurityCode, .creditCardExpiration,
+                 .creditCardExpirationMonth, .creditCardExpirationYear: purpose = .payment
+            default: purpose = .none
+            }
+        }
         switch proxy.keyboardType {
         // Preserve the host's numeric pad for OTPs and card fields.
         // Number pads already disable prediction, review and clipboard.
         case .numberPad, .asciiCapableNumberPad: field = .number
         case .decimalPad: field = .decimal
-        case _ where sensitive: field = .credential
+        case _ where purpose != .none: field = .credential
         case .emailAddress: field = .email
         case _ where kind == .emailAddress: field = .email
         case .URL: field = .url
@@ -328,8 +332,30 @@ final class KeyboardController: UIInputViewController {
         case .allCharacters: capitalization = .allCharacters
         default: capitalization = .sentences
         }
-        typing.configureField(field,capitalization:capitalization,oneTimeCode:kind == .oneTimeCode,
+        typing.configureField(field,capitalization:capitalization,autoFill:purpose,
                               predictions:current != nil && proxy.autocorrectionType != .no)
         typing.refresh(external:true)
+        updateVocabulary()
+    }
+
+    // A field change doesn't always cause another viewWillAppear. Only
+    // request Apple's lexicon while this field can actually use it.
+    private func updateVocabulary() {
+        guard active, typing.predictions, typing.preferences.useAppleSuggestions else {
+            if let task = vocabularyTask {
+                task.cancel()
+                vocabularyTask = nil
+                typing.systemVocabulary = SystemVocabulary()
+            }
+            return
+        }
+        guard vocabularyTask == nil else { return }
+        vocabularyTask = Task { [weak self] in
+            guard !Task.isCancelled, let lexicon = await self?.requestSupplementaryLexicon(),
+                  !Task.isCancelled else { return }
+            let entries = lexicon.entries.map { ($0.userInput,$0.documentText) }
+            let vocabulary = await Task.detached(priority:.utility) { SystemVocabulary(entries) }.value
+            if !Task.isCancelled { self?.typing.systemVocabulary = vocabulary }
+        }
     }
 }

@@ -805,11 +805,9 @@ struct Board: View {
                 }.accessibilityLabel("Close snippets")
             } else if let pending {
                 Button {
-                    if let fresh = Transfer.read(), fresh.id == pending.id {
+                    if typing.permitsTextTools, let fresh = Transfer.read(), fresh.id == pending.id {
                         UserDefaults.standard.set(fresh.id.uuidString,forKey:"ducking.dismissed")
-                        typing.endSession()
-                        typing.insert(fresh.text)
-                        typing.refresh()
+                        typing.insertVerbatim(fresh.text)
                     }
                     self.pending = nil
                 } label: {
@@ -929,7 +927,7 @@ struct Board: View {
                     if choosingShortcut { choosingShortcut = false } else { toolsOpen = false }
                 }
                 #if os(iOS)
-                if !choosingShortcut && typing.permitsAgent {
+                if !choosingShortcut && typing.permitsTextTools {
                     Button("Ask") { typing.openAgent() }
                         .font(.system(size:15,weight:.semibold))
                         .frame(width:44,height:44).contentShape(Rectangle())
@@ -1059,7 +1057,7 @@ struct Board: View {
                 Button { typing.insertVerbatim(".com") } label: { tile(".com") }
             } else {
                 spaceKey
-                if typing.field == .email {
+                if typing.emailKeys {
                     Button { typing.tap("@") } label: { tile("@") }.frame(width:w)
                     Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
                 } else if typing.field == .normal && typing.inputLayout == .webSearch {
@@ -1115,7 +1113,7 @@ struct Board: View {
                 if typing.field.numeric {
                     HStack {
                         if typing.field == .decimal, let switcher { switcher.frame(width:44) }
-                        if typing.oneTimeCode {
+                        if typing.protectedInput {
                             autoFillBar
                         } else {
                             Spacer()
@@ -1128,9 +1126,9 @@ struct Board: View {
                         .disabled(typing.returnDisabled)
                     }.frame(height:reserve)
                     numbers(h)
-                } else if toolsOpen && !calibrating && typing.field != .credential {
+                } else if toolsOpen && !calibrating && typing.permitsTextTools {
                     #if os(iOS)
-                    if let session = typing.agentSession, typing.permitsAgent {
+                    if let session = typing.agentSession, typing.permitsTextTools {
                         AgentPanel(fullAccess:allowPaste,settings:typing.preferences,close:typing.closeAgent) { answer in
                             guard typing.agentSession == session else { return }
                             toolsOpen = false
@@ -1180,8 +1178,11 @@ struct Board: View {
         // The light calibration screen has a white background behind white keycaps.
         .modifier(KeyboardMaterial(opaque:reduceTransparency || (calibrating && !dark),
                                    dark:dark,systemBackdrop:systemBackdrop))
-        .task {
-            guard !calibrating, searchHeader == nil else { return }
+        .task(id:typing.permitsTextTools) {
+            guard !calibrating, searchHeader == nil, typing.permitsTextTools else {
+                pending = nil
+                return
+            }
             #if os(iOS)
             while !Task.isCancelled {
                 if let item = Transfer.read(),

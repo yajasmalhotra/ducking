@@ -277,13 +277,57 @@ do {
     editor.insertAnswer("duplicate",session:fresh)
     expect(host == "Track 9" && editor.agentSession == nil,"one explicit verbatim insertion")
     for field in [Field.credential,.number,.decimal] {
-        editor.configureField(field,capitalization:.none,oneTimeCode:false,predictions:false)
+        editor.configureField(field,capitalization:.none,autoFill:.none,predictions:false)
         editor.openAgent()
         expect(editor.agentSession == nil,"agent disabled in sensitive fields")
     }
-    editor.configureField(.normal,capitalization:.none,oneTimeCode:true,predictions:false)
+    editor.configureField(.normal,capitalization:.none,autoFill:.code,predictions:false)
     editor.openAgent()
     expect(editor.agentSession == nil,"agent disabled for verification codes")
+}
+// Sign-in layout is independent of the field's privacy rules. Host fields
+// may switch purpose without a new document identifier or a changed prefix.
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var host = ""
+    var reads = 0
+    editor.requiresText = true
+    editor.hostHasText = { !host.isEmpty }
+    editor.context = { reads += 1; return host }
+    editor.emptyCodeField = { host.isEmpty }
+    editor.insert = { host += $0 }
+    editor.erase = { if !host.isEmpty { host.removeLast() } }
+    editor.configureField(.credential,capitalization:.sentences,autoFill:.emailLogin,predictions:true)
+    editor.refresh(external:true)
+    expect(editor.emailKeys && editor.returnDisabled,"keep email keys on a protected login")
+    for c in "teh@ig.io" { editor.tap(String(c)) }
+    expect(host == "teh@ig.io" && !editor.returnDisabled && reads == 0 && !editor.midWord,
+           "email login stays literal without a document snapshot or tap run")
+    editor.openAgent()
+    editor.insertVerbatim("paste")
+    expect(editor.agentSession == nil && editor.inlineActions.isEmpty && editor.options.isEmpty &&
+           !editor.canReview && host == "teh@ig.io","suppress login tools and guesses")
+    editor.beginDelete()
+    expect(editor.repeatDelete() != nil && host == "teh@ig." && !editor.canUndo,
+           "login delete repeats by character without undo")
+    host = ""
+    editor.configureField(.number,capitalization:.none,autoFill:.login,predictions:true)
+    editor.refresh(external:true)
+    expect(!editor.emailKeys && editor.protectedInput && editor.codeSession == nil &&
+           editor.repeatDelete() == nil,"numeric username never presents code offers")
+    editor.configureField(.number,capitalization:.none,autoFill:.code,predictions:true)
+    editor.refresh(external:true)
+    let code = editor.codeSession!
+    editor.configureField(.number,capitalization:.none,autoFill:.payment,predictions:true)
+    editor.refresh(external:true)
+    editor.insertCode(session:code) { fatalError("stale code consumed in payment field") }
+    expect(editor.codeSession == nil && editor.protectedInput && host.isEmpty,"payment is not an OTP")
+    editor.configureField(.credential,capitalization:.allCharacters,autoFill:.code,predictions:true)
+    reads = 0
+    editor.refresh(external:true)
+    for c in "ab23cd" { editor.tap(String(c)) }
+    expect(host == "AB23CD" && !editor.midWord && reads == 0 && editor.codeSession == nil,
+           "respect uppercase codes without passing them into prediction")
 }
 typing.capitalize = false
 func typeLine(_ raw: String, prefix: String = "") -> String {
@@ -295,7 +339,7 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
 }
 do {
     func configure(_ field:Field, _ mode:Capitalization, code:Bool = false) {
-        typing.configureField(field,capitalization:mode,oneTimeCode:code,predictions:true)
+        typing.configureField(field,capitalization:mode,autoFill:code ? .code : .none,predictions:true)
         typing.refresh(external:true)
     }
     configure(.normal,.sentences)
@@ -2053,7 +2097,7 @@ do {
     var output = ""
     editor.insert = { output += $0 }
     editor.emptyCodeField = { output.isEmpty }
-    editor.configureField(.number,capitalization:.none,oneTimeCode:true,predictions:true)
+    editor.configureField(.number,capitalization:.none,autoFill:.code,predictions:true)
     editor.context = { "" } // Cursor at the start in both the empty and occupied states
     editor.refresh(external:true)
     let stale = editor.codeSession!
@@ -2075,12 +2119,12 @@ do {
     expect(output == "031459" && !editor.canUndo && !editor.predictions,"one literal insertion")
     output = ""
     editor.endSession()
-    editor.configureField(.number,capitalization:.none,oneTimeCode:true,predictions:true)
+    editor.configureField(.number,capitalization:.none,autoFill:.code,predictions:true)
     editor.refresh(external:true)
     editor.insertCode(session:original,read:redeem)
     expect(output.isEmpty,"stale callback can't follow focus")
     let second = editor.codeSession!
-    editor.configureField(.credential,capitalization:.none,oneTimeCode:false,predictions:true)
+    editor.configureField(.credential,capitalization:.none,autoFill:.none,predictions:true)
     editor.insertCode(session:second,read:redeem)
     expect(output.isEmpty && editor.codeSession == nil,"no code handoff to unrelated credentials")
 }

@@ -586,7 +586,7 @@ private struct AutoFillGuide:View {
         List {
             Section {
                 Label("Messages and Mail",systemImage:"message")
-                Text("Tap the code above the keys. If it’s missing, hold Switch for AutoFill or the globe and choose Apple’s keyboard.")
+                Text("Tap the code above the keys. iOS may switch to Apple’s keyboard during sign-in. If Ducking is still visible, hold Switch for AutoFill or the globe and choose Apple’s keyboard.")
                 DisclosureGroup("Use Gmail with Apple Mail") {
                     Text("Open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
                 }
@@ -612,7 +612,7 @@ private struct AutoFillGuide:View {
             }
             Section {
                 DisclosureGroup("Offer a code with Shortcuts") {
-                    Text("Add Ducking’s Offer Verification Code action to a shortcut. Pass only the 4–8 digits as text. In the app you trust, check the last two digits and tap the masked code above the keys.")
+                    Text("Add Ducking’s Offer Verification Code action to a shortcut. Pass only the 4–8 digits as text. The offer appears on Ducking in an empty verification field. Check the app and the last two digits before tapping.")
                     Text("The shortcut can’t verify the site. Use Apple AutoFill for site-specific codes. Never forward entire messages or speak a code to Siri.")
                     ShortcutsLink()
                 }

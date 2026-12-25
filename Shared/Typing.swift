@@ -61,23 +61,27 @@ struct SystemVocabulary: Sendable {
 final class Typing: ObservableObject {
     @Published var options = [String]()
     @Published private(set) var agentSession:UUID?
-    var permitsAgent:Bool { !oneTimeCode && !field.numeric && field != .credential }
+    var permitsTextTools:Bool { !protectedInput && !field.numeric }
     func openAgent() {
-        guard permitsAgent else { return }
+        guard permitsTextTools else { return }
         agentSession = UUID()
     }
     func closeAgent() {
         if agentSession != nil { agentSession = nil }
     }
     func insertAnswer(_ answer:String, session:UUID) {
-        guard agentSession == session, permitsAgent else { return }
+        guard agentSession == session, permitsTextTools else { return }
         insertVerbatim(answer)
     }
     @Published var shift = true
     @Published var symbols = false
     @Published var alternate = false
     @Published private(set) var preferences = Preferences()
-    @Published var field: Field = .normal
+    @Published var field: Field = .normal {
+        willSet {
+            if newValue != field { endSession() }
+        }
+    }
     @Published var returnAction:ReturnAction = .return
     @Published var inputLayout:InputLayout = .standard
     @Published private(set) var returnDisabled = false
@@ -108,7 +112,13 @@ final class Typing: ObservableObject {
         get { capitalization != .none }
         set { capitalization = newValue ? .sentences : .none }
     }
-    @Published private(set) var oneTimeCode = false
+    // Keep the security policy separate from the requested key layout.
+    // A login can be an email address or a number, even in the same form.
+    enum AutoFillPurpose { case none, login, emailLogin, payment, code }
+    @Published private(set) var autoFillPurpose:AutoFillPurpose = .none
+    var protectedInput:Bool { field == .credential || autoFillPurpose != .none }
+    var oneTimeCode:Bool { autoFillPurpose == .code }
+    var emailKeys:Bool { field == .email || autoFillPurpose == .emailLogin }
     @Published private(set) var codeSession:UUID?
     var emptyCodeField:()->Bool = { false }
     // A session covers one continuous period with an empty, marked field.
@@ -124,10 +134,12 @@ final class Typing: ObservableObject {
               let digits = read(), let value = VerificationCode(digits) else { return }
         codeSession = nil
         insert(value.digits)
+        if requiresText { returnDisabled = !hostHasText() }
     }
 
     func configureField(_ next:Field, capitalization requested:Capitalization,
-                        oneTimeCode code:Bool, predictions enabled:Bool) {
+                        autoFill purpose:AutoFillPurpose, predictions enabled:Bool) {
+        let code = purpose == .code
         let mode:Capitalization
         if next == .name {
             mode = requested == .sentences ? .words : requested
@@ -137,15 +149,14 @@ final class Typing: ObservableObject {
             mode = requested
         }
         // A host can change traits without changing the document or its text.
-        if next != field || code != oneTimeCode || mode != capitalization {
-            endSession()
+        if next != field || purpose != autoFillPurpose || mode != capitalization {
+            if field != next { field = next } else { endSession() }
             if symbols { symbols = false }
-            if field != next { field = next }
-            if oneTimeCode != code { oneTimeCode = code }
+            if autoFillPurpose != purpose { autoFillPurpose = purpose }
             capitalization = mode
         }
         // Some hosts mark name fields only by requesting word capitals.
-        predictions = enabled && !code && !next.literal && !mode.shiftsAfterWord
+        predictions = enabled && purpose == .none && !next.literal && !mode.shiftsAfterWord
     }
     var predictions = true
     private var model: Predictor?
@@ -547,7 +558,7 @@ final class Typing: ObservableObject {
         return word
     }
     func refresh(external: Bool = false) {
-        refresh(context(),external:external)
+        refresh(protectedInput ? nil : context(),external:external)
     }
     private func refresh(_ current:String?, external:Bool = false) {
         if field == .email || field == .url || current?.last == "=" || !inlineActions.isEmpty {
@@ -557,6 +568,16 @@ final class Typing: ObservableObject {
         if oneTimeCode { refreshCodeSession() }
         let disabled = requiresText && !hostHasText()
         if returnDisabled != disabled { returnDisabled = disabled }
+        if protectedInput {
+            // Credential text never becomes a prediction snapshot or tap run.
+            // The host supplies emptiness and Return-key state separately.
+            if external { endDelete() }
+            if !shiftTime.isFinite {
+                let upper = capsLock || capitalization == .allCharacters
+                if shift != upper { shift = upper }
+            }
+            return
+        }
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
         duplicateChoice = nil
         if external || !learnsSwipes || current?.isEmpty != false { draft = .init() }
@@ -836,6 +857,13 @@ final class Typing: ObservableObject {
 
     func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, target: Character? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
         endDelete()
+        if protectedInput {
+            shiftTime = -.infinity
+            insert(shift && !symbols ? raw.uppercased() : raw)
+            if symbols && (raw == " " || raw == "\n") { symbols = false }
+            refresh()
+            return
+        }
         if swipeRetry?.remaining.isEmpty == false { swipeRetry = nil }
         let automaticShift = shift && !capsLock && !shiftTime.isFinite
         shiftTime = -.infinity
@@ -1059,7 +1087,7 @@ final class Typing: ObservableObject {
     // Returns the delay until the next step. Never catch up missed ticks.
     func repeatDelete() -> Int? {
         guard var press = deletePress, press.dragSteps == 0,
-              let before = context(), before == snapshot, !before.isEmpty else { endDelete(); return nil }
+              let before = context(), (protectedInput || before == snapshot), !before.isEmpty else { endDelete(); return nil }
         let step = Editing.deleteRepeat(press.repeats,literal:field.literal)
         let count = Editing.repeatCount(before,words:step.words)
         press.repeats += 1
@@ -1070,7 +1098,7 @@ final class Typing: ObservableObject {
 
     func dragDelete(steps:Int) {
         while var press = deletePress, press.dragSteps < steps {
-            guard let before = context(), before == snapshot, !before.isEmpty else { endDelete(); return }
+            guard let before = context(), (protectedInput || before == snapshot), !before.isEmpty else { endDelete(); return }
             // The first drag threshold includes the character already erased
             // on touch-down, even when it was a complete one-letter word.
             let count = press.dragSteps == 0 && press.repeats == 0
@@ -1121,6 +1149,13 @@ final class Typing: ObservableObject {
     @discardableResult private func removeSuffix(_ count:Int, from before:String,
                                                   continuing:Bool, feedback:Bool) -> Bool {
         guard count > 0, count <= before.count else { return false }
+        if protectedInput {
+            // Consult the prefix only for the duration of this deletion.
+            if feedback && preferences.haptics { deleteFeedback() }
+            for _ in 0..<count { erase() }
+            refresh()
+            return true
+        }
         lastSpace = -.infinity
         draft.discardPending()
         let removed = String(before.suffix(count))
@@ -1327,6 +1362,7 @@ final class Typing: ObservableObject {
     private var deferredSpace: Bool { committed && !replacing.isEmpty && replacing.last != " " }
 
     func swipe(_ points: [Point], fallback: String) {
+        guard !protectedInput else { return }
         if deferSwipeSpace { startFollowingWord() }
         lastSpace = -.infinity
         let current = context()
@@ -1541,7 +1577,7 @@ final class Typing: ObservableObject {
     // A paste or snippet is a single literal insertion. Do not send it
     // through correction, swipe learning or the typed word history.
     func insertVerbatim(_ text:String) {
-        guard field != .credential, !field.numeric, !text.isEmpty else { return }
+        guard permitsTextTools, !text.isEmpty else { return }
         endSession()
         insert(text)
         refresh()
