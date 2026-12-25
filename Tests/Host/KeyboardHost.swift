@@ -150,7 +150,23 @@ import WebKit
             focused = true
         }
         #if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--share-wrapped") {
+        if ProcessInfo.processInfo.arguments.contains("--paste-samples") {
+            HStack {
+                ForEach(["Bare","SMS","Mail","Two","Trip"],id:\.self) { title in
+                    Button(title) {
+                        let sample:String = switch title {
+                        case "Trip": "Booking ID: AB01234. Arrive on January 14, 2027."
+                        case "Bare": "007 341"
+                        case "SMS": "001 521 is your sign-in code. Don't share it."
+                        case "Mail": "Your sign-in code is:\r\n\r\n  00rT6B"
+                        default: "Verification code: 123456 or 654321"
+                        }
+                        UIPasteboard.general.setItems([["public.utf8-plain-text":sample]],
+                            options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(60)])
+                    }.frame(minWidth:60,minHeight:44)
+                }
+            }.buttonStyle(.borderless)
+        } else if ProcessInfo.processInfo.arguments.contains("--share-wrapped") {
             ShareLink("Share email excerpt",item:"Your sign-in code is:\r\n\r\n  00rT6B")
                 .accessibilityIdentifier("shareSample")
         } else if ProcessInfo.processInfo.arguments.contains("--share-mail") {

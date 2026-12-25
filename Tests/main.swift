@@ -2417,6 +2417,8 @@ do {
 
     let code = VerificationCode(" 031459 ",now:issued)!
     let shared = "031 459"
+    let directPaste = SharedCodeSelection(text:shared)
+    expect(directPaste?.code.value == "031459" && directPaste?.fromLine == false,"standalone Paste remains immediate")
     let archived = try! NSKeyedArchiver.archivedData(withRootObject:shared as NSString,requiringSecureCoding:true)
     for data in [Data(shared.utf8),archived] {
         let selection = SharedCodeSelection(data)
@@ -2448,7 +2450,9 @@ do {
             let sharedLine = SharedCodeSelection(data)
             expect(sharedLine?.code.value == value && sharedLine?.fromLine == true,"recognize explicitly shared sign-in line")
         }
-        expect(VerificationCode(selection) == nil,"Shortcuts and Paste still require only the code")
+        let paste = SharedCodeSelection(text:selection)
+        expect(paste?.fromLine == true && paste?.code.value == value,"labeled Paste requires a preview")
+        expect(VerificationCode(selection) == nil,"Shortcuts and immediate insertion still require only the code")
     }
     for selection in [
         "Your code is 903814", "Order number: 001234", "Your postal code is 12345", "Discount code: SALE123",
@@ -2462,7 +2466,8 @@ do {
         "Your security\ncode is 003444", "OTP:\n\u{202e}123456", "Order number:\n001234",
         "OTP: ００９８７６", "OTP: 000001. It expires in 1234 minutes.", "OTP: 012345"+String(repeating:" ",count:240)
     ] {
-        expect(SharedCodeSelection(Data(selection.utf8)) == nil,"reject ambiguous, oversized or domain-bound selections")
+        expect(SharedCodeSelection(Data(selection.utf8)) == nil && SharedCodeSelection(text:selection) == nil,
+               "reject ambiguous, oversized or domain-bound shares and pastes")
     }
     expect(preview.id == code.id && preview.ending == "59" && preview.masked == "••59",
            "masked preview belongs to the offered code")

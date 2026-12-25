@@ -246,6 +246,9 @@ private struct VerificationBar:View {
     let showLetters:(()->Void)?
     let submit:(()->String?)->Void
     @State private var code:VerificationCode?
+    // A pasted line belongs only to the current empty-field session.
+    // Never write it to Keychain or replace a pending Share Sheet offer.
+    @State private var pasted:VerificationCode?
     @State private var pasteError:LocalizedStringKey?
     private var compatible:VerificationCode? {
         guard let code, allowLetters || !code.requiresLetters else { return nil }
@@ -265,7 +268,7 @@ private struct VerificationBar:View {
     }
     var body:some View {
         let needsABC = showLetters != nil && code?.requiresLetters == true
-        let compact = compatible != nil || needsABC || pasteError != nil
+        let compact = compatible != nil || needsABC || pasteError != nil || pasted != nil
         HStack(spacing:0) {
             // Keep the same UIKit input-mode control mounted, even if an
             // offer arrives or expires during a press on the keyboard switch.
@@ -277,6 +280,25 @@ private struct VerificationBar:View {
                         try? await Task.sleep(for:.seconds(2))
                         if !Task.isCancelled { self.pasteError = nil }
                     }
+            } else if let candidate = pasted {
+                Button {
+                    guard pasted?.id == candidate.id else { return }
+                    pasted = nil
+                    submit {
+                        guard candidate.valid(at:Date()) else { return nil }
+                        if let code { CodeHandoff.discardIfMatching(code.id,value:candidate.value) }
+                        return candidate.value
+                    }
+                } label: {
+                    label(Text("Paste \(candidate.value)"),for:candidate.preview)
+                        .privacySensitive()
+                }
+                .accessibilityLabel("Paste code ending in \(candidate.preview.ending)")
+                .accessibilityHint("Fill the code from the copied line.")
+                .id(candidate.id)
+                Button { pasted = nil } label: {
+                    Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Cancel pasted code")
             } else if needsABC, let code, let showLetters {
                 // Switching pages is never permission to insert the offer.
                 Button {
@@ -309,17 +331,22 @@ private struct VerificationBar:View {
                 }.accessibilityLabel("Discard code")
                 .id("discard-"+code.id.uuidString)
             }
-            if paste {
+            if paste && pasted == nil {
                 PasteButton(payloadType:String.self) { items in
-                    guard items.count == 1, let selected = VerificationCode(items[0]) else {
+                    guard items.count == 1, let selection = SharedCodeSelection(text:items[0]) else {
                         pasteError = allowLetters ? "Copy only the code" : "Copy 4–8 digits"
                         return
                     }
+                    let selected = selection.code
                     guard allowLetters || !selected.requiresLetters else {
                         pasteError = showLetters == nil ? "Copy 4–8 digits" : "Switch to ABC, then paste"
                         return
                     }
                     pasteError = nil
+                    if selection.fromLine {
+                        pasted = selected
+                        return
+                    }
                     submit {
                         // Pasting the offered code also uses that offer.
                         // Leave any unrelated pending code alone.
@@ -345,7 +372,12 @@ private struct VerificationBar:View {
             await preview.waitForExpiry()
             if !Task.isCancelled { code = CodeHandoff.keyboardOffer() }
         }
-        .onDisappear { code = nil }
+        .task(id:pasted?.id) {
+            guard let preview = pasted?.preview else { return }
+            await preview.waitForExpiry()
+            if !Task.isCancelled && pasted?.id == preview.id { pasted = nil }
+        }
+        .onDisappear { code = nil; pasted = nil }
     }
 }
 #endif

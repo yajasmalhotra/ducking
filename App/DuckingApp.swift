@@ -969,7 +969,7 @@ private struct AutoFillGuide:View {
                     Text("Tap the first empty box, then tap the code. If the app accepts only one digit, type the rest. To see a pending offer again after typing, clear all the boxes and tap the first one.")
                 }
                 DisclosureGroup("Paste a copied code") {
-                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. For codes with letters, switch to ABC before pasting. Six digits can have a space or hyphen in the middle.")
+                    Text("With Full Access, tap Paste on Ducking in an empty verification field. A code by itself fills immediately. If you copy a line like “Your verification code is 031459”, check the preview and tap it to fill. It expires in 60 seconds. For letters, switch to ABC first. Without Full Access, copy just the code and use the app’s Paste menu.")
                 }
                 DisclosureGroup("Siri & Shortcuts") {
                     siriExample("“Siri, how do I fill a code with Ducking?”",
@@ -1190,7 +1190,7 @@ private struct CodeSharingGuide:View {
             } header: {
                 Text("Share selected text")
             } footer: {
-                Text("Ducking checks your selection on this iPhone. Only the confirmed code goes into Keychain, for one use. It expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask. Check the site before filling. For Paste or Shortcuts, use only the code.")
+                Text("Ducking checks your selection on this iPhone. Only the confirmed code goes into Keychain, for one use. It expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask. Check the site before filling. For Shortcuts, use only the code.")
             }
             Section("Optional shortcut") {
                 Label("Tap Edit if it appears. Search for Ducking and add Offer Verification Code.",systemImage:"1.circle")

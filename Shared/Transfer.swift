@@ -101,13 +101,14 @@ struct VerificationCode:Codable, Equatable, Sendable {
     var masked:String { preview.masked }
 }
 
-#if DUCKING_CODE_ACTION || DUCKING_TEST_FIXTURES
-// Only the user-invoked Share Sheet can interpret a short selection.
-// Never pass the surrounding text to a view, Shortcuts, Paste or Keychain.
+// A user-invoked share or paste can supply one short labeled selection.
+// Only the parsed code survives this initializer. Shortcuts still takes
+// a bare token and never parses surrounding text.
 struct SharedCodeSelection:Sendable {
     let code:VerificationCode
     let fromLine:Bool
 
+    #if DUCKING_CODE_ACTION || DUCKING_TEST_FIXTURES
     init?(_ data:Data) {
         // ShareLink can vend plain text as a securely archived NSString.
         guard data.count <= 1024 else { return nil }
@@ -119,6 +120,11 @@ struct SharedCodeSelection:Sendable {
             guard let value = String(data:data,encoding:.utf8) else { return nil }
             text = value
         }
+        self.init(text:text)
+    }
+    #endif
+
+    init?(text:String) {
         if let direct = VerificationCode(text) {
             code = direct
             fromLine = false
@@ -156,7 +162,6 @@ struct SharedCodeSelection:Sendable {
                                         options:.caseInsensitive)
     }()
 }
-#endif
 
 #if os(iOS)
 import Security

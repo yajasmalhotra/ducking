@@ -1012,6 +1012,125 @@ final class KeyboardUITests: XCTestCase {
     @MainActor func testMixedSharedOffer() throws { try checkOffer(selection:false,layout:"textcode") }
     @MainActor func testMixedSharedOfferOnABC() throws { try checkOffer(selection:false,layout:"punctuationcode") }
 
+    // Disposable simulator only. Writes synthetic messages to its local clipboard.
+    @MainActor func testLabeledCodePaste() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=textcode","--paste-samples"]
+        app.launch()
+        let paste = app.buttons["Paste verification code"].firstMatch
+        guard paste.waitForExistence(timeout:7) else {
+            captureScreen("NoPaste")
+            throw XCTSkip("Requires Ducking with Full Access on a disposable simulator")
+        }
+        let field = app.textFields["sample"]
+        func copyAndPaste(_ sample:String) throws {
+            app.buttons[sample].firstMatch.tap()
+            guard paste.wait(for:\.isEnabled,toEqual:true,timeout:4) else {
+                captureScreen("DisabledPaste")
+                throw NSError(domain:"Paste unavailable",code:1)
+            }
+            paste.tap()
+        }
+        let intents = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await intents["OfferCodeIntent"].makeIntent(code:"000981").run()
+        let offer = app.buttons["Insert code ending in 81"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout:5))
+        try copyAndPaste("Mail")
+        let mixed = app.buttons["Paste code ending in 6B"].firstMatch
+        guard mixed.waitForExistence(timeout:4) else {
+            captureScreen("MissingPastePreview")
+            return XCTFail("Expected a preview for a copied email line")
+        }
+        XCTAssertFalse(offer.exists)
+        XCTAssertEqual(field.value as? String,"Write here")
+        captureScreen("MailPaste")
+        app.buttons["Cancel pasted code"].firstMatch.tap()
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        try copyAndPaste("SMS")
+        let sms = app.buttons["Paste code ending in 21"].firstMatch
+        XCTAssertTrue(sms.waitForExistence(timeout:4))
+        XCTAssertEqual(field.value as? String,"Write here")
+        sms.tap()
+        expectText(field,"001521")
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        app.buttons["Discard code"].firstMatch.tap()
+        try copyAndPaste("Two")
+        XCTAssertTrue(app.staticTexts["Copy only the code"].firstMatch.waitForExistence(timeout:2))
+        XCTAssertEqual(field.value as? String,"Write here")
+        try copyAndPaste("Mail")
+        XCTAssertTrue(mixed.waitForExistence(timeout:4))
+        mixed.tap()
+        expectText(field,"00rT6B")
+        app.buttons["Clear"].tap()
+        try copyAndPaste("Bare")
+        expectText(field,"007341")
+    }
+
+    @MainActor func testSmartPasteReference() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--paste-samples"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        app.buttons["Trip"].firstMatch.tap()
+        app.buttons["Keyboard tools"].firstMatch.tap()
+        app.buttons["Search tools"].firstMatch.tap()
+        let paste = app.buttons["Smart Paste"].firstMatch
+        guard paste.waitForExistence(timeout:4) else {
+            captureScreen("NoSmartPaste")
+            throw XCTSkip("Requires Full Access on a disposable simulator")
+        }
+        paste.tap()
+        let field = app.textFields["sample"]
+        let reference = app.buttons["AB01234"].firstMatch
+        guard reference.waitForExistence(timeout:4) else {
+            captureScreen("NoReference")
+            return XCTFail("Missing the synthetic booking ID")
+        }
+        captureScreen("SmartPaste")
+        XCTAssertEqual(field.value as? String,"Write here")
+        reference.tap()
+        expectText(field,"AB01234")
+    }
+
+    @MainActor func testCodePasteLifetime() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=code","--paste-samples"]
+        app.launch()
+        let paste = app.buttons["Paste verification code"].firstMatch
+        guard paste.waitForExistence(timeout:7) else {
+            throw XCTSkip("Requires Ducking with Full Access on a disposable simulator")
+        }
+        let field = app.textFields["sample"]
+        let preview = app.buttons["Paste code ending in 21"].firstMatch
+        func present() throws {
+            app.buttons["SMS"].firstMatch.tap()
+            XCTAssertTrue(paste.wait(for:\.isEnabled,toEqual:true,timeout:4))
+            paste.tap()
+            guard preview.waitForExistence(timeout:4) else {
+                captureScreen("MissingSMS")
+                throw NSError(domain:"No SMS preview",code:1)
+            }
+        }
+        try present()
+        captureScreen("SMSPreview")
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.17,dy:684.0/956)).tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout:4))
+        expectText(field,"1")
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(paste.waitForExistence(timeout:4))
+        XCTAssertFalse(preview.exists)
+        try present()
+        let clock = ContinuousClock()
+        let start = clock.now
+        XCTAssertTrue(preview.waitForNonExistence(timeout:66))
+        XCTAssertGreaterThan(start.duration(to:clock.now),.seconds(52))
+        XCTAssertTrue(paste.isHittable)
+        XCTAssertEqual(field.value as? String,"Write here")
+        captureScreen("AfterExpiry")
+    }
+
     @MainActor func testSharedMailLine() throws { try checkSharedLine("mail",expected:"00rT6B") }
     @MainActor func testSharedSMSLine() throws { try checkSharedLine("sms",expected:"001521") }
 
