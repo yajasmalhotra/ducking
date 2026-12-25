@@ -975,6 +975,86 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"patchpilot patchpilot ")
     }
 
+    private func slideFromNumbers(_ app:XCUIApplication, to x:Double,_ y:Double, from start:Double = 30) {
+        func point(_ x:Double,_ y:Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956))
+        }
+        point(start,852).press(forDuration:0.08,thenDragTo:point(x,y),
+            withVelocity:XCUIGestureVelocity(rawValue:620),thenHoldForDuration:0.10)
+    }
+
+    @MainActor func testAppleSymbolReference() throws {
+        let app = XCUIApplication()
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        guard app.keys.firstMatch.waitForExistence(timeout:3) else { throw XCTSkip("Requires Apple’s keyboard") }
+        let tip = app.staticTexts.matching(NSPredicate(format:"label CONTAINS[c] %@", "sliding your finger")).firstMatch
+        if tip.waitForExistence(timeout:1.5) { app.buttons["Continue"].tap() }
+        func tap(_ x:Double,_ y:Double) {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        slideFromNumbers(app,to:156,684)
+        tap(24,684)
+        expectText(app.textFields["sample"],"4q")
+        tap(30,852)
+        symbolShot("AppleDigits")
+        tap(34,797)
+        symbolShot("AppleAlt")
+    }
+
+    private func symbolShot(_ name:String) {
+        let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    @MainActor func testSymbolDrag() throws {
+        let (app,enter,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        slideFromNumbers(app,to:156,684)
+        enter("q")
+        expectText(field,"4q")
+        symbolShot("DuckingSlide")
+        slideFromNumbers(app,to:370,740)
+        slideFromNumbers(app,to:219,797)
+        enter("p")
+        expectText(field,"4q@?p",ignoreCase:true)
+        // Sliding onto #+= or Delete must never switch panels or erase.
+        slideFromNumbers(app,to:30,797)
+        enter("a")
+        expectText(field,"4q@?pa",ignoreCase:true)
+        slideFromNumbers(app,to:409,797)
+        enter("s")
+        expectText(field,"4q@?pas",ignoreCase:true)
+    }
+
+    @MainActor func testSymbolRows() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        tap(30,852)
+        symbolShot("DuckingDigits")
+        tap(24,740)
+        tap(415,740)
+        for x in [99.0,159,220,281,341] { tap(x,797) }
+        expectText(field,"-\".,?!'")
+        tap(34,797)
+        symbolShot("DuckingAlt")
+        tap(24,740)
+        tap(415,740)
+        tap(220,797)
+        tap(30,852)
+        enter("a")
+        expectText(field,"-\".,?!'_•?a",ignoreCase:true)
+    }
+
+    @MainActor func testNumbersMenu() throws {
+        let (app,_,_) = try typingFixture()
+        app.coordinate(withNormalizedOffset:CGVector(dx:30.0/440,dy:852.0/956)).press(forDuration:1.1)
+        XCTAssertTrue(app.descendants(matching:.any)["Reset touch learning"].firstMatch.waitForExistence(timeout:3))
+    }
+
     // No settling delays between switching a panel and using it.
     func testKeyboardModes() throws {
         let (app,enter,tap) = try typingFixture()

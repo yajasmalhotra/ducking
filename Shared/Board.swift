@@ -219,14 +219,15 @@ private struct LetterFaces: View, Equatable {
         ZStack(alignment:.topLeading) {
             ForEach(l.rows.indices,id:\.self) { y in
                 let row = Array(l.rows[y])
+                let layout = TapGrid.Row(index:y,count:row.count)
                 ForEach(row.indices,id:\.self) { x in
                     let s = String(row[x])
                     let active = l.target == row[x] || l.pressed == s
                     keyFace(label:l.blank ? "" : (l.shift ? s.uppercased() : s),icon:false,
                             fill:active ? l.accent : l.key,portraitExtension:l.portrait)
                         .foregroundStyle(active ? l.accentInk : l.ink)
-                        .frame(width:l.w,height:l.h)
-                        .position(x:(Double(x)+(11-Double(row.count))/2)*l.w,y:(Double(y)+0.5)*l.h)
+                        .frame(width:layout.pitch*l.w,height:l.h)
+                        .position(x:layout.center(x)*l.w,y:(Double(y)+0.5)*l.h)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { if !l.calibrating { typing.tap(s) } }
                 }
@@ -448,6 +449,7 @@ struct Board: View {
         let id = DispatchTime.now().uptimeNanoseconds
         let label: String
         let center: CGPoint
+        let pitch:CGFloat
         var released = false
     }
     private var calibrating: Bool { calibrationTap != nil }
@@ -478,9 +480,32 @@ struct Board: View {
         if dark && systemBackdrop { return .white.opacity(0.16) }
         return key.opacity(dark ? 0.85 : 0.88)
     }
+    private struct SymbolSlide:Equatable {
+        let key:Character?
+    }
+    @GestureState private var symbolSlide:SymbolSlide?
+    private var showingSymbols:Bool { typing.symbols || symbolSlide != nil }
     private var rows: [String] {
-        if !typing.symbols { return Layout.rows }
-        return typing.alternate ? ["[]{}#%^*+=","_\\|~<>€£¥",".,?!'•…"] : ["1234567890","-/:;()$&@",".,?!'\"+"]
+        if !showingSymbols { return Layout.rows }
+        return typing.symbols && typing.alternate ? TapGrid.moreSymbols : TapGrid.digits
+    }
+    private func symbolGesture(_ w:CGFloat,_ pitch:CGFloat) -> some Gesture {
+        let grid = TapGrid(width:w,height:pitch,areas:typing.preferences.tapAreas,rows:TapGrid.digits)
+        let session = typing.addressSession
+        return DragGesture(minimumDistance:12)
+            .updating($symbolSlide) { drag, state, transaction in
+                guard !emoji, !typing.symbols, !calibrating, !trackpad,
+                      session == typing.addressSession else { return }
+                transaction.disablesAnimations = true
+                let next = SymbolSlide(key:grid.slideKey(at:drag.location))
+                if state != next { state = next }
+            }
+            .onEnded { drag in
+                guard !emoji, !typing.symbols, !calibrating, !trackpad,
+                      session == typing.addressSession,
+                      let key = grid.slideKey(at:drag.location) else { return }
+                typing.tap(String(key))
+            }
     }
     private func tile(_ label: String, icon: Bool = false, fill: Color? = nil) -> some View {
         keyFace(label:label,icon:icon,fill:fill == key ? keyFill : (fill ?? keyFill),
@@ -543,9 +568,10 @@ struct Board: View {
             guard let y = rows.firstIndex(where:{ $0.contains(c) }) else { return }
             let row = Array(rows[y])
             guard let x = row.firstIndex(of:c) else { return }
-            let center = CGPoint(x:(Double(x)+(11-Double(row.count))/2)*w,y:(Double(y)+0.5)*h)
+            let layout = TapGrid.Row(index:y,count:row.count)
+            let center = CGPoint(x:layout.center(x)*w,y:(Double(y)+0.5)*h)
             let shifted = typing.shift && !typing.symbols
-            bubble = Bubble(label:shifted ? raw.uppercased() : raw,center:center)
+            bubble = Bubble(label:shifted ? raw.uppercased() : raw,center:center,pitch:layout.pitch*w)
             let items = Editing.alternatives(raw,shifted:shifted)
             holding?.cancel()
             if !calibrating && !items.isEmpty {
@@ -599,12 +625,13 @@ struct Board: View {
                  .position(x:min(10*w-width/2,max(width/2,x)),y:y)
             } else if typing.preferences.previews {
                 // Keep a shoulder on wider tablet and landscape keys as well.
-                let width = min(w*1.6,max(62,w+14))
+                let pitch = bubble.pitch
+                let width = min(pitch*1.6,max(62,pitch+14))
                 let x = min(10*w-width/2-2,max(width/2+2,center.x))
                 let stem = h-6-(portraitExtension ? 7 : TapGrid.vertical)
                 KeyPreview(label:bubble.label,cap:height,
-                           left:(width-w)/2+center.x-x+TapGrid.horizontal,
-                           keyWidth:w-2*TapGrid.horizontal,fill:key,
+                           left:(width-pitch)/2+center.x-x+TapGrid.horizontal,
+                           keyWidth:pitch-2*TapGrid.horizontal,fill:key,
                            released:bubble.released,reduceMotion:reduceMotion) {
                     if self.bubble?.id == bubble.id { self.bubble = nil }
                 }
@@ -680,7 +707,7 @@ struct Board: View {
             let pressed = bubble == nil || !typing.preferences.previews
                 ? trail.last.map { letter(at:$0,width:w,height:h) } : nil
             LetterFaces(typing:typing,layout:.init(rows:rows,w:w,h:h,shift:typing.shift,blank:trackpad,
-                portrait:portraitExtension,calibrating:calibrating,target:target,pressed:pressed,
+                portrait:portraitExtension,calibrating:calibrating,target:target,pressed:symbolSlide?.key.map { String($0) } ?? pressed,
                 key:keyFill,ink:ink,accent:accent == key ? keyFill : accent,accentInk:colors.actionText))
                 .equatable()
             #if !os(iOS)
@@ -696,9 +723,9 @@ struct Board: View {
         .overlay(alignment:.bottom) {
             HStack(spacing:0) {
                 Button(action:shiftKey) {
-                    tile(typing.symbols ? (typing.alternate ? "123" : "#+=") : (typing.capsLock ? "capslock.fill" : (typing.shift ? "shift.fill" : "shift")),
-                         icon:!typing.symbols,fill:typing.shift && !typing.symbols && dark ? Color.white : control)
-                        .foregroundStyle(typing.shift && !typing.symbols ? Color.black : ink)
+                    tile(showingSymbols ? (typing.alternate ? "123" : "#+=") : (typing.capsLock ? "capslock.fill" : (typing.shift ? "shift.fill" : "shift")),
+                         icon:!showingSymbols,fill:typing.shift && !showingSymbols && dark ? Color.white : control)
+                        .foregroundStyle(typing.shift && !showingSymbols ? Color.black : ink)
                         .padding(.trailing,TapGrid.controlSpacing*w)
                 }.frame(width:1.5*w).contentShape(Rectangle())
                 Spacer()
@@ -716,7 +743,7 @@ struct Board: View {
             ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating ? typing.preferences.keyImpact : nil,
                            origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
                            highlightMargins:systemBackdrop && marginGuideVisible,
-                           ink:calibrating || typing.symbols || typing.field.literal || !choices.isEmpty ||
+                           ink:calibrating || showingSymbols || typing.field.literal || !choices.isEmpty ||
                                typing.preferences.swipeSensitivity == .off ? .hidden : typing.preferences.trailColor,
                            width:CGFloat(typing.preferences.trailWidth),reduceMotion:reduceMotion,
                            show:{ contact($0,w,h) },commit:{ commit($0,w,h,$1,$2,rollover:$3,motion:$4) })
@@ -1136,17 +1163,21 @@ struct Board: View {
                   trailing:actionWidth,fill:keyFill,portrait:portraitExtension,feedback:selectionFeedback)
     }
 
-    private func bottom(_ w:CGFloat, _ h:CGFloat) -> some View {
+    private func bottom(_ w:CGFloat, _ h:CGFloat, pitch:CGFloat) -> some View {
         let address = typing.emailKeys || typing.field == .url || (typing.webKeys && !emoji)
         let leading = address ? 2.5*w - (switcher == nil ? 0 : 1.12*w) : 1.25*w
         let actionWidth = (typing.webKeys && !emoji ? 1.75 : 2.5)*w + outerInset
         return HStack(spacing:0) {
-            Button(action:changeLayout) {
-                tile(typing.symbols || emoji ? "ABC" : "123",fill:control)
-                    .transaction { $0.animation = nil }
-                    .padding(.leading,outerInset).contentShape(Rectangle())
-            }
-            .frame(width:leading+outerInset)
+            // A Button's expanded release region reaches into #+=. A
+            // completed slide (including cancellation) must consume the tap.
+            tile(typing.symbols || emoji ? "ABC" : "123",fill:control)
+                .transaction { $0.animation = nil }
+                .padding(.leading,outerInset).contentShape(Rectangle())
+                .frame(width:leading+outerInset)
+                .gesture(symbolGesture(w,pitch).exclusively(before:TapGesture().onEnded { changeLayout() }))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { changeLayout() }
+                .id(typing.addressSession)
             .contextMenu {
                 if typing.webKeys && !emoji && searchHeader == nil {
                     Button("Emoji",systemImage:"face.smiling",action:openEmoji)
@@ -1288,7 +1319,7 @@ struct Board: View {
                     } else { grid(w,h) }
                     // Reclaim the unused padding beneath the spacebar.
                     // The host owns everything below the extension edge.
-                    bottom(w,regular ? h-4 : h)
+                    bottom(w,regular ? h-4 : h,pitch:h)
                         .padding(.bottom,regular ? -7 : 0)
                 }
             }
@@ -1500,7 +1531,8 @@ private struct ContactSurface: UIViewRepresentable {
             guard let grid else { return }
             let layout:[CGFloat] = [grid.width,grid.height,origin.x,origin.y,
                 CGFloat(grid.areas.upperShare),CGFloat(grid.areas.edgeReach),
-                CGFloat(grid.areas.leftShare),CGFloat(grid.areas.letterShare),highlight ? 1 : 0]
+                CGFloat(grid.areas.leftShare),CGFloat(grid.areas.letterShare),highlight ? 1 : 0,
+                CGFloat(grid.rows[1].count),CGFloat(grid.rows[2].count)]
             guard lastLayout != layout else { return }
             lastLayout = layout
             let shift = grid.rowShift
@@ -1514,6 +1546,7 @@ private struct ContactSurface: UIViewRepresentable {
                     index += 1
                 }
             }
+            for unused in letters.dropFirst(index) { unused.frame = .zero }
             for i in 0..<4 {
                 let row = i/2
                 let margin = grid.sideMargin(row:row)

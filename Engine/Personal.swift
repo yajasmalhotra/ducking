@@ -440,6 +440,21 @@ enum GridHit: Equatable {
 // Coordinates use key pitches. Derive each boundary from the actual padding
 // in points so even extreme preferences leave the visible keycaps intact.
 struct TapGrid {
+    static let digits = ["1234567890","-/:;()$&@\"",".,?!'"]
+    static let moreSymbols = ["[]{}#%^*+=","_\\|~<>€£¥•",".,?!'"]
+
+    // The five punctuation keys occupy the same space as Z through M.
+    // Use the same pitch for rendering, touch boundaries and previews.
+    struct Row {
+        let pitch, inset: Double
+        init(index:Int, count:Int) {
+            let span = index == 2 ? 7.0 : Double(count)
+            pitch = span / Double(count)
+            inset = (10-span)/2
+        }
+        func center(_ column:Int) -> Double { inset + (Double(column)+0.5)*pitch }
+    }
+
     static let outerInset = 3.5
     static let horizontal = 3.0
     static let vertical = 4.1
@@ -464,11 +479,13 @@ struct TapGrid {
     // Actual UIKit targets in points. Side strips are separate controls.
     func keyFrame(row:Int,column:Int,top:Double) -> CGRect {
         let count = rows[row].count
-        let offset = Double(10-count)*width/2
-        let start = offset + Double(column)*width + columnShift
+        let layout = Row(index:row,count:count)
+        let offset = layout.inset*width
+        let step = layout.pitch*width
+        let start = offset + Double(column)*step + columnShift
         let boundary = row == 2 ? controlBoundary : offset + Self.horizontal
         let left = column == 0 ? boundary : start
-        let right = column == count-1 ? 10*width-boundary : start+width
+        let right = column == count-1 ? 10*width-boundary : start+step
         let y = row == 0 ? 0 : top+Double(row)*height+rowShift
         let bottom = top+Double(row+1)*height+(row == 2 ? 0 : rowShift)
         return CGRect(x:Self.outerInset+left,y:y,width:right-left,height:bottom-y)
@@ -483,7 +500,7 @@ struct TapGrid {
     func resolve(_ point:Point) -> GridHit {
         let y = row(point)
         let letters = Array(rows[y])
-        let offset = (10-Double(letters.count))/2
+        let layout = Row(index:y,count:letters.count)
         if y == 2 {
             let cutoff = controlBoundary/width
             if point.x < cutoff { return .shift }
@@ -494,8 +511,18 @@ struct TapGrid {
             if distance < margin.blank - margin.active { return .ignored }
         }
         let shift = columnShift/width
-        let index = min(letters.count-1,max(0,Int(point.x-offset-shift)))
+        let index = min(letters.count-1,max(0,Int((point.x-layout.inset-shift)/layout.pitch)))
         return .key(letters[index])
+    }
+
+    // Local coordinates on the bottom-left layout key. Moving off the
+    // keyboard or onto a control cancels instead of clamping to a digit.
+    func slideKey(at location:CGPoint) -> Character? {
+        let x = location.x - Self.outerInset
+        guard location.x >= 0, x <= 10*width + Self.outerInset,
+              location.y >= -3*height, location.y < 0,
+              case .key(let key) = resolve(Point(x/width,3+location.y/height)) else { return nil }
+        return key
     }
 
     // A non-default cutoff is an explicit choice. Protect the whole gap

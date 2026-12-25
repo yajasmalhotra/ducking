@@ -2058,6 +2058,35 @@ do {
 }
 prefs.removePersistentDomain(forName:suite)
 let learner = fresh()
+// The punctuation row spans seven letter pitches. Native capture frames,
+// previews and the one-shot 123 drag must agree even at extreme cutoffs.
+for width in [31.3,39.5,43.3] {
+    for share in [0,50,100] {
+        let areas = TapAreas(leftShare:share,upperShare:share,edgeReach:share,letterShare:share)
+        for rows in [TapGrid.digits,TapGrid.moreSymbols] {
+            let pad = TapGrid(width:width,height:54,areas:areas,rows:rows)
+            for row in 0..<3 {
+                for (col,key) in rows[row].enumerated() {
+                    let x = row == 2 ? 2.2 + 1.4*Double(col) : 0.5 + Double(col)
+                    let y = Double(row)+0.5
+                    let frame = pad.keyFrame(row:row,column:col,top:4)
+                    let screenX = x*width + TapGrid.outerInset
+                    expect(frame.contains(CGPoint(x:screenX,y:4+y*54)),"symbol capture frame")
+                    expect(pad.slideKey(at:CGPoint(x:screenX,y:(y-3)*54)) == key,"slide to "+String(key))
+                    for dx in [-1.0,1.0] {
+                        let offset = dx*((row == 2 ? 0.7 : 0.5)-3.1/width)
+                        expect(pad.resolve(Point(x+offset,y)) == .key(key),"symbol edges")
+                    }
+                }
+            }
+            for point in [CGPoint(x:width,y:-27),CGPoint(x:9*width,y:-27),
+                          CGPoint(x:width,y:0),CGPoint(x:width,y:-163),
+                          CGPoint(x:-1,y:-100),CGPoint(x:10*width+8,y:-100)] {
+                expect(pad.slideKey(at:point) == nil,"cancel symbol slide outside keys")
+            }
+        }
+    }
+}
 let grid = TapGrid(width:40,height:51)
 let boundary = Point(3.055,0.5)
 learner.tap("r",at:boundary)
