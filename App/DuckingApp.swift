@@ -108,8 +108,17 @@ import AuthenticationServices
         Group {
             switch lesson.step {
             case .success:
-                Label("Hello! Try another word.",systemImage:"checkmark.circle.fill")
-                    .accessibilityIdentifier("ducking.hello")
+                let ready = Label {
+                    Text("Ducking is ready").fontWeight(.medium).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
+                        .transition(reduceMotion ? .identity : .scale(scale:0.6).combined(with:.opacity))
+                }.accessibilityIdentifier("ducking.hello")
+                hintRow(ready,action:Button {
+                    autoFill.presented = true
+                } label: {
+                    Text("AutoFill & codes").fontWeight(.medium).frame(minHeight:44)
+                }.accessibilityIdentifier("ducking.practiceAutoFill"))
             case .choose:
                 if practicing {
                     if setup == .practice {
@@ -224,8 +233,10 @@ import AuthenticationServices
                     Button { setup = .instructions } label: {
                         Label("Keyboard setup",systemImage:"keyboard")
                     }
-                    Button { autoFill.presented = true } label: {
-                        Label("AutoFill & codes",systemImage:"key")
+                    if !practicing || lesson?.step != .success {
+                        Button { autoFill.presented = true } label: {
+                            Label("AutoFill & codes",systemImage:"key")
+                        }
                     }
                     NavigationLink { help } label: {
                         Label("Help & privacy",systemImage:"questionmark.circle")
@@ -603,12 +614,41 @@ struct DuckingShortcuts:AppShortcutsProvider {
 }
 
 private struct AutoFillGuide:View {
-    @State private var active:VerificationCode?
+    @State private var active:VerificationCode.Preview?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settingsFailed = false
     @AppStorage("ducking.showAutoFillTip") private var showTip = true
     @Environment(\.scenePhase) private var scene
     var body:some View {
         List {
+            if let active, scene == .active {
+                Section {
+                    VStack(alignment:.leading,spacing:12) {
+                        ViewThatFits(in:.horizontal) {
+                            HStack {
+                                offerTitle(active).fixedSize()
+                                Spacer(minLength:8)
+                                countdown(active).fixedSize()
+                            }
+                            VStack(alignment:.leading,spacing:6) {
+                                offerTitle(active)
+                                countdown(active)
+                            }
+                        }
+                        Text("Return to the app that requested the code. Tap the empty code field, then tap the matching code above Ducking.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
+                    .padding(.vertical,6)
+                    Button("Discard code",role:.destructive) {
+                        CodeHandoff.discard(active.id)
+                        self.active = CodeHandoff.preview()
+                    }
+                    .accessibilityLabel("Discard code ending in \(active.ending)")
+                } header: {
+                    Text("From Shortcuts")
+                }
+            }
             Section {
                 Label("Messages and Mail",systemImage:"message")
                 Text("Tap the code above Apple’s keyboard. If you see Ducking, hold the key icon or the globe and choose Apple’s keyboard.")
@@ -645,12 +685,6 @@ private struct AutoFillGuide:View {
                     Label("Offer a code with Shortcuts",systemImage:"square.and.arrow.up")
                 }
                 .accessibilityIdentifier("ducking.codeGuide")
-                if let active {
-                    Button("Discard code ending in \(active.digits.suffix(2))",role:.destructive) {
-                        CodeHandoff.discard(active.id)
-                        self.active = nil
-                    }
-                }
             } header: {
                 Text("Optional shortcut")
             } footer: {
@@ -662,6 +696,7 @@ private struct AutoFillGuide:View {
             }
         }
         .navigationTitle("AutoFill")
+        .animation(reduceMotion ? nil : .smooth(duration:0.25),value:active?.id)
         .alert("Open Settings manually",isPresented:$settingsFailed) {
             Button("OK",role:.cancel) {}
         } message: {
@@ -670,17 +705,37 @@ private struct AutoFillGuide:View {
         .task(id:scene) {
             guard scene == .active else { active = nil; return }
             let changes = CodeHandoff.changes()
-            active = CodeHandoff.current()
+            active = CodeHandoff.preview()
             for await _ in changes {
                 guard !Task.isCancelled else { return }
-                active = CodeHandoff.current()
+                active = CodeHandoff.preview()
             }
         }
         .task(id:active?.id) {
             guard let active else { return }
             await active.waitForExpiry()
-            if !Task.isCancelled { self.active = CodeHandoff.current() }
+            if !Task.isCancelled { self.active = CodeHandoff.preview() }
         }
+    }
+
+    private func offerTitle(_ offer:VerificationCode.Preview) -> some View {
+        HStack(spacing:8) {
+            Image(systemName:"key.fill").foregroundStyle(.tint)
+            Text("Code \(offer.masked)").monospacedDigit()
+        }
+        .font(.headline)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("Code ending in \(offer.ending)")
+        .accessibilityIdentifier("ducking.activeCode")
+    }
+
+    private func countdown(_ offer:VerificationCode.Preview) -> some View {
+        HStack(spacing:4) {
+            Image(systemName:"timer").accessibilityHidden(true)
+            CodeCountdown(interval:offer.interval)
+        }
+        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+        .accessibilityHint("Time left to use this code in Ducking")
     }
 }
 

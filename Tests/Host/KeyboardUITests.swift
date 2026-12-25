@@ -333,9 +333,12 @@ final class KeyboardUITests: XCTestCase {
         let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
         try await actions["OfferCodeIntent"].makeIntent(code:"004 136").run()
         guard offer.waitForExistence(timeout:4) else { return XCTFail("No code on 123 layout") }
-        XCTAssertTrue(app.buttons["Switch for AutoFill"].isHittable)
-        XCTAssertEqual(field.value as? String,"Write here")
         captureScreen("PunctuationOffer")
+        let switcher = app.buttons["Switch for AutoFill"]
+        XCTAssertEqual(switcher.frame.height,44,accuracy:0.5)
+        XCTAssertFalse(switcher.frame.intersects(offer.frame))
+        XCTAssertTrue(switcher.isHittable)
+        XCTAssertEqual(field.value as? String,"Write here")
         offer.tap()
         expectText(field,"004136")
         XCTAssertTrue(offer.waitForNonExistence(timeout:3))
@@ -474,6 +477,86 @@ final class KeyboardUITests: XCTestCase {
         capture("Recovered")
         XCTAssertEqual(member.value as? String,"1")
         XCTAssertEqual(account.value as? String,"teh@ig.io")
+    }
+
+    @MainActor func testPracticeAutoFill() throws {
+        let app = try launchPractice()
+        let link = app.buttons["ducking.practiceAutoFill"].firstMatch
+        let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        guard ready.waitForExistence(timeout:10) else { return XCTFail("Select Ducking") }
+        XCTAssertFalse(link.exists)
+        for c in "hello" { tapCalibrationKey(c,in:app) }
+        guard link.waitForExistence(timeout:5) else { return XCTFail("No link on success") }
+        XCTAssertTrue(link.isHittable)
+        XCTAssertGreaterThanOrEqual(link.frame.height,43.99)
+        captureScreen("FirstWord")
+        link.tap()
+        let guide = app.navigationBars["AutoFill"]
+        XCTAssertTrue(guide.waitForExistence(timeout:5))
+        captureScreen("FromPractice")
+        guide.buttons["Done"].tap()
+        let entry = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        XCTAssertEqual((entry.value as? String)?.lowercased(),"hello")
+        XCTAssertTrue(link.waitForExistence(timeout:5))
+        tapCalibrationKey("s",in:app)
+        XCTAssertEqual((entry.value as? String)?.lowercased(),"hellos")
+        XCTAssertTrue(link.waitForNonExistence(timeout:3))
+    }
+
+    @MainActor func testOfferGuide() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"005 771").run()
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        let old = app.buttons["Discard code ending in 71"]
+        let latest = app.buttons["Discard code ending in 83"]
+        guard old.waitForExistence(timeout:6) else { return XCTFail("Missing offer") }
+        XCTAssertTrue(old.isHittable)
+        captureScreen("OfferGuide")
+        let title = app.descendants(matching:.any)["ducking.activeCode"].firstMatch
+        let timer = app.descendants(matching:.any)["ducking.codeTime"].firstMatch
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(timer.exists)
+        if title.exists && timer.exists {
+            XCTAssertEqual(title.label,"Code ending in 71")
+            XCTAssertGreaterThan(title.frame.width,title.frame.height)
+            XCTAssertGreaterThan(timer.frame.width,timer.frame.height)
+            XCTAssertFalse(title.frame.intersects(timer.frame))
+        }
+        try await actions["OfferCodeIntent"].makeIntent(code:"008983").run()
+        XCTAssertTrue(latest.waitForExistence(timeout:5))
+        XCTAssertFalse(old.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS '008983'")).firstMatch.exists)
+        captureScreen("Replaced")
+        latest.tap()
+        XCTAssertTrue(latest.waitForNonExistence(timeout:3))
+        XCTAssertFalse(old.exists)
+        try reveal(app.buttons["ducking.providers"],in:app)
+        app.navigationBars["AutoFill"].buttons["Done"].tap()
+    }
+
+    @MainActor func testOfferGuideExpiry() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        XCTAssertTrue(app.navigationBars["AutoFill"].waitForExistence(timeout:6))
+        let discard = app.buttons["Discard code ending in 32"]
+        try await actions["OfferCodeIntent"].makeIntent(code:"005032").run()
+        guard discard.waitForExistence(timeout:5) else { return XCTFail("No live offer") }
+        try await Task.sleep(for:.seconds(45))
+        app.navigationBars["AutoFill"].buttons["Done"].tap()
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        XCTAssertTrue(discard.waitForExistence(timeout:5))
+        captureScreen("Reopened")
+        XCTAssertTrue(discard.waitForNonExistence(timeout:18))
+        captureScreen("GuideExpired")
+        try reveal(app.buttons["ducking.providers"],in:app)
     }
 
     @MainActor func testShortcutGuide() async throws {

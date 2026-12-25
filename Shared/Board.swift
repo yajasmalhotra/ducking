@@ -237,13 +237,29 @@ private struct LetterFaces: View, Equatable {
 }
 
 #if os(iOS)
+// SwiftUI's timer expands to the proposed width and has no useful ideal
+// width of its own. Measure one minute in the caller's Dynamic Type font.
+struct CodeCountdown:View {
+    let interval:ClosedRange<Date>
+    var body:some View {
+        Text(verbatim:"0:00").hidden().accessibilityHidden(true)
+            .padding(.horizontal,2)
+            .overlay {
+                Text(timerInterval:interval,countsDown:true,showsHours:false)
+                    .multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                    .accessibilityIdentifier("ducking.codeTime")
+            }
+            .lineLimit(1).monospacedDigit().fixedSize()
+    }
+}
+
 // Mounted only in a oneTimeCode field. The host provides the document
 // identity so a pending Paste callback cannot follow focus to a new field.
 private struct VerificationBar:View {
     let switcher:((Bool) -> AnyView)?
     let paste:Bool
     let submit:(()->String?)->Void
-    @State private var code:VerificationCode?
+    @State private var code:VerificationCode.Preview?
     @State private var invalid = false
     var body:some View {
         let compact = code != nil || invalid
@@ -261,16 +277,23 @@ private struct VerificationBar:View {
             } else if let code {
                 Button {
                     submit { CodeHandoff.redeem(code.id) }
-                    self.code = CodeHandoff.current()
+                    self.code = CodeHandoff.preview()
                 } label: {
-                    Text("Code \(code.masked)").monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                    let title = Text("Code \(code.masked)").monospacedDigit().lineLimit(1)
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:8) {
+                            title.fixedSize()
+                            CodeCountdown(interval:code.interval)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        title.minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
                 }
-                .accessibilityLabel("Insert code ending in \(code.digits.suffix(2))")
+                .accessibilityLabel("Insert code ending in \(code.ending)")
                 Button {
                     CodeHandoff.discard(code.id)
-                    self.code = CodeHandoff.current()
+                    self.code = CodeHandoff.preview()
                 } label: {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Discard code")
@@ -282,25 +305,27 @@ private struct VerificationBar:View {
                     submit {
                         // Pasting the offered digits also uses that offer.
                         // Leave any unrelated pending code alone.
-                        if let code, code.digits == value.digits { CodeHandoff.discard(code.id) }
+                        if let code { CodeHandoff.discardIfMatching(code.id,digits:value.digits) }
                         return value.digits
                     }
                 }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
                 .accessibilityLabel("Paste verification code")
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .frame(height:44)
         .task {
             let changes = CodeHandoff.changes()
-            code = CodeHandoff.current()
+            code = CodeHandoff.preview()
             for await _ in changes {
                 guard !Task.isCancelled else { return }
-                code = CodeHandoff.current()
+                code = CodeHandoff.preview()
             }
         }
         .task(id:code?.id) {
             guard let code else { return }
             await code.waitForExpiry()
-            if !Task.isCancelled { self.code = CodeHandoff.current() }
+            if !Task.isCancelled { self.code = CodeHandoff.preview() }
         }
     }
 }

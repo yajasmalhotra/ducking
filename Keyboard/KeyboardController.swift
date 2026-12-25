@@ -9,11 +9,21 @@ private struct Globe: UIViewRepresentable {
         let button = UIButton(type:.system)
         if autoFill {
             var style = UIButton.Configuration.plain()
+            // This control lives in a fixed-height keyboard strip. Otherwise
+            // UIKit's scaled symbol can grow beyond the input view's bounds.
             style.image = UIImage(systemName:"key.fill")
+            style.preferredSymbolConfigurationForImage = .init(pointSize:19,weight:.regular)
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var title = attributes
+                title.font = UIFontMetrics(forTextStyle:.body).scaledFont(
+                    for:.systemFont(ofSize:17),maximumPointSize:26)
+                return title
+            }
             style.imagePadding = 8
             style.titleLineBreakMode = .byTruncatingTail
             button.configuration = style
             button.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+            button.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
             button.accessibilityLabel = "Switch for AutoFill"
             button.titleLabel?.adjustsFontSizeToFitWidth = true
             button.accessibilityHint = "Tap for the next keyboard or hold to choose Apple’s keyboard."
@@ -24,6 +34,10 @@ private struct Globe: UIViewRepresentable {
         button.tintColor = .label
         button.addTarget(controller,action:#selector(UIInputViewController.handleInputModeList(from:with:)),for:.allTouchEvents)
         return button
+    }
+    func sizeThatFits(_ proposal:ProposedViewSize,uiView:UIButton,context:Context) -> CGSize? {
+        guard autoFill, let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width:width,height:44)
     }
     func updateUIView(_ uiView: UIButton, context: Context) {
         guard autoFill, var style = uiView.configuration else { return }

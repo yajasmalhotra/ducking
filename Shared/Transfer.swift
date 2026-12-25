@@ -64,17 +64,27 @@ struct VerificationCode:Codable, Equatable, Sendable {
     func valid(at now:Date) -> Bool {
         (0..<Self.lifetime).contains(now.timeIntervalSince(issued)) && Self.accepts(digits)
     }
-    // A coalesced sleep may leave an expired offer covering the switch key.
-    // Recheck the wall-clock deadline after waking, including clock changes.
-    func waitForExpiry() async {
-        while !Task.isCancelled {
-            let age = Date().timeIntervalSince(issued)
-            guard (0..<Self.lifetime).contains(age) else { return }
-            do { try await Task.sleep(for:.seconds(Self.lifetime-age),tolerance:.zero) }
-            catch { return }
+    // Views and their sleeping expiry tasks need only a masked preview.
+    // Copy the suffix into its own String so it doesn't retain the source.
+    struct Preview:Identifiable,Equatable,Sendable {
+        let id:UUID
+        let ending:String
+        let interval:ClosedRange<Date>
+        var masked:String { "••" + ending }
+
+        func waitForExpiry() async {
+            while !Task.isCancelled {
+                let now = Date()
+                guard interval.contains(now), now < interval.upperBound else { return }
+                do { try await Task.sleep(for:.seconds(interval.upperBound.timeIntervalSince(now)),tolerance:.zero) }
+                catch { return }
+            }
         }
     }
-    var masked:String { "••" + digits.suffix(2) }
+    var preview:Preview {
+        Preview(id:id,ending:String(digits.suffix(2)),interval:issued...issued.addingTimeInterval(Self.lifetime))
+    }
+    var masked:String { preview.masked }
 }
 
 #if os(iOS)
@@ -177,7 +187,7 @@ enum CodeHandoff {
               SecItemAdd(item as CFDictionary,nil) == errSecSuccess else { throw Failure.unavailable }
         notify_post(changed)
     }
-    static func current() -> VerificationCode? {
+    private static func current() -> VerificationCode? {
         var q = query
         q[kSecReturnData as String] = true
         // Password items support returning data for a single match only.
@@ -187,6 +197,12 @@ enum CodeHandoff {
               let code = try? JSONDecoder().decode(VerificationCode.self,from:data) else { return nil }
         guard code.valid(at:Date()) else { discard(code.id); return nil }
         return code
+    }
+    static func preview() -> VerificationCode.Preview? { current()?.preview }
+    static func discardIfMatching(_ id:UUID, digits:String) {
+        // Paste is independent of the offer. An equal suffix is insufficient.
+        guard let code = current(), code.id == id, code.digits == digits else { return }
+        discard(id)
     }
     static func redeem(_ id:UUID) -> String? {
         guard let code = current(), code.id == id, discard(id), code.valid(at:Date()) else { return nil }

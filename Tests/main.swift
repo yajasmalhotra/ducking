@@ -2178,6 +2178,11 @@ do {
     expect(lesson.finished && lesson.currentPrompt.word.isEmpty,"calibration ends after the final tap")
 
     let code = VerificationCode(" 031459 ",now:issued)!
+    let preview = code.preview
+    expect(preview.id == code.id && preview.ending == "59" && preview.masked == "••59",
+           "masked preview belongs to the offered code")
+    expect(preview.interval == issued...issued.addingTimeInterval(60),"preview uses original deadline")
+    expect(VerificationCode("041459",now:issued)?.preview != preview,"equal endings are distinct offers")
     expect(code.digits == "031459" && code.masked == "••59","preserve and mask verification code")
     expect(code.valid(at:issued) && !code.valid(at:issued.addingTimeInterval(-1)) &&
            !code.valid(at:issued.addingTimeInterval(60)),"short verification code lifetime")
