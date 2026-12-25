@@ -235,6 +235,68 @@ private struct LetterFaces: View, Equatable {
     }
 }
 
+#if os(iOS)
+// Mounted only in a oneTimeCode field. The host provides the document
+// identity so a pending Paste callback cannot follow focus to a new field.
+private struct VerificationBar:View {
+    let switcher:AnyView?
+    let paste:Bool
+    let available:Bool
+    let submit:(String)->Void
+    @State private var code:VerificationCode?
+    @State private var invalid = false
+    var body:some View {
+        HStack(spacing:0) {
+            if let code, available {
+                Button {
+                    if let digits = CodeHandoff.redeem(code.id) { submit(digits) }
+                    self.code = nil
+                } label: {
+                    Label(code.masked,systemImage:"key.fill").monospacedDigit()
+                        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Insert code ending in \(code.digits.suffix(2))")
+                Button {
+                    CodeHandoff.discard(code.id)
+                    self.code = nil
+                } label: {
+                    Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Discard code")
+            } else if invalid {
+                Text("Copy just the 4–8 digits").font(.subheadline).frame(maxWidth:.infinity)
+                    .task {
+                        try? await Task.sleep(for:.seconds(2))
+                        if !Task.isCancelled { invalid = false }
+                    }
+            } else {
+                switcher?.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+            if paste && available {
+                PasteButton(payloadType:String.self) { items in
+                    guard items.count == 1, let value = VerificationCode(items[0]) else { invalid = true; return }
+                    submit(value.digits)
+                }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
+                .accessibilityLabel("Paste verification code")
+            }
+        }
+        .task(id:available) {
+            guard available else { code = nil; return }
+            let changes = CodeHandoff.changes()
+            code = CodeHandoff.current()
+            for await _ in changes {
+                guard !Task.isCancelled else { return }
+                code = CodeHandoff.current()
+            }
+        }
+        .task(id:code?.id) {
+            guard let code else { return }
+            try? await Task.sleep(for:.seconds(code.remaining))
+            if !Task.isCancelled { self.code = CodeHandoff.current() }
+        }
+    }
+}
+#endif
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
@@ -695,6 +757,20 @@ struct Board: View {
             }
         }
     }
+    @ViewBuilder private var autoFillBar:some View {
+        #if os(iOS)
+        if let session = typing.codeSession {
+            VerificationBar(switcher:autoFillSwitch,paste:allowPaste,available:!typing.hasInput) { digits in
+                typing.insertCode(digits,session:session)
+            }.id(session)
+        } else {
+            autoFillSwitch?.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }
+        #else
+        EmptyView()
+        #endif
+    }
+
     private var strip: some View {
         HStack(spacing:0) {
             if calibrating {
@@ -717,7 +793,7 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Cancel review")
             } else if typing.field == .credential {
-                autoFillSwitch?.frame(maxWidth:.infinity,maxHeight:.infinity)
+                autoFillBar
             } else if showSnippets && !typing.preferences.snippets.isEmpty {
                 ViewThatFits(in:.horizontal) {
                     snippets.fixedSize(horizontal:true,vertical:false)
@@ -1041,8 +1117,8 @@ struct Board: View {
                 if typing.field.numeric {
                     HStack {
                         if typing.field == .decimal, let switcher { switcher.frame(width:44) }
-                        if typing.oneTimeCode, let autoFillSwitch {
-                            autoFillSwitch.frame(maxWidth:.infinity,maxHeight:.infinity)
+                        if typing.oneTimeCode {
+                            autoFillBar
                         } else {
                             Spacer()
                         }

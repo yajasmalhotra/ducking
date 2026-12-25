@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(AppIntentsTesting) && targetEnvironment(simulator)
+import AppIntentsTesting
+#endif
 
 // Use a disposable simulator with Ducking already enabled and selected.
 // The coordinates are measured on a 440 × 956 point portrait iPhone.
@@ -313,6 +316,60 @@ final class KeyboardUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    #if canImport(AppIntentsTesting) && targetEnvironment(simulator)
+    @MainActor func testShortcutGuide() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        XCTAssertTrue(app.navigationBars["AutoFill"].waitForExistence(timeout:6))
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Guide"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Done"].tap()
+    }
+
+    @MainActor func testCodeWhileTyping() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("textcode")
+        let field = app.textFields["sample"]
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"8246").run()
+        try await Task.sleep(for:.milliseconds(500))
+        try await actions["OfferCodeIntent"].makeIntent(code:"005992").run()
+        try await Task.sleep(for:.milliseconds(500))
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "New offer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertEqual(field.value as? String,"Write here")
+        tap(125,634)
+        expectText(field,"005992")
+    }
+
+    @MainActor func testShortcutCode() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"031459").run()
+        let (app,_,tap) = try typingFixture("code")
+        let field = app.textFields["sample"]
+        guard !app.keys["1"].exists else { return XCTFail("Select Ducking before this test") }
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Code offer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertNotEqual(field.value as? String,"031459")
+        tap(125,634)
+        expectText(field,"031459")
+        app.buttons["Clear"].tap()
+        tap(74,684)
+        expectText(field,"1")
+    }
+    #endif
 
     func testNumericInputs() throws {
         for scenario in ["digits","code"] {
@@ -795,6 +852,87 @@ final class KeyboardUITests: XCTestCase {
         throw XCTSkip("Simulator-only Keychain fixture")
         #endif
     }
+
+    #if targetEnvironment(simulator)
+    // Run on a disposable phone. A complete calibration replaces its tap profile.
+    @MainActor func testGuidedSetup() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        let skip = app.buttons["ducking.skipCalibration"]
+        guard skip.waitForExistence(timeout:5) else { return XCTFail("Missing calibration") }
+        func capture(_ name:String) {
+            let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        func tap(_ key:Character) {
+            let rows = ["qwertyuiop","asdfghjkl","zxcvbnm"]
+            for (index,row) in rows.enumerated() {
+                guard let x = Array(row).firstIndex(of:key) else { continue }
+                let delta = Double(x) - Double(row.count-1)/2
+                let point = CGVector(dx:(220+delta*43.3)/440,dy:(734+Double(index)*55)/956)
+                app.coordinate(withNormalizedOffset:point).tap()
+            }
+        }
+        capture("Welcome")
+        tap("p")
+        XCTAssertTrue(app.staticTexts["ducking.progress"].label.contains("again"))
+        for (i,key) in "quickbrownfoxjumpsoverthelazydog".enumerated() {
+            tap(key)
+            if i == 8 { capture("Calibration") }
+        }
+        let practice = app.buttons["ducking.openPractice"]
+        XCTAssertTrue(practice.waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["Calibration saved"].exists)
+        capture("Tuned")
+        app.buttons["ducking.settings"].tap()
+        let settings = XCUIApplication(bundleIdentifier:"com.apple.Preferences")
+        XCTAssertTrue(settings.wait(for:.runningForeground,timeout:5))
+        // iOS can land on the Settings root or an app-specific pane.
+        let general = settings.staticTexts["General"].firstMatch
+        if general.waitForExistence(timeout:7) {
+            general.tap()
+            let keyboard = settings.staticTexts["Keyboard"].firstMatch
+            if !keyboard.waitForExistence(timeout:2) || !keyboard.isHittable { settings.swipeUp() }
+            keyboard.tap()
+            settings.cells["KEYBOARDS"].tap()
+            XCTAssertTrue(settings.cells["com.yajasmalhotra.ducking.keyboard"].waitForExistence(timeout:5))
+        } else {
+            XCTAssertTrue(settings.navigationBars["Ducking"].exists)
+            XCTAssertTrue(settings.staticTexts["Keyboards"].firstMatch.exists)
+        }
+        capture("Settings")
+        app.activate()
+        XCTAssertTrue(practice.waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["Try Ducking"].waitForExistence(timeout:3))
+        capture("Returned")
+        practice.tap()
+        XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
+        capture("Practice")
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
+        XCTAssertFalse(skip.exists)
+    }
+
+    @MainActor func testSkipSetup() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        let skip = app.buttons["ducking.skipCalibration"]
+        XCTAssertTrue(skip.waitForExistence(timeout:5))
+        skip.tap()
+        XCTAssertFalse(app.staticTexts["Calibration saved"].exists)
+        let practice = app.buttons["ducking.openPractice"]
+        XCTAssertTrue(practice.waitForExistence(timeout:4))
+        practice.tap()
+        XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
+    }
+    #endif
 
     func testAppleImport() throws {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")

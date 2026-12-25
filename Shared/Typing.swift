@@ -109,6 +109,13 @@ final class Typing: ObservableObject {
         set { capitalization = newValue ? .sentences : .none }
     }
     @Published private(set) var oneTimeCode = false
+    @Published private(set) var codeSession:UUID?
+    var emptyCodeField:()->Bool = { false }
+    func insertCode(_ digits:String,session:UUID) {
+        guard codeSession == session, oneTimeCode, field == .credential || field.numeric,
+              emptyCodeField(), let value = VerificationCode(digits) else { return }
+        insert(value.digits)
+    }
 
     func configureField(_ next:Field, capitalization requested:Capitalization,
                         oneTimeCode code:Bool, predictions enabled:Bool) {
@@ -129,7 +136,8 @@ final class Typing: ObservableObject {
             capitalization = mode
         }
         // Some hosts mark name fields only by requesting word capitals.
-        predictions = enabled && !next.literal && !mode.shiftsAfterWord
+        if code && codeSession == nil { codeSession = UUID() }
+        predictions = enabled && !code && !next.literal && !mode.shiftsAfterWord
     }
     var predictions = true
     private var model: Predictor?
@@ -465,6 +473,7 @@ final class Typing: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
+        if codeSession != nil { codeSession = nil }
         closeAgent()
         endDelete()
         draft = .init()

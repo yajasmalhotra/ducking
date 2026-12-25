@@ -31,3 +31,100 @@ struct Transfer: Codable {
         if let file = location { try? FileManager.default.removeItem(at:file) }
     }
 }
+
+// Shortcuts supplies a single value selected by the user. Do not parse
+// messages, links, or domain-bound SMS payloads. Preserve leading zeroes.
+struct VerificationCode:Codable, Equatable, Sendable {
+    let id:UUID
+    let digits:String
+    let issued:Date
+    static let lifetime:TimeInterval = 60
+
+    init?(_ input:String,now:Date = Date()) {
+        guard input.utf8.count <= 32 else { return nil }
+        let raw = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard Self.accepts(raw) else { return nil }
+        id = UUID()
+        digits = raw
+        issued = now
+    }
+
+    private static func accepts(_ raw:String) -> Bool {
+        (4...8).contains(raw.utf8.count) && raw.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    func valid(at now:Date) -> Bool {
+        (0..<Self.lifetime).contains(now.timeIntervalSince(issued)) && Self.accepts(digits)
+    }
+    var remaining:TimeInterval { max(0,Self.lifetime + issued.timeIntervalSinceNow) }
+    var masked:String { "••" + digits.suffix(2) }
+}
+
+#if os(iOS)
+import Security
+import notify
+
+enum CodeHandoff {
+    enum Failure:LocalizedError {
+        case invalid, unavailable
+        var errorDescription:String? {
+            switch self {
+            case .invalid: "Select just one 4–8 digit code. Keep any leading zeros."
+            case .unavailable: "Unlock your iPhone and try again."
+            }
+        }
+    }
+    // Cross-process invalidation only. A notification neither carries the
+    // value nor authorizes an insertion. Re-read the protected item on wake.
+    private static let changed = "com.yajasmalhotra.ducking.handoff.changed"
+    static func changes() -> AsyncStream<Void> {
+        AsyncStream(bufferingPolicy:.bufferingNewest(1)) { continuation in
+            var token:Int32 = 0
+            let status = notify_register_dispatch(changed,&token,.main) { _ in continuation.yield(()) }
+            if status == NOTIFY_STATUS_OK {
+                continuation.onTermination = { [token] _ in _ = notify_cancel(token) }
+            } else { continuation.finish() }
+        }
+    }
+
+    // A new account ID for every offer lets a late tap delete only the
+    // specific item that was displayed. A second reader cannot redeem it.
+    private static var query:[String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,
+         kSecAttrAccessGroup as String:"group.com.yajasmalhotra.ducking",
+         kSecAttrService as String:"com.yajasmalhotra.ducking.shortcut-code"]
+    }
+    @discardableResult static func discard(_ id:UUID) -> Bool {
+        var q = query
+        q[kSecAttrAccount as String] = id.uuidString
+        guard SecItemDelete(q as CFDictionary) == errSecSuccess else { return false }
+        notify_post(changed)
+        return true
+    }
+    static func offer(_ input:String) throws {
+        guard let code = VerificationCode(input) else { throw Failure.invalid }
+        var item = query
+        item[kSecAttrAccount as String] = code.id.uuidString
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        item[kSecValueData as String] = try JSONEncoder().encode(code)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound,
+              SecItemAdd(item as CFDictionary,nil) == errSecSuccess else { throw Failure.unavailable }
+        notify_post(changed)
+    }
+    static func current() -> VerificationCode? {
+        var q = query
+        q[kSecReturnData as String] = true
+        // Password items support returning data for a single match only.
+        var result:CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary,&result) == errSecSuccess,
+              let data = result as? Data,
+              let code = try? JSONDecoder().decode(VerificationCode.self,from:data) else { return nil }
+        guard code.valid(at:Date()) else { discard(code.id); return nil }
+        return code
+    }
+    static func redeem(_ id:UUID) -> String? {
+        guard let code = current(), code.id == id, discard(id), code.valid(at:Date()) else { return nil }
+        return code.digits
+    }
+}
+#endif

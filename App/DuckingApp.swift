@@ -1,14 +1,27 @@
 import SwiftUI
+import AppIntents
 
 @main struct DuckingApp: App {
     @StateObject private var speech = Dictation()
     @Environment(\.scenePhase) private var scene
     @State private var showingSettings = false
+    @AppStorage("ducking.showAutoFill") private var showAutoFill = false
     @State private var shared = false
     @State private var draft = ""
+    @State private var practiceTip = false
     @FocusState private var practicing: Bool
     @AppStorage("ducking.setup") private var setup: SetupStep =
         Preferences.load().calibrationID == nil ? .welcome : .done
+    #if targetEnvironment(simulator)
+    init() {
+        // Seed the persisted value once. An NSArgumentDomain override
+        // would pin the app to Welcome even after completing setup.
+        if ProcessInfo.processInfo.arguments.contains("--ducking-first-launch") {
+            UserDefaults.standard.set(SetupStep.welcome.rawValue,forKey:"ducking.setup")
+        }
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -18,8 +31,18 @@ import SwiftUI
                     Welcome(step:$setup)
                 }
             }
+            .sheet(isPresented:$showAutoFill,onDismiss:{ showAutoFill = false }) {
+                NavigationStack {
+                    AutoFillGuide()
+                        .toolbar {
+                            ToolbarItem(placement:.confirmationAction) {
+                                Button("Done") { showAutoFill = false }
+                            }
+                        }
+                }
+            }
             .onChange(of:setup) { _, stage in
-                if stage == .done { practicing = true }
+                if stage == .done { practiceTip = true; practicing = true }
             }
         }
     }
@@ -34,6 +57,10 @@ import SwiftUI
                         .accessibilityIdentifier("ducking.practice")
                 } header: {
                     Text("Practice")
+                } footer: {
+                    if practiceTip {
+                        Label("Hold the globe to choose Ducking. Try swiping hello.",systemImage:"globe")
+                    }
                 }
                 Section {
                     Button { showingSettings = true } label: {
@@ -46,6 +73,9 @@ import SwiftUI
                 Section {
                     Button { setup = .instructions } label: {
                         Label("Keyboard setup",systemImage:"keyboard")
+                    }
+                    NavigationLink { AutoFillGuide() } label: {
+                        Label("AutoFill & codes",systemImage:"key")
                     }
                     NavigationLink { help } label: {
                         Label("Help & privacy",systemImage:"questionmark.circle")
@@ -72,6 +102,7 @@ import SwiftUI
                 }
             }
         }
+        .onChange(of:draft) { _,text in if !text.isEmpty { practiceTip = false } }
         .sheet(isPresented:$showingSettings) { Personalization() }
         .onChange(of:scene,initial:true) { _, phase in
             if phase == .background { speech.cancel() }
@@ -192,6 +223,13 @@ private struct Welcome: View {
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var didOpenSettings = false
+    @State private var returned = false
+    @State private var showMark = false
+    @Namespace private var cursor
+
     private func save() {
         var settings = Preferences.load()
         settings.calibrate(session.profile)
@@ -207,15 +245,19 @@ private struct Welcome: View {
             .accessibilityHidden(true)
     }
 
-    var body: some View {
+    var body:some View {
         Group {
             if step == .welcome {
-                exercise
+                exercise.transition(reduceMotion ? .identity : .opacity)
             } else {
-                instructions
+                instructions.transition(reduceMotion ? .identity : .move(edge:.trailing).combined(with:.opacity))
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration:0.24),value:step)
+        .animation(reduceMotion ? nil : .smooth(duration:0.32),value:step)
+        .sensoryFeedback(.success,trigger:step) { _,new in new == .calibrated }
+        .onChange(of:scene) { _,phase in
+            if phase == .active && didOpenSettings { returned = true }
+        }
         .alert("Couldn’t save calibration",isPresented:$saveFailed) {
             Button("Try again",action:save)
             Button("Continue without saving",role:.cancel) { step = .instructions }
@@ -224,50 +266,98 @@ private struct Welcome: View {
         }
     }
 
-    private var exercise: some View {
-        GeometryReader { bounds in
-            let compact = bounds.size.height < 720
-            let sideways = verticalSize == .compact
-            VStack(spacing:0) {
-                HStack {
-                    if compact { mark(40) }
-                    Spacer()
-                    Button { step = .instructions } label: {
-                        Text("Skip calibration").frame(minHeight:44).contentShape(Rectangle())
-                    }.accessibilityIdentifier("ducking.skipCalibration")
-                }.padding(.horizontal,22)
-                ScrollView {
-                    VStack(spacing:compact ? 12 : 22) {
-                        if !compact { mark(84) }
-                        Text("Welcome to Ducking")
-                            .font(compact ? .title.bold() : .largeTitle.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Tap the highlighted letters at your usual pace. Skip spaces. Ducking learns where your thumbs land.")
-                            .font(.body).foregroundStyle(Color.duckingDetail)
-                            .frame(maxWidth:350)
-                        session.prompt
-                            .font(.system(.title2,design:.rounded,weight:.semibold))
-                            .padding(.top,compact ? 6 : 20)
-                            .accessibilityLabel("Next letter, " + String(session.target ?? " "))
-                        ProgressView(value:Double(session.count),total:Double(Calibration.text.count))
-                            .frame(maxWidth:286)
-                            .accessibilityHidden(true)
-                        Text(retry ? "Try the highlighted key again" : "\(session.count) of \(Calibration.text.count) letters")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(Color.duckingDetail)
+    private var word:some View {
+        let prompt = session.currentPrompt
+        return HStack(spacing:2) {
+            ForEach(Array(prompt.word.enumerated()),id:\.offset) { i,letter in
+                Text(String(letter))
+                    .foregroundStyle(i == prompt.offset ? Color.accentColor : i < prompt.offset ? Color.secondary : Color.primary)
+                    .overlay(alignment:.bottom) {
+                        if i == prompt.offset {
+                            Capsule().fill(Color.accentColor).frame(height:3)
+                                .matchedGeometryEffect(id:"letter",in:cursor)
+                        }
                     }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal,26).padding(.vertical,compact ? 10 : 26)
-                    .frame(maxWidth:.infinity)
+            }
+        }
+        .font(.system(.largeTitle,design:.rounded,weight:.semibold))
+        .lineLimit(1).minimumScaleFactor(0.55)
+        .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("\(prompt.word), next letter \(String(session.target ?? " "))")
+    }
+
+    private var progress:some View {
+        VStack(spacing:10) {
+            ProgressView(value:Double(session.count),total:Double(Calibration.text.count))
+                .animation(reduceMotion ? nil : .smooth(duration:0.16),value:session.count)
+                .accessibilityHidden(true)
+            Text(retry ? "Try \(String(session.target ?? " ").uppercased()) again" : "\(session.count) of \(Calibration.text.count) letters")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(retry ? Color.primary : Color.duckingDetail)
+                .contentTransition(reduceMotion ? .identity : .numericText(countsDown:false))
+                .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
+                .accessibilityIdentifier("ducking.progress")
+        }.frame(maxWidth:264)
+    }
+
+    private var skip:some View {
+        Button("Skip calibration") { step = .instructions }
+            .frame(minHeight:44).accessibilityIdentifier("ducking.skipCalibration")
+    }
+
+    private var exercise:some View {
+        GeometryReader { bounds in
+            let landscape = verticalSize == .compact
+            let compact = bounds.size.height < 720 || typeSize.isAccessibilitySize
+            let height:CGFloat = landscape ? 198 : 264
+            VStack(spacing:0) {
+                if landscape {
+                    HStack(spacing:24) {
+                        word
+                        progress
+                        skip
+                    }.padding(.horizontal,24).frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    HStack {
+                        if compact { mark(38) }
+                        Spacer()
+                        skip
+                    }.padding(.horizontal,22)
+                    ScrollView {
+                        VStack(spacing:0) {
+                            Spacer(minLength:compact ? 6 : 16)
+                            if !compact {
+                                mark(82)
+                                    .scaleEffect(showMark || reduceMotion ? 1 : 0.9)
+                                    .onAppear {
+                                        withAnimation(reduceMotion ? nil : .spring(duration:0.46,bounce:0.22)) { showMark = true }
+                                    }
+                                    .padding(.bottom,22)
+                            }
+                            Text("Welcome to Ducking")
+                                .font(compact ? .title.bold() : .largeTitle.bold())
+                                .minimumScaleFactor(0.84).accessibilityAddTraits(.isHeader)
+                            Text("Tap the highlighted keys at your usual pace. Ducking learns where your thumbs land.")
+                                .font(.body).foregroundStyle(Color.duckingDetail)
+                                .frame(maxWidth:338).padding(.top,10)
+                            Spacer(minLength:compact ? 14 : 24)
+                            word
+                            progress.padding(.top,compact ? 12 : 20)
+                            Spacer(minLength:compact ? 12 : 26)
+                        }
+                        .multilineTextAlignment(.center).padding(.horizontal,22)
+                        .frame(maxWidth:.infinity,minHeight:max(0,bounds.size.height-height-44))
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 Board(typing:keyboard,target:session.target,calibrationTap:{ point,time in
                     let before = session.count
                     session.accept(point,now:time)
                     retry = before == session.count
                     if session.finished { save() }
                 })
-                .frame(height:sideways ? 210 : 264)
+                .frame(height:height)
             }
         }
         .onAppear {
@@ -276,49 +366,151 @@ private struct Welcome: View {
         }
     }
 
-    private var instructions: some View {
+    private var instructions:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:24) {
                 if step == .calibrated {
                     Label("Calibration saved",systemImage:"checkmark.circle.fill")
                         .foregroundStyle(.green).font(.headline)
                 } else {
-                    mark(64)
+                    mark(62)
                 }
-                Text("Add Ducking to your keyboards")
+                Text(returned ? "Try Ducking" : "Add your keyboard")
                     .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                instruction(1,"Open Settings and go to General → Keyboard → Keyboards.")
-                instruction(2,"Tap Add New Keyboard, then choose Ducking.")
-                instruction(3,"Come back to Practice. Hold the globe key and choose Ducking.")
-                Text("Calibration stays on this device. You can use Ducking without Full Access.")
-                    .foregroundStyle(Color.duckingDetail).font(.subheadline)
+                if returned {
+                    instruction("text.cursor","Open Practice and tap the text field.")
+                    instruction("globe","Hold the globe key and choose Ducking.")
+                    instruction("hand.draw","Swipe from H through E and L to O to type “hello”.")
+                } else {
+                    instruction("gear","In Settings, go to General → Keyboard → Keyboards.")
+                    instruction("keyboard","Tap Add New Keyboard and choose Ducking.")
+                    instruction("globe","Come back here to practice. Hold the globe key to switch keyboards.")
+                }
+                DisclosureGroup(returned ? "Can’t find Ducking?" : "Settings opened on Ducking?") {
+                    Text(returned
+                         ? "Go to Settings → General → Keyboard → Keyboards → Add New Keyboard and choose Ducking."
+                         : "Tap Keyboards and turn on Ducking. If Keyboards is missing, go back to the main Settings screen and follow the steps above.")
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
+                }.font(.callout)
+                Label("Your touch profile stays on this iPhone. Full Access is optional.",systemImage:"lock.fill")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth:440,alignment:.leading)
-            .padding(.horizontal,28).padding(.vertical,32)
+            .padding(.horizontal,28).padding(.vertical,28)
             .frame(maxWidth:.infinity)
         }
+        .animation(reduceMotion ? nil : .smooth(duration:0.28),value:returned)
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge:.bottom) {
             VStack(spacing:8) {
                 Button {
-                    if let url = URL(string:UIApplication.openSettingsURLString) { openURL(url) }
+                    if returned { step = .done } else { openSettings() }
                 } label: {
-                    Text("Open Settings").frame(maxWidth:.infinity)
+                    Text(returned ? "Open Practice" : "Open Settings").frame(maxWidth:.infinity)
                 }.buttonStyle(.glassProminent).controlSize(.large)
-                Button { step = .done } label: {
-                    Text("Open Practice").frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
-                }.accessibilityIdentifier("ducking.openPractice")
+                    .accessibilityIdentifier(returned ? "ducking.openPractice" : "ducking.settings")
+                Button {
+                    if returned { openSettings() } else { step = .done }
+                } label: {
+                    Text(returned ? "Open Settings" : "Open Practice")
+                        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                }.accessibilityIdentifier(returned ? "ducking.settings" : "ducking.openPractice")
             }
             .frame(maxWidth:440).padding(.horizontal,24).padding(.vertical,10)
-            .background(.regularMaterial)
+            .background(.bar)
         }
     }
 
-    private func instruction(_ number:Int, _ text:LocalizedStringKey) -> some View {
+    private func openSettings() {
+        guard let url = URL(string:UIApplication.openSettingsURLString) else { return }
+        openURL(url) { opened in didOpenSettings = opened }
+    }
+
+    private func instruction(_ symbol:String, _ text:LocalizedStringKey) -> some View {
         HStack(alignment:.firstTextBaseline,spacing:14) {
-            Image(systemName:"\(number).circle.fill").font(.title2).foregroundStyle(.tint)
+            Image(systemName:symbol).font(.title2).foregroundStyle(.tint).frame(width:30)
                 .accessibilityHidden(true)
             Text(text).font(.body)
+        }
+    }
+}
+
+struct OfferCodeIntent:AppIntent {
+    static let title:LocalizedStringResource = "Offer Verification Code"
+    static let description = IntentDescription("Offer one 4–8 digit code for a minute in a verification field. Only pass the digits, never a message.")
+    static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    static let isDiscoverable = true
+    @Parameter(title:"Code") var code:String
+
+    func perform() async throws -> some IntentResult {
+        try CodeHandoff.offer(code)
+        return .result()
+    }
+}
+
+// Only the help page has a spoken invocation. Keep the secret out of
+// suggested phrases, Siri responses, notifications and intent results.
+struct OpenDuckingAutoFill:AppIntent {
+    static let title:LocalizedStringResource = "Open AutoFill Guide"
+    static let supportedModes:IntentModes = .foreground
+    @MainActor func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set(true,forKey:"ducking.showAutoFill")
+        return .result()
+    }
+}
+struct DuckingShortcuts:AppShortcutsProvider {
+    static var appShortcuts:[AppShortcut] {
+        AppShortcut(intent:OpenDuckingAutoFill(),
+                    phrases:["Show \(.applicationName) AutoFill help","Open the \(.applicationName) AutoFill guide"],
+                    shortTitle:"AutoFill guide",systemImageName:"key.fill")
+    }
+}
+
+private struct AutoFillGuide:View {
+    @State private var active:VerificationCode?
+    @Environment(\.scenePhase) private var scene
+    var body:some View {
+        List {
+            Section("Verification codes") {
+                Label("Messages",systemImage:"message.fill")
+                Text("Tap the code iOS suggests above the keys. If it’s missing, hold Switch for AutoFill or the globe and choose Apple’s keyboard.")
+                Label("Mail and Gmail",systemImage:"envelope.fill")
+                Text("For email codes, enable your account in Apple Mail. For Gmail, go to Settings → Apps → Mail → Mail Accounts → Add Account and choose Google.")
+                Text("If you copy a code, use Paste in the app or tap the paste icon in a marked code field with Full Access. Ducking accepts only 4–8 digits.")
+            }
+            Section("Passwords") {
+                Text("Choose your provider in Settings → General → AutoFill & Passwords. iOS handles secure fields.")
+            }
+            Section {
+                Text("In Shortcuts, add Ducking’s Offer Verification Code action. Pass just the digits as text. In the app you trust, tap the masked code above Ducking’s keys. Check the last two digits first.")
+                Text("The shortcut can’t verify the site. Use Apple AutoFill for site-specific codes. Never forward entire messages or speak a code to Siri.")
+                ShortcutsLink()
+                if let active {
+                    Button("Discard code ending in \(active.digits.suffix(2))",role:.destructive) {
+                        CodeHandoff.discard(active.id)
+                        self.active = nil
+                    }
+                }
+            } header: {
+                Text("Optional shortcut")
+            } footer: {
+                Text("Ducking keeps a single offer in this iPhone’s Keychain. It expires after 60 seconds and is removed when used or next checked after expiry. Codes stay out of learning and Ask.")
+            }
+        }
+        .navigationTitle("AutoFill")
+        .task(id:scene) {
+            guard scene == .active else { active = nil; return }
+            let changes = CodeHandoff.changes()
+            active = CodeHandoff.current()
+            for await _ in changes {
+                guard !Task.isCancelled else { return }
+                active = CodeHandoff.current()
+            }
+        }
+        .task(id:active?.id) {
+            guard let active else { return }
+            try? await Task.sleep(for:.seconds(active.remaining))
+            if !Task.isCancelled { self.active = CodeHandoff.current() }
         }
     }
 }

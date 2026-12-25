@@ -2023,6 +2023,44 @@ typing.tap(" ")
 expect(text == "teh ","do not autocorrect externally supplied text")
 let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let issued = Date()
+do {
+    var lesson = Calibration()
+    for word in Calibration.prompts {
+        for (offset,letter) in word.enumerated() {
+            let prompt = lesson.currentPrompt
+            expect(prompt.word == word && prompt.offset == offset && lesson.target == letter,"calibration prompt alignment")
+            lesson.accept(Layout.centers[letter]!,now:Double(lesson.count))
+        }
+    }
+    expect(lesson.finished && lesson.currentPrompt.word.isEmpty,"calibration ends after the final tap")
+
+    let code = VerificationCode(" 031459 ",now:issued)!
+    expect(code.digits == "031459" && code.masked == "••59","preserve and mask verification code")
+    expect(code.valid(at:issued) && !code.valid(at:issued.addingTimeInterval(-1)) &&
+           !code.valid(at:issued.addingTimeInterval(60)),"short verification code lifetime")
+    for invalid in ["", "code 031459", "987", "012345678", "123 456", "👇1234", "1234\n5678",
+                    "１１２２", "@example.org #1234", "1234."] {
+        expect(VerificationCode(invalid) == nil,"decline messages and malformed codes")
+    }
+    let editor = Typing(url:nil,defaults:nil)
+    var output = ""
+    editor.insert = { output += $0 }
+    editor.emptyCodeField = { output.isEmpty }
+    editor.configureField(.number,capitalization:.none,oneTimeCode:true,predictions:true)
+    let original = editor.codeSession!
+    editor.insertCode("031459",session:original)
+    editor.insertCode("031459",session:original)
+    expect(output == "031459" && !editor.canUndo && !editor.predictions,"one literal insertion")
+    output = ""
+    editor.endSession()
+    editor.configureField(.number,capitalization:.none,oneTimeCode:true,predictions:true)
+    editor.insertCode("031459",session:original)
+    expect(output.isEmpty,"stale callback can't follow focus")
+    let second = editor.codeSession!
+    editor.configureField(.credential,capitalization:.none,oneTimeCode:false,predictions:true)
+    editor.insertCode("031459",session:second)
+    expect(output.isEmpty && editor.codeSession == nil,"no code handoff to unrelated credentials")
+}
 let transfer = Transfer(id:UUID(),text:"Keep my API intact.",created:issued)
 try transfer.save(to:file)
 expect(Transfer.read(from:file,now:issued)?.text == transfer.text,"read sent text")

@@ -54,9 +54,9 @@ For a two-letter swipe, Ducking checks how far your thumb drifted along the stro
 
 ## First launch
 
-Tap the highlighted letters at your normal pace, skipping spaces. The 32 taps cover all 26 letters and save a touch profile on your device. If you miss a key, try it again. You can skip the exercise and calibrate later under **Personalize keyboard**. Existing calibrations are preserved.
+Follow the highlighted letters one word at a time. The next word appears automatically. The 32 taps cover all 26 letters and save a touch profile on your device. If you miss a key, try it again. You can skip the exercise and calibrate later under **Personalize keyboard**. Existing calibrations are preserved.
 
-Tap **Open Settings** and go to **General → Keyboard → Keyboards → Add New Keyboard → Ducking**. Return to Ducking, tap **Open Practice**, then hold the globe and select Ducking. Full Access is optional. On later launches, find these steps under **Keyboard setup**.
+Tap **Open Settings**, then go to **General → Keyboard → Keyboards → Add New Keyboard → Ducking**. If iOS opens Ducking’s own settings, tap **Keyboards** and enable Ducking there. Return to Ducking, tap **Open Practice**, then hold the globe and select Ducking. Full Access is optional. On later launches, find these steps under **Keyboard setup**.
 
 When Ducking opens, it asks iOS for its [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon). This works without Full Access. Ducking holds the supplied spellings and shortcuts in memory while the keyboard is visible. iOS controls which entries are available. Your Apple keyboard’s learned word frequencies, touch adjustments and swipe history stay with Apple’s keyboard.
 
@@ -139,6 +139,14 @@ The picker requests PG-rated results directly from GIPHY in pages of 12, in prov
 - [Choose your password provider in iOS](https://support.apple.com/en-gb/guide/iphone/iphf9219d8c9/ios) under **Settings → General → AutoFill & Passwords**. The host and iOS supply AutoFill. Secure fields switch to the system keyboard. In marked sign-in fields, Ducking disables suggestions, learning and its clipboard tools. If necessary, hold the globe and select Apple’s keyboard. Ducking has no credential store or direct access to vaults.
 
 - In a field marked for a verification code, Ducking keeps the app’s number pad or text layout. Tap **Switch for AutoFill** for the next keyboard, or hold it to choose Apple’s keyboard. If the app hasn’t marked the field, hold the globe. iOS can suggest codes from [Messages](https://support.apple.com/guide/iphone/iphc89a3a3af/ios) and [Apple Mail](https://www.apple.com/mideast/ios/ios-17/a/pdf/iOS_All_New_Features.pdf#page=6) in supported apps and websites. For Gmail, [add your Google account to Apple Mail](https://support.apple.com/guide/iphone/ipha0d932e96/ios) and enable Mail. Ducking cannot read your inbox, your messages or the system’s AutoFill suggestions.
+
+### Verification codes and Shortcuts
+
+Use **Ducking → AutoFill & codes** for setup help or say “Show Ducking AutoFill help” to Siri. Apple handles [domain-bound SMS codes](https://developer.apple.com/documentation/security/enabling-autofill-for-domain-bound-sms-codes) and the system verifies the destination. Prefer this path whenever possible. With Full Access, a paste control is also available in an empty verification field. It only accepts a single 4–8 digit code you explicitly paste. Other text is ignored.
+
+An optional Shortcuts action called **Offer Verification Code** takes one code as text, preserving leading zeros. Add it to a shortcut and supply just the digits, for example with Ask Each Time. Apple also offers [Email and Message triggers](https://support.apple.com/guide/shortcuts/apdd711f9dff/ios). Ducking neither installs automations nor gets access to your inbox. Keep any automation specific to a trusted sender and review its input. This action requires local authentication. Never dictate codes to Siri.
+
+Return to a trusted app with an empty, marked verification field and tap the masked offer. Check the last two digits first. Ducking cannot authenticate the requesting site. You can dismiss the offer with × or discard it from the AutoFill guide. The offer uses a separate device-only Keychain item, expires after 60 seconds and is deleted on use, replacement, dismissal or the first check after expiry. No code is sent to an agent, spoken back, or used for typing predictions.
 
 ## Touch learning and corrections
 

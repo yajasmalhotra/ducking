@@ -267,6 +267,14 @@ struct Calibration {
     private var origin: Point?
     var target: Character? { Self.text.dropFirst(count).first }
     var finished: Bool { count == Self.text.count }
+    var currentPrompt:(word:String,offset:Int) {
+        var offset = count
+        for word in Self.prompts {
+            if offset < word.count { return (word,offset) }
+            offset -= word.count
+        }
+        return ("",0)
+    }
     mutating func accept(_ point:Point, now:Double) {
         guard let letter = target, let center = Layout.centers[letter] else { return }
         guard point.distance(center) < 0.80 else { retries += 1; return }

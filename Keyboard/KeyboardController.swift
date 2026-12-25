@@ -154,6 +154,14 @@ final class KeyboardController: UIInputViewController {
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""
         }
         typing.hostHasText = { [weak self] in self?.textDocumentProxy.hasText ?? false }
+        typing.emptyCodeField = { [weak self] in
+            guard let self, let document = self.document else { return false }
+            let proxy = self.textDocumentProxy
+            let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
+            return (proxy.textContentType ?? nil) == .oneTimeCode && proxy.isSecureTextEntry != true &&
+                !proxy.hasText && proxy.selectedText?.isEmpty != false &&
+                (proxy.perform(getter)?.takeUnretainedValue() as? UUID) == document
+        }
         typing.afterCursor = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false,
                   let suffix = proxy.documentContextAfterInput else { return "" }
