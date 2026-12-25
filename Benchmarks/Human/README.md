@@ -2612,6 +2612,12 @@ for tag in 146 147 147 146 146 147; do
 done
 ```
 
+### Build 154 replay
+
+Use the same [sustained typing](#sustained-typing-with-learning-storage) commands with `27dfd30` in place of `14684ff` and tags 153 and 154. Point both versions at the same `Engine/model.tsv`. Compare the two trace pairs with `cmp` before timing. Use a fresh defaults suite on every invocation, including timed runs. For steady-state timing, stop the UI runner and avoid concurrent builds.
+
+To check the save cadence and migration, run `bash test.sh`. The learning tests cover a background checkpoint with no field switch, ordering of interleaved writes, close, reset, calibration, legacy data, duplicate entries and malformed counts.
+
 ## Keyboard reappearance
 
 Use an absolute scratch directory `d` and a booted iOS simulator `id`. The first test measures reopening a field on the same editor. It decodes synthetic preferences on every iteration. Imported names are accompanied by up to 64 saved words. Each row gives the number of names, median and p95 in microseconds over 31 repetitions, then the opening choices. File I/O and live UIKit lexicon retrieval are excluded.

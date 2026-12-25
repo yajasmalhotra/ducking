@@ -207,11 +207,16 @@ final class Predictor {
     // compact lists avoids fetching a full Word for every rejected entry.
     private struct TapEntry {
         let index:Int32
-        let mask:UInt32
+        // Letter presence needs 26 bits. The upper six store a saturated
+        // length, so the endpoint lists still occupy eight bytes per entry.
+        let packed:UInt32
+        var count:Int { Int(packed >> 26) }
+        var mask:UInt32 { packed & 0x03ff_ffff }
     }
     private var starting = [Character:[TapEntry]]()
     private var ending = [Character:[TapEntry]]()
     private var language: SwipeLanguage?
+    private var nextRows = [(index:Int,word:String,prior:Double)]()
     // These are intentional spellings, including short informal words.
     // The same policy applies before touch remapping, in phrase search,
     // and when an otherwise plausible swipe is biased by context.
@@ -490,6 +495,7 @@ final class Predictor {
         starting = base.starting
         ending = base.ending
         language = base.language
+        nextRows = base.nextRows
         completionsByStart = base.completionsByStart
         shortNeighbors = base.shortNeighbors
         baseCounts = base.baseCounts
@@ -637,7 +643,8 @@ final class Predictor {
         }
         for (i,word) in words.enumerated() {
             if let first = word.letters.first, let last = word.letters.last {
-                let entry = TapEntry(index:Int32(i),mask:Word.letterMask(word.letters))
+                let length = UInt32(min(63,word.letters.count))
+                let entry = TapEntry(index:Int32(i),packed:Word.letterMask(word.letters) | (length << 26))
                 starting[first,default:[]].append(entry)
                 ending[last,default:[]].append(entry)
             }
@@ -699,6 +706,14 @@ final class Predictor {
         #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
         load?.wait()
         language = decoded
+        if let language {
+            // Visit output weights in memory order. Resolve static vocabulary
+            // checks once, leaving the phrase-specific cues for each edit.
+            nextRows = language.candidates.compactMap { word,prior -> (index:Int,word:String,prior:Double)? in
+                guard !Self.clippedNegatives.contains(word), let index = language.output[word] else { return nil }
+                return (index,word,prior)
+            }.sorted { $0.index < $1.index }
+        }
         #if DUCKING_TRAIN_DETAIL
         if let directory { detailIndex = DetailIndex(directory:directory) }
         #elseif !DUCKING_SKIP_LEXICON
@@ -775,6 +790,7 @@ final class Predictor {
         // its characters. A swap changes neither set. An interrupted swap
         // adds one letter. A completion can add any number but lose none.
         let mask = Word.letterMask(chars)
+        let count = min(63,chars.count)
         // Reject before merging. The ending list needs only repairs,
         // since every literal completion already occurs in the first list.
         func next(_ entries:[TapEntry],_ cursor:inout Int,allowPrefix:Bool) -> Int32 {
@@ -782,8 +798,8 @@ final class Predictor {
                 let item = entries[cursor]
                 cursor += 1
                 let missing = mask & ~item.mask
-                if allowPrefix && missing == 0 { return item.index }
-                if missing.nonzeroBitCount <= limit && (item.mask & ~mask).nonzeroBitCount <= limit {
+                if allowPrefix && missing == 0 && item.count >= count { return item.index }
+                if abs(item.count-count) <= limit && missing.nonzeroBitCount <= limit && (item.mask & ~mask).nonzeroBitCount <= limit {
                     return item.index
                 }
             }
@@ -4136,19 +4152,37 @@ final class Predictor {
         // burying these endings below generic filler.
         let specific = chat.count <= 6 && (language.candidates[prev] == nil || (spoken[prev] ?? 0) < 1.3)
         var best = [(text:String,score:Double)]()
-        func offer(_ word:String,prior:Double) {
-            guard !Self.clippedNegatives.contains(word) else { return }
-            let lift = hidden.map { language.lift(word,after:$0) } ?? 0
-            let cue = chat[word] ?? 0
+        func offer(_ word:String,prior:Double,pair:Double,cue:Double,lift:Double) {
             let evidence = specific && cue > 0 ? max(0,lift) + 6.7*cue : lift + 3.1*cue
-            let score = 0.77*prior + 0.16*(context[word] ?? 0) + evidence
+            let score = 0.77*prior + 0.16*pair + evidence
             if best.count == 3 && score < best[2].score { return }
             best.append((word,score))
             best.sort { $0.score == $1.score ? $0.text < $1.text : $0.score > $1.score }
             if best.count > 3 { best.removeLast() }
         }
-        for (word,prior) in language.candidates { offer(word,prior:prior) }
-        for word in chat.keys where language.candidates[word] == nil { offer(word,prior:-6.8) }
+        // Most words have only a handful of observed continuations. Scatter
+        // those values once instead of hashing every possible ending twice.
+        var hints = Array(repeating:(pair:0.0,cue:0.0),count:language.outputCount)
+        if context.count < nextRows.count {
+            for (word,value) in context {
+                if let index = language.output[word] { hints[index].pair = value }
+            }
+        } else {
+            for row in nextRows { hints[row.index].pair = context[row.word] ?? 0 }
+        }
+        for (word,cue) in chat where !Self.clippedNegatives.contains(word) {
+            if language.candidates[word] != nil, let index = language.output[word] {
+                hints[index].cue = cue
+            } else {
+                offer(word,prior:-6.8,pair:context[word] ?? 0,cue:cue,
+                      lift:hidden.map { language.lift(word,after:$0) } ?? 0)
+            }
+        }
+        for row in nextRows {
+            let hint = hints[row.index]
+            let lift = hidden.map { language.lift(row.index,after:$0) } ?? 0
+            offer(row.word,prior:row.prior,pair:hint.pair,cue:hint.cue,lift:lift)
+        }
         var words = best.map { known.contains($0.text) ? $0.text : terms[$0.text] ?? $0.text }
         // Use one slot at most, and only for an explicit cue. A general
         // article or verb by itself should not advertise technical terms.
@@ -4356,6 +4390,10 @@ final class Predictor {
                               first.hasPrefix(s) ? 1:0, second.isEmpty ? 1:0]
         var winner = second, margin = 0.0
         for item in pool.prefix(8) {
+            #if !DUCKING_TRAIN_COMPLETION
+            let literal = item.word.hasPrefix(s)
+            if direct && n >= 4 && !literal { continue }
+            #endif
             let candidate = evidence(item.word)
             let features = hints + base + candidate + zip(candidate,base).map(-)
             #if DUCKING_TRAIN_COMPLETION
@@ -4365,8 +4403,6 @@ final class Predictor {
             // otherwise valid prefix. Require more evidence when the
             // alternative would displace an exact continuation.
             let cue = cues[item.word] ?? 0
-            let literal = item.word.hasPrefix(s)
-            if direct && n >= 4 && !literal { continue }
             let classLift = candidate[8]
             let paired = (pair?[item.word] ?? 0) >= 3.5 && classLift > 1.2
             let phrase = cue >= 0.85 || paired
@@ -4673,7 +4709,8 @@ final class Predictor {
         } else {
             baseline = rank(previous,chars:chars,edits:limit) { word in
                 if chars.isEmpty { return 0 }
-                if word.letters.starts(with:chars) {
+                // Single-letter queries visit only the matching start list.
+                if chars.count == 1 || word.letters.starts(with:chars) {
                     if word.letters.count == chars.count { return -2 }
                     return 0.17*Double(word.letters.count-chars.count)
                 }
@@ -7349,7 +7386,9 @@ private final class SwipeLanguage {
         let bias, offsets, prior: [Float]
     }
     let candidates: [String:Double]
-    private let input, output: [String:Int]
+    private let input: [String:Int]
+    let output: [String:Int]
+    var outputCount:Int { offsets.count }
     private let embedding, weights, head, bias, offsets: [Float]
     private static let width = 24, units = 48
 
@@ -7461,11 +7500,20 @@ private final class SwipeLanguage {
     }
 
     func lift(_ word:String,after hidden:[Float]) -> Double {
-        max(-3,min(3,evidence(word,after:hidden) ?? 0))
+        guard let index = output[word] else { return 0 }
+        return lift(index,after:hidden)
+    }
+
+    func lift(_ index:Int,after hidden:[Float]) -> Double {
+        max(-3,min(3,evidence(index,after:hidden)))
     }
 
     func evidence(_ word:String,after hidden:[Float]) -> Double? {
         guard let index = output[word] else { return nil }
+        return evidence(index,after:hidden)
+    }
+
+    private func evidence(_ index:Int,after hidden:[Float]) -> Double {
         var score = offsets[index]
         for j in hidden.indices { score += hidden[j]*head[index*Self.units+j] }
         return Double(score)

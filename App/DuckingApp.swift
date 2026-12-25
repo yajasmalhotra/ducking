@@ -586,6 +586,7 @@ private struct Welcome: View {
     @AppStorage("ducking.openedSettings") private var didOpenSettings = false
     @State private var returned = false
     @State private var swipeEnabled = true
+    @AccessibilityFocusState(for:.voiceOver) private var titleFocused:Bool
 
     private func finish(_ next:SetupStep) {
         Calibration.discardCheckpoint()
@@ -666,6 +667,10 @@ private struct Welcome: View {
                 }
                 Text(returned ? "Try Ducking" : "Add your keyboard")
                     .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($titleFocused)
+                    .onAppear {
+                        if returned { titleFocused = true }
+                    }
                 if returned {
                     instruction("globe","Open Practice. If another keyboard appears, hold the globe and choose Ducking.")
                     if swipeEnabled {
@@ -702,6 +707,11 @@ private struct Welcome: View {
             .padding(.horizontal,28).padding(.vertical,28)
             .frame(maxWidth:.infinity)
         }
+        // The practice lesson is a new page. Start at its heading even if
+        // setup help was expanded and scrolled down before opening Settings.
+        // Keep the fixed actions outside the page's identity change.
+        .id(returned)
+        .transition(reduceMotion ? .identity : .opacity)
         .animation(reduceMotion ? nil : .smooth(duration:0.28),value:returned)
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge:.bottom) {

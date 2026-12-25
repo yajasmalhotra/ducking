@@ -1,5 +1,24 @@
 # Ducking keyboard benchmarks
 
+## Build 154 · Prediction and learning saves
+
+Compared with [build 153](https://github.com/yajasmalhotra/ducking/commit/27dfd30) on a local iOS simulator using the [sustained typing benchmark](Human/README.md#build-154-replay). Each cell is the median of three runs per build in A B B A A B order. Both used the same UIKit spelling checks, model and a new temporary preferences suite per process.
+
+| Editor work | 153 sentences | 154 sentences | 153 typo cases | 154 typo cases |
+|---|---:|---:|---:|---:|
+| Median letter, µs | 64.88 | 61.04 | 57.00 | 55.25 |
+| Letter p95, µs | 118.79 | 112.62 | 116.00 | 111.67 |
+| Median separator, µs | 127.62 | 87.67 | 121.83 | 89.08 |
+| Separator p95, µs | 193.92 | 150.46 | 241.21 | 207.29 |
+| Timed taps, ms | 1,364.62 | 1,199.75 | 2,601.75 | 2,380.74 |
+| Replay with field changes and final saves, ms | 1,747.96 | 1,441.87 | 3,851.53 | 4,182.96 |
+
+The replay traces were identical for 17,092 sentence taps and 34,833 typo-case taps, including document text, Shift, Undo, literal text, highlighted choice and suggestion order. These timings include editing and reading the suggestion state. They exclude view layout, the host proxy and startup. The replay runs without real-time pauses between taps.
+
+Next-word scoring now visits model output rows in order and resolves sparse phrase cues once. The tap index stores a length bound in spare bits so impossible spellings can be skipped without increasing entry size. During continuous typing the keyboard combines pending learning saves on a one-second timer. A session close still flushes pending updates. Repeatedly closing short fields exercises that synchronous work much more heavily than writing full sentences.
+
+The full sentence replay improved 17.5%. The 2,500 short fields took 8.6% longer end to end, or 0.13 ms more per field on average, despite an 8.5% drop in timed tap work. An earlier trial with batched saves and the original dictionary storage showed a 13% penalty on this workload. This is a trade-off for retaining the latest learning state across field changes. The measurements do not establish hardware latency, memory use or battery life.
+
 ## Build 153 · Suggestion bar
 
 Both layouts now share a single set of labels, highlight and replacement target for each render. It expires with that render. The keyboard still validates a replacement when tapped. The [suggestion bar fixture](Human/README.md#suggestion-bar-preparation) produced identical traces for all 143 typing states compared with [build 152](https://github.com/yajasmalhotra/ducking/commit/59681d9).

@@ -2350,16 +2350,64 @@ reloaded.resetTouchLearning()
 reloaded.tap("r",at:boundary)
 expect(text == "err","reset")
 prefs.removePersistentDomain(forName:suite)
+// A session that stays open must still save. Start the burst immediately
+// after that checkpoint so it has a fresh, full batching window.
+do {
+    var a = LearningWrites(), b = LearningWrites()
+    let checkpoint = DispatchSemaphore(value:0)
+    a.submit { checkpoint.signal() }
+    expect(checkpoint.wait(timeout:.now()+4) == .success,"periodic learning save without closing the field")
+    var saved = [Int]()
+    for i in 0..<128 {
+        a.submit { saved.append(i) }
+        b.submit { saved.append(1000+i) }
+    }
+    a.submit { saved.append(128) }
+    a.finish()
+    expect(saved == [1127,128],"coalesce each writer and preserve order of its latest submission")
+    b.finish()
+    LearningWrites.drain()
+    expect(saved == [1127,128],"finished writes must never replay after a second drain")
+}
 // A fast burst may replace pending snapshots, never the latest learned
 // values. Check the persisted state without sleeping for the writer.
 do {
     var history = TypingHabits(prefs)
     for _ in 0..<128 { history.record(["daily","news"]) }
     history.finishWrites()
-    expect(prefs.dictionary(forKey:"ducking.typingHabits.v1")?["completed"] as? Int == 128,
-           "all burst updates survive the last habit save")
+    struct HabitFixture:Codable {
+        let completed:Int
+        let entries:Data
+    }
+    let list = "ducking.typingHabits.v1"
+    func snapshot() throws -> HabitFixture {
+        try PropertyListDecoder().decode(HabitFixture.self,from:prefs.data(forKey:list) ?? Data())
+    }
+    let saved = try snapshot()
+    expect(saved.completed == 128 && saved.entries.count == 90,"all burst updates survive the last habit save")
     expect(TypingHabits(prefs).bonus("news",after:["daily"]) == history.bonus("news",after:["daily"]),
            "reloaded habit matches in-memory state")
+    // Recreate the previous dictionary format with this suite’s random key.
+    var legacy = ["completed":128]
+    for start in stride(from:0,to:saved.entries.count,by:45) {
+        legacy[String(decoding:saved.entries[start..<start+44],as:UTF8.self)] = Int(saved.entries[start+44])
+    }
+    prefs.set(legacy,forKey:list)
+    var migrated = TypingHabits(prefs)
+    expect(migrated.bonus("news",after:["daily"]) == history.bonus("news",after:["daily"]) &&
+           migrated.bonus("news",after:["daily"]) > 0,"load legacy habits with the existing seed")
+    migrated.record(["daily","news"])
+    migrated.finishWrites()
+    let upgraded = try snapshot()
+    expect(upgraded.completed == 129,"keep the decay counter when upgrading")
+    let entry = saved.entries.prefix(45)
+    for invalid in [HabitFixture(completed:513,entries:entry),
+                    HabitFixture(completed:0,entries:entry+entry),
+                    HabitFixture(completed:0,entries:entry.dropLast()),
+                    HabitFixture(completed:0,entries:entry.dropLast()+Data([17]))] {
+        prefs.set(try PropertyListEncoder().encode(invalid),forKey:list)
+        expect(!TypingHabits(prefs).hasHistory,"ignore invalid or duplicate habit records")
+    }
     history.record(["daily","news"])
     history.clear()
     expect(!TypingHabits(prefs).hasHistory && prefs.data(forKey:"ducking.typingHabits.seed") == nil,
@@ -2511,6 +2559,11 @@ do {
         ("Your Example security code is: 007-341. This code expires in 10 minutes.","007341"),
         ("001\u{202f}521 is your sign-in code. Don't share it.","001521"),
         ("Your one-time passcode: 00rT6B","00rT6B"),
+        ("Your one-time password for Example Mail is 00rT6B.","00rT6B"),
+        ("Your verification code for Example is:\n\n  012-003","012003"),
+        ("001234 is your one time password. It expires in 5 minutes. Never share this code.","001234"),
+        ("OTP for Example: 0008. Don’t share it with anyone! This code expires in 1 minute.","0008"),
+        ("00aB07 is your sign-in code for Example Mail.","00aB07"),
         ("A1bc23 is your Example login code.","A1bc23"),
         ("OTP: 0041","0041"),
         ("Your sign-in code is:\r\n\r\n  00rT6B","00rT6B"),
@@ -2532,6 +2585,12 @@ do {
     }
     for selection in [
         "Your code is 903814", "Order number: 001234", "Your postal code is 12345", "Discount code: SALE123",
+        "Your password is 001234", "Temporary password: A1bc23", "Your card security code is 1234",
+        "1234 is your credit card verification code.", "Security code for your card: 0001",
+        "OTP for Example 4567: 1234", "Verification code for example.test: 000000",
+        "OTP for Example: 031459. It expires in 5 minutes. Your next code is 012345.",
+        "OTP: 031459. It expires in 5 minutes. Do not share this code. https://example.test",
+        "OTP: 031459. It expires in 5 minutes. Expires in 6 minutes.",
         "Your verification code is 123456 or 654321", "Verification code: 123456 123456",
         "Security code: 003971\n@example.test #003971", "OTP: 001234. https://example.test",
         "OTP: 01234\u{200b}5", "Your security code is 012345678", "OTP: 1A2B", "OTP: ABCDEF",
@@ -4257,7 +4316,7 @@ for _ in 0..<4 {
     returning.swipe(Layout.path("good"),fallback:"g")
 }
 expect(TypingHabits(prefs).bonus("good",after:[]) == 0,"swipes do not teach their own results")
-expect(prefs.dictionary(forKey:"ducking.typingHabits.v1") == nil,"separate usage reset")
+expect(prefs.object(forKey:"ducking.typingHabits.v1") == nil,"separate usage reset")
 // Learn suggestions from verified taps. No changes to the host until selection.
 do {
     let editor = fresh()

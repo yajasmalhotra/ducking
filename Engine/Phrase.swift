@@ -327,26 +327,60 @@ struct EditMemory {
     }
 }
 
-// Update the in-memory models on every tap. Serialize only their aggregate
-// snapshots on one ordered queue. A rapid burst can supersede a queued
-// write, but must never let an older write overtake a reset or reload.
+// Learn on every tap, but persist the latest aggregate for each writer
+// once per second. The first submission sets a fixed deadline so a long
+// typing session cannot postpone persistence indefinitely.
 struct LearningWrites {
-    private static let queue = DispatchQueue(label:"ducking.learning.persistence",qos:.utility)
-    private var pending:DispatchWorkItem?
+    private final class Owner {}
+    private final class Batch {
+        let queue = DispatchQueue(label:"ducking.learning.persistence",qos:.utility)
+        private let lock = NSLock()
+        private var scheduled = false
+        private var jobs = [(owner:Owner,save:()->Void)]()
 
-    mutating func submit(_ save:@escaping () -> Void) {
-        pending?.cancel()
-        let work = DispatchWorkItem(block:save)
-        pending = work
-        Self.queue.async(execute:work)
+        func submit(_ owner:Owner,_ save:@escaping ()->Void) {
+            let startTimer = lock.withLock {
+                // Move a replacement to the back to preserve submission order
+                // across touch profiles, habits and different editors.
+                jobs.removeAll { $0.owner === owner }
+                jobs.append((owner,save))
+                guard !scheduled else { return false }
+                scheduled = true
+                return true
+            }
+            if startTimer {
+                queue.asyncAfter(deadline:.now()+1) { self.flush(timer:true) }
+            }
+        }
+
+        // Only the serial queue calls flush. Never hold the lock while
+        // encoding or touching defaults. A drain leaves the one timer armed.
+        func flush(timer:Bool) {
+            let pending = lock.withLock {
+                if timer { scheduled = false }
+                let pending = jobs
+                jobs = []
+                return pending
+            }
+            for job in pending { job.save() }
+        }
     }
 
-    static func drain() { queue.sync {} }
+    private static let batch = Batch()
+    private let owner = Owner()
+    private var submitted = false
+
+    mutating func submit(_ save:@escaping () -> Void) {
+        submitted = true
+        Self.batch.submit(owner,save)
+    }
+
+    static func drain() { batch.queue.sync { batch.flush(timer:false) } }
 
     mutating func finish() {
-        guard pending != nil else { return }
+        guard submitted else { return }
         Self.drain()
-        pending = nil
+        submitted = false
     }
 }
 
@@ -356,6 +390,47 @@ struct LearningWrites {
 struct TypingHabits {
     private static let list = "ducking.typingHabits.v1"
     private static let seed = "ducking.typingHabits.seed"
+    // Each entry holds the existing 44-byte Base64 fingerprint followed by
+    // its count. Save a single binary property list instead of bridging up
+    // to 1,024 dictionary keys and numbers through UserDefaults on each save.
+    private struct Snapshot:Codable {
+        let completed:Int
+        let entries:Data
+
+        init(completed:Int, counts:[String:Int]) {
+            self.completed = completed
+            var data = Data(capacity:counts.count*45)
+            for (id,count) in counts {
+                data.append(contentsOf:id.utf8)
+                data.append(UInt8(count))
+            }
+            entries = data
+        }
+
+        static func read(_ store:UserDefaults?) -> (counts:[String:Int],completed:Int)? {
+            if let data = store?.data(forKey:TypingHabits.list) {
+                guard data.count <= 48*1024,
+                      let saved = try? PropertyListDecoder().decode(Self.self,from:data),
+                      (0...512).contains(saved.completed), saved.entries.count <= 1024*45,
+                      saved.entries.count.isMultiple(of:45) else { return nil }
+                var counts = [String:Int](minimumCapacity:saved.entries.count/45)
+                for i in stride(from:0,to:saved.entries.count,by:45) {
+                    let id = String(decoding:saved.entries[i..<i+44],as:UTF8.self)
+                    let count = Int(saved.entries[i+44])
+                    guard Data(base64Encoded:id)?.count == 32, (1...16).contains(count),
+                          counts.updateValue(count,forKey:id) == nil else { return nil }
+                }
+                return (counts,saved.completed)
+            }
+            // Existing counters migrate on the next successful save.
+            guard var counts = store?.dictionary(forKey:TypingHabits.list) as? [String:Int],
+                  let completed = counts.removeValue(forKey:"completed"), (0...512).contains(completed),
+                  counts.count <= 1024, counts.allSatisfy({ id,count in
+                      id.utf8.count == 44 && Data(base64Encoded:id)?.count == 32 && (1...16).contains(count)
+                  }) else { return nil }
+            return (counts,completed)
+        }
+    }
     private let store: UserDefaults?
     private let key: SymmetricKey
     private var counts: [String:Int]
@@ -438,8 +513,7 @@ struct TypingHabits {
         if store != nil { LearningWrites.drain() }
         if let data = store?.data(forKey:Self.seed) {
             key = SymmetricKey(data:data)
-            counts = store?.dictionary(forKey:Self.list) as? [String:Int] ?? [:]
-            completed = counts.removeValue(forKey:"completed") ?? 0
+            (counts,completed) = Snapshot.read(store) ?? ([:],0)
             needsCandidates = counts.values.contains { $0 >= 2 }
         } else {
             key = SymmetricKey(size:.bits256)
@@ -479,9 +553,9 @@ struct TypingHabits {
             if store.data(forKey:Self.seed) == nil {
                 store.set(key.withUnsafeBytes { Data($0) },forKey:Self.seed)
             }
-            var saved = counts
-            saved["completed"] = completed
-            store.set(saved,forKey:Self.list)
+            if let saved = try? PropertyListEncoder().encode(Snapshot(completed:completed,counts:counts)) {
+                store.set(saved,forKey:Self.list)
+            }
         }
     }
 

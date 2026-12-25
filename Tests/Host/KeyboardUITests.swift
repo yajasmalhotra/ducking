@@ -1197,6 +1197,7 @@ final class KeyboardUITests: XCTestCase {
     }
 
     @MainActor func testSharedMailLine() throws { try checkSharedLine("mail",expected:"00rT6B") }
+    @MainActor func testSharedMailExpiry() throws { try checkSharedLine("expiry",expected:"00aB07") }
     @MainActor func testSharedSMSLine() throws { try checkSharedLine("sms",expected:"001521") }
 
     @MainActor func testWrappedMailWhileFocused() async throws {
@@ -1234,7 +1235,7 @@ final class KeyboardUITests: XCTestCase {
 
     @MainActor private func checkSharedLine(_ fixture:String,expected:String) throws {
         let app = XCUIApplication()
-        try openCodeAction(app,field:fixture == "mail" ? "textcode" : "code",fixture:fixture)
+        try openCodeAction(app,field:fixture == "sms" ? "code" : "textcode",fixture:fixture)
         let confirm = app.buttons["ducking.confirmOffer"]
         guard confirm.waitForExistence(timeout:6) else {
             captureScreen("Missing"+fixture)
@@ -1245,6 +1246,7 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Code ending in "+ending].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@",expected)).firstMatch.exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Example verification'")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Example Mail'")).firstMatch.exists)
         XCTAssertTrue(confirm.isHittable)
         captureScreen("Review"+fixture)
         confirm.tap()
@@ -3091,6 +3093,38 @@ final class KeyboardUITests: XCTestCase {
         relaunch()
         XCTAssertTrue(app.buttons["ducking.settings"].waitForExistence(timeout:4))
         XCTAssertFalse(skip.exists)
+    }
+
+    @MainActor func testSetupReturnLargeText() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch","--ducking-welcome-large-text"]
+        app.launch()
+        let skip = app.buttons["ducking.skipCalibration"]
+        XCTAssertTrue(skip.waitForExistence(timeout:5))
+        skip.tap()
+        let heading = app.staticTexts["Add your keyboard"]
+        XCTAssertTrue(heading.waitForExistence(timeout:4))
+        let help = app.buttons["Already on Ducking’s settings page?"].firstMatch
+        for _ in 0..<6 {
+            if help.exists && help.isHittable { break }
+            app.swipeUp(velocity:.slow)
+        }
+        guard help.exists && help.isHittable else { return XCTFail("Cannot reach setup help at AX5") }
+        help.tap()
+        app.swipeUp()
+        XCTAssertFalse(heading.isHittable)
+        captureScreen("ScrolledSetup")
+        app.buttons["ducking.settings"].tap()
+        let settings = XCUIApplication(bundleIdentifier:"com.apple.Preferences")
+        XCTAssertTrue(settings.wait(for:.runningForeground,timeout:8))
+        app.activate()
+        let lesson = app.staticTexts["Try Ducking"]
+        XCTAssertTrue(lesson.waitForExistence(timeout:5))
+        XCTAssertTrue(lesson.wait(for:\.isHittable,toEqual:true,timeout:3))
+        XCTAssertGreaterThanOrEqual(lesson.frame.minY,0)
+        XCTAssertFalse(app.staticTexts["Go to Settings → General → Keyboard → Keyboards → Add New Keyboard and choose Ducking."].exists)
+        XCTAssertTrue(app.buttons["ducking.openPractice"].isHittable)
+        captureScreen("ReturnedLesson")
     }
 
     @MainActor func testInterruptedSettings() throws {

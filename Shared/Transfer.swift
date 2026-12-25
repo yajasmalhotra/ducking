@@ -149,16 +149,26 @@ struct SharedCodeSelection:Sendable {
     // label is required. Links, extra codes, prose and domain-bound SMS
     // payloads don't fit. Keep original case and zeros in the capture.
     private static let labeled:NSRegularExpression = {
-        let label = #"(?:(?:verification|security|sign[ -]?in|log[ -]?in|authentication|one[ -]time) (?:code|passcode)|otp)"#
-        let sender = #"(?:[A-Za-z][A-Za-z'-]{0,29} ){0,3}"#
+        let label = #"(?:(?:verification|security|sign[ -]?in|log[ -]?in|authentication|one[ -]time) (?:code|passcode)|one[ -]time password|otp)"#
+        // A service can precede the label or follow "for". Never mistake
+        // a payment card's security or verification digits for a login.
+        let name = #"[A-Za-z][A-Za-z'-]{0,29}"#
+        let sender = "(?:" + name + " ){0,3}"
+        let service = "(?: for " + name + "(?: " + name + "){0,2})?"
+        let heading = sender + label + service
+        let excludeCards = #"(?![^\r\n]*\b(?:card|cvv|cvc)\b)"#
         let token = #"([0-9]{3}[ \x{2009}-][0-9]{3}|[A-Za-z0-9]{4,8})"#
         // One optional blank line between the label and a standalone code.
         // Keep line breaks out of the token, sender and trailing notice.
         let wrapped = #"(?: is)?:?[ \t]*(?:\r?\n[ \t]*){1,2}"#
-        let forward = sender + label + #"(?: is:? |: ?|"# + wrapped + ")" + token
-        let reverse = token + " is " + sender + label
-        let notice = #"(?:[.!] (?:(?:it |this code )?expires in [1-9][0-9]? minutes?|(?:do not|don't|never) share (?:it|this code)))?[.!]?"#
-        return try! NSRegularExpression(pattern:#"\A(?:"# + forward + "|" + reverse + ")" + notice + #"\z"#,
+        let forward = heading + #"(?: is:? |: ?|"# + wrapped + ")" + token
+        let reverse = token + " is " + heading
+        // At most one of each fixed notice, in either order. Never admit
+        // arbitrary text or a second candidate after the captured token.
+        let expiry = #"[.!] (?:it |this code )?expires in [1-9][0-9]? minutes?"#
+        let warning = #"[.!] (?:do not|don't|never) share (?:it|this code)(?: with anyone)?"#
+        let notice = "(?:" + expiry + "(?:" + warning + ")?|" + warning + "(?:" + expiry + ")?)?[.!]?"
+        return try! NSRegularExpression(pattern:#"\A"# + excludeCards + "(?:" + forward + "|" + reverse + ")" + notice + #"\z"#,
                                         options:.caseInsensitive)
     }()
 }

@@ -181,6 +181,9 @@ import WebKit
         } else if ProcessInfo.processInfo.arguments.contains("--share-mail") {
             ShareLink("Share subject",item:"Your Example verification code is: 00rT6B.")
                 .accessibilityIdentifier("shareSample")
+        } else if ProcessInfo.processInfo.arguments.contains("--share-expiry") {
+            ShareLink("Share one-time password",item:"Your one-time password for Example Mail is 00aB07. It expires in 5 minutes. Never share this code.")
+                .accessibilityIdentifier("shareSample")
         } else if (scenario == "--field=textcode" || scenario == "--field=punctuationcode") &&
             ProcessInfo.processInfo.arguments.contains("--share-sample") {
             ShareLink("Share sample",item:"09rB3z").accessibilityIdentifier("shareSample")
