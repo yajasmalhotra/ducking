@@ -2461,6 +2461,35 @@ python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/mobile.74" "$d/mob
 python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/start.74" "$d/start.104" "$d/start.105"
 ```
 
+## Repeated letters and five-letter words
+
+Use the [iOS spelling agreement](#ios-spelling-agreement) setup with reference `8e906bb`, the current `Space.swift` and tags 158 and 159. Use Python 3.10 or later. Generate all files before launching either replay.
+
+```sh
+python3 Benchmarks/Human/double_taps.py > "$d/repeats"
+python3 Benchmarks/Human/double_taps.py --context > "$d/compound"
+python3 Benchmarks/Human/mobile.py --contextual --five-only "$mobile" > "$d/five"
+python3 Benchmarks/Human/mobile.py --contextual "$mobile" > "$d/long"
+python3 Benchmarks/Human/mobile.py --openings "$mobile" > "$d/start"
+for tag in 158 159; do
+    for f in repeats compound five long start; do
+        case "$f" in repeats|start) mode=--sentence ;; *) mode= ;; esac
+        xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight $mode > "$d/$f.$tag"
+    done
+done
+python3 Benchmarks/Human/double_taps.py --compare "$d/repeats.158" "$d/repeats.159"
+python3 Benchmarks/Human/double_taps.py --context --compare "$d/compound.158" "$d/compound.159"
+python3 Benchmarks/Human/mobile.py --audit-highlights --contextual --five-only "$mobile" "$d/five.158" "$d/five.159"
+python3 Benchmarks/Human/mobile.py --audit-highlights --contextual "$mobile" "$d/long.158" "$d/long.159"
+python3 Benchmarks/Human/mobile.py --audit-highlights --openings "$mobile" "$d/start.158" "$d/start.159"
+awk 'FNR%10==1' "$d/long" "$d/five" > "$d/latency"
+for tag in 158 159 159 158 158 159; do
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/latency" --record-highlight --timing > /dev/null
+done
+```
+
+The generator picks intended words from the first 6,000 ranked entries before applying errors. Longer words get an interior duplicate, a duplicate plus a neighboring key, or one missing half of a double. Five-letter words get one or two neighboring keys. The contextual stress test samples two-key errors and assigns an unrelated common prefix. The editor receives only the typed text, its preceding word and simulated contacts. Run `testHighlightedRepeats` with Ducking selected on a fresh 440 × 956 simulator to verify the actual picker, Delete and rejection path.
+
 ## Adjacent swaps and five-letter words
 
 For build 155, follow [iOS spelling agreement](#ios-spelling-agreement) with reference `f5e9a0d` and tags 154 and 155. Use the same UIKit checker, model and simulator for both editors. Generate the intended words from the first 3,000 ranked entries, then reverse each distinct adjacent pair in each eligible word. This includes ambiguous inputs such as “three” produced by swapping two letters of “there”. The editor receives only the typed letters. The report counts matches to the intended word ignoring case and checks the initial capital separately.

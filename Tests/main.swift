@@ -3120,6 +3120,32 @@ do {
         editor.tap(delimiter)
         expect(text == prefix+"exact"+delimiter,"repair a delimited word inside "+prefix)
     }
+    for delimiter in ["…","—","😂","❤️","👍🏽","🤷‍♂️"] {
+        begin("exatc",contacts:true)
+        expect(editor.highlightedOption == "exact","highlight before "+delimiter)
+        editor.symbols = delimiter == "…" || delimiter == "—"
+        editor.tap(delimiter)
+        expect(text == "exact"+delimiter,"commit the repair against "+delimiter)
+        editor.backspace()
+        expect(text == "exatc","Delete restores the spelling without splitting "+delimiter)
+        editor.tap(delimiter)
+        expect(text == "exatc"+delimiter,"respect rejection before "+delimiter)
+        editor.symbols = false
+        editor.resetPreferences()
+    }
+    for suffix in ["4","#","*","1️⃣","©","❤","☕\u{FE0E}","-","'","@","_"] {
+        begin("exatc",contacts:true)
+        editor.tap(suffix)
+        expect(text == "exatc"+suffix,"keep token intact before "+suffix)
+    }
+    begin("exatc",prefix:"@",contacts:true)
+    editor.tap("😂")
+    expect(text == "@exatc😂","emoji does not authorize editing a handle")
+    begin("exatc",contacts:true)
+    editor.canReplace = { false }
+    editor.tap("❤️")
+    expect(text == "exatc❤️","keep selection and right context safeguards for emoji")
+    editor.canReplace = { true }
     for prefix in ["@","/","https://","foo[","name."] {
         begin("exatc",prefix:prefix,contacts:true)
         editor.tap(" ")
@@ -3703,7 +3729,8 @@ do {
                         "competitive","beautiful","separately","religion","spacecraft","articles",
                         "surprised","immediately","information","returning","interest","surprising",
                         "probably","security","someday","happiness","generous","interesting",
-                        "business","living","beware","tonight","anniversary","president","goodbye"])
+                        "business","living","beware","tonight","anniversary","president","goodbye",
+                        "familiar","correct","decision","check","opposition","doubt"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
     for (prefix,raw,word) in [("is ","expexted","expected"), ("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
@@ -3717,7 +3744,10 @@ do {
                               ("or ","tonnight","tonight"), ("my ","anniverssary","anniversary"),
                               ("is ","problably","probably"),
                               ("public ","spmeday","someday"), ("","intetesting","Interesting"),
-                              ("","goodbey","Goodbye"), ("the ","presidetn","president")] {
+                              ("","goodbey","Goodbye"), ("the ","presidetn","president"),
+                              ("is ","familliar","familiar"), ("the ","corect","correct"),
+                              ("key ","decission","decision"), ("","oppossition","Opposition"),
+                              ("to ","checj","check"), ("i ","doibt","doubt")] {
         opening(raw,prefix:prefix)
         let original = text
         expect(editor.displayedOptions.dropFirst().first == word,"show system checked spelling "+raw)
@@ -3732,6 +3762,19 @@ do {
         expect(text == original+" ","retain spelling after rejection across sessions")
         editor.resetPreferences()
     }
+    for (left,raw,choice) in [("","checj","check"),("just","fixsd","fixed"),
+                              ("the","firring","firing"),("foreign","studdent","student"),
+                              ("will","figgt","fight"),("","desserve","deserve"),
+                              ("to","repplaced","replaced"),("a","famiiliar","familiar"),
+                              ("is","famillliar","familiar"),("the","deciission","decision"),
+                              ("the","correct","corrects"),("the","possible","possibl")] {
+        expect(!bundled.highlightedSlip(raw,preview:choice,previous:left),
+               "protect ambiguous spelling, emphasis or completion "+raw)
+    }
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Familliar" }
+    opening("familliar",prefix:"is ")
+    editor.tap(" ")
+    expect(text == "is familliar ","keep a name even when a repeated consonant looks accidental")
     editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Expexted" }
     opening("expexted",prefix:"is ")
     editor.tap(" ")

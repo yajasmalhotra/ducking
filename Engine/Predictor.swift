@@ -5757,7 +5757,11 @@ extension Predictor {
     // The caller also checks UIKit, the exact tap history and rejections.
     func highlightedSlip(_ raw:String, preview:String, previous:String) -> Bool {
         let n = raw.utf8.count
-        guard (5...14).contains(n), preview.utf8.count == n,
+        let m = preview.utf8.count
+        // An interior repeat always leaves both ends intact. Skip ordinary
+        // completions before consulting the spelling indexes.
+        guard (5...14).contains(n), n == m ||
+              (abs(n-m) == 1 && raw.utf8.first == preview.utf8.first && raw.utf8.last == preview.utf8.last),
               let detailIndex, (recognized[preview] ?? .max) < 12000,
               !recognizes(raw), !Self.shorthand.contains(raw), !Self.deliberateOnly.contains(raw),
               !Self.fragments.contains(raw), !Self.clippedNegatives.contains(raw),
@@ -5767,14 +5771,35 @@ extension Predictor {
               !supplementalSpelling(raw) else { return false }
         let a = Array(raw.utf8), b = Array(preview.utf8)
         guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
-              !detailIndex.contains(a), let i = a.indices.first(where:{ a[$0] != b[$0] })
+              !detailIndex.contains(a), let i = (0..<min(n,m)).first(where:{ a[$0] != b[$0] })
         else { return false }
-        if a[(i+1)...].elementsEqual(b[(i+1)...]) {
+        if n != m {
+            // Exactly one internal double, with matching text on both
+            // sides. A completion or an emphatic run isn't a missed tap.
+            let (short,long) = n < m ? (a,b) : (b,a)
+            guard i >= 2, short.count-i >= 2, long[i] == long[i-1], long[i] != long[i-2],
+                  short[i...].elementsEqual(long[(i+1)...]) else { return false }
+            if n > m {
+                // Don't collapse stretched vowels or silently choose a
+                // tense or number when another inflection is plausible.
+                guard m >= 7, i >= 3, !"aeiouy".utf8.contains(a[i]), !preview.hasSuffix("ed")
+                else { return false }
+                if let base = recognized[preview], let plural = recognized[preview+"s"],
+                   common.contains(preview+"s"), Int(plural) <= 2 * Int(base) { return false }
+            }
+        } else if a[(i+1)...].elementsEqual(b[(i+1)...]) {
             // A substitution needs grammatical support or an unusual sequence.
-            guard n >= 6, Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2 else { return false }
+            guard Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2 else { return false }
             let left = previous.lowercased()
             let lift = language?.classLift(preview,after:left) ?? 0
-            let strong = pairs[left]?[preview] != nil || lift >= 1
+            let paired = pairs[left]?[preview] != nil
+            // Five-letter words have many plausible neighbors. Require
+            // both a strong preceding context and an unusual sequence.
+            if n == 5 {
+                guard !left.isEmpty, paired || lift >= 1.5, !preview.hasSuffix("ed"),
+                      !preview.hasSuffix("s"), !raw.hasSuffix("s") else { return false }
+            }
+            let strong = paired || lift >= 1
             guard strong || left.isEmpty || lift > 0 else { return false }
             let familiar = spoken[preview] != nil
             if let span = language?.spelling?.unusual(a) {
@@ -5801,7 +5826,14 @@ extension Predictor {
             else { return false }
         }
         for j in 2..<n where a[j] == a[j-1] && a[j] == a[j-2] { return false }
-        return !hasSpellingRival(a,except:preview,budget:1)
+        guard !hasSpellingRival(a,except:preview,budget:1) else { return false }
+        // A second slip could leave the raw spelling one key from the
+        // wrong word. Check the corrected length too for a nearby word
+        // with the same inflection, e.g. a second plausible initial.
+        if n != m || (n == 5 && a[(i+1)...].elementsEqual(b[(i+1)...])) {
+            return !hasSpellingRival(b,except:preview,budget:1,mode:.automatic,commonPeer:true)
+        }
+        return true
     }
 
     private func isolatedSlip(_ raw:[UInt8], at i:Int, toward target:UInt8,
@@ -5927,9 +5959,12 @@ extension Predictor {
 
     // Check even uncommon spellings outside the visible suggestions.
     private func hasSpellingRival(_ a:[UInt8], except preview:String, budget:Int, source:String? = nil,
-                                  mode:EditMode = .any) -> Bool {
+                                  mode:EditMode = .any, commonPeer:Bool = false) -> Bool {
         func rival(_ word:String) -> Bool {
             guard abs(a.count-word.utf8.count) <= budget, word != preview, word != source else { return false }
+            if commonPeer && (word.utf8.count != a.count || (!common.contains(word) && personal[word] == nil)) {
+                return false
+            }
             // Compare in place. Materializing every competing word here
             // can allocate thousands of temporary arrays on Space.
             var text = word

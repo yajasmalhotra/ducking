@@ -863,6 +863,17 @@ final class Typing: ObservableObject {
         if last.isWhitespace || last == "(" { return true }
         return "[\"“".contains(last) && prefix.dropLast().last?.isWhitespace != false
     }
+    // A tapped delimiter and the character already to the right of the
+    // cursor must agree on where a replacement can end. Emoji-capable
+    // text such as digits, #, * and plain symbols can be part of a token.
+    static func endsWord(_ key:Character) -> Bool {
+        if key.isWhitespace || ".,!?:;)]\"”…—".contains(key) { return true }
+        let scalars = key.unicodeScalars
+        guard let first = scalars.first, !first.isASCII, first.properties.isEmoji,
+              !first.properties.isEmojiModifier else { return false }
+        let variant = scalars.dropFirst().first
+        return variant != "\u{FE0E}" && (first.properties.isEmojiPresentation || variant == "\u{FE0F}")
+    }
     private func tokens(_ text: String) -> (String,String) {
         let suffix = text.reversed().prefix { $0.isLetter || $0 == "'" }
         let previous = text.reversed().dropFirst(suffix.count)
@@ -1319,7 +1330,7 @@ final class Typing: ObservableObject {
             if [" ",".",",","!","?",";",":"].contains(key), !digitSuffix.isEmpty, typed.isEmpty, !recent.isEmpty {
                 history = recent+[digitSuffix]
             }
-            if [" ",".",",","!","?",";",":","\n",")","]","\"","”"].contains(key),
+            if key.count == 1, let delimiter = key.first, Self.endsWord(delimiter),
                predictions, !skipCorrection, !typed.isEmpty, let model,
                aligned, let before = snapshot, canReplace() {
                 let (previous,partial) = tokens(before)

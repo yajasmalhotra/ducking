@@ -1,5 +1,31 @@
 # Ducking keyboard benchmarks
 
+## Build 159 · Repeated letters and five-letter words
+
+Compared with [build 158](https://github.com/yajasmalhotra/ducking/commit/8e906bb) using the [iOS editor replay](Human/README.md#repeated-letters-and-five-letter-words). These Typing37k counts weight each observation by frequency. The last column counts wrong replacements of mistyped words in each build.
+
+| Input | Typos | Correct before | Correct after | Wrong in either build |
+|---|---:|---:|---:|---:|
+| Five letters after a word | 3,346 | 1,030 | 1,038 | 67 |
+| Six to fourteen letters after a word | 12,899 | 3,200 | 3,227 | 69 |
+| Sentence openings | 4,352 | 815 | 820 | 43 |
+
+All 40 gains came from previously highlighted spellings left literal on Space. There were no lost fixes, and all 544,933 valid occurrences stayed unchanged. The three samples still have 5,987 correctly highlighted typos that stay literal. The samples informed tuning, so real typing can differ.
+
+| Generated sentence openings | Inputs | Correct before | Correct after |
+|---|---:|---:|---:|
+| Extra internal repeat | 13,602 | 2,500 | 4,195 |
+| Missing second letter | 716 | 76 | 162 |
+| Extra repeat and adjacent key | 13,602 | 550 | 550 |
+| Five letters, one adjacent key | 13,038 | 545 | 545 |
+| Five letters, two adjacent keys | 13,038 | 57 | 57 |
+
+All 1,781 changed outputs matched the intended spelling and the old highlight. Both builds made 296 incorrect replacements in this deliberately difficult generated set. The new five-letter substitution rule requires a preceding word, so it remains inactive at sentence openings. A separate stress test with 9,066 two-key errors after arbitrary common words produced identical output in both builds. Those contexts test ambiguity and do not model natural phrases.
+
+An earlier trial recovered 43 recorded typos but changed two simulated compound errors to the wrong words. Checking for nearby alternatives to the proposed spelling kept those inputs literal. The replay checks immediate Delete and a second Space after each edit. The host test also checks undoing a correction made when tapping an emoji.
+
+On 2,449 contextual inputs, the median Space processing time was 0.079 ms before and 0.078 ms after. The 95th percentile was 0.208 ms before and 0.226 ms after. These are medians of three optimized simulator runs per build with other build activity on the Mac. The difference is smaller than the variation between runs. This measures editor work inside the Space tap and excludes UI rendering, haptics and host IPC.
+
 ## Build 158 · Verification text from Mail and Messages
 
 The [format replay](Verification.swift) checks six synthetic English code messages with a warning and an expiry. It varies the wording, order and line breaks. The negative cases append a second number, an OTP line, a link or a domain-bound SMS suffix to each message.

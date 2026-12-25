@@ -2289,6 +2289,31 @@ final class KeyboardUITests: XCTestCase {
         }
     }
 
+    func testHighlightedRepeats() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("to checj ")
+        expectText(field,"to check ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"to checj",ignoreCase:true)
+        enter(" ")
+        expectText(field,"to checj ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("the corect ")
+        expectText(field,"the correct ",ignoreCase:true)
+        app.buttons["Clear"].tap()
+        enter("is familliar")
+        expectText(field,"is familliar",ignoreCase:true)
+        tap(83,852)  // Emoji
+        tap(23,684)  // First emoji in the picker
+        expectText(field,"is familiar😂",ignoreCase:true)
+        tap(83,852)  // Delete in the emoji panel
+        expectText(field,"is familliar",ignoreCase:true)
+        tap(23,684)
+        expectText(field,"is familliar😂",ignoreCase:true)
+        tap(30,852)  // ABC
+    }
+
     func testHighlightedContext() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

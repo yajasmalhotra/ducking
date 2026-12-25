@@ -32,6 +32,8 @@ Try **tehcnolpgy** at the start of a sentence. With automatic Shift on, look for
 
 Try **new tehcnolpgy**. Ducking can fix a reversed pair and a nearby key in the same word. Check the middle suggestion before pressing Space, then press Delete to get your original spelling back. When two words fit, Ducking can leave the choice to you.
 
+Try **the corect** or **is familliar**. When the highlighted spelling agrees with the dictionaries and the other letters match, Ducking can restore a missing double or remove an accidental repeat. The previous word also helps with short typos like **to checj**. Tapping an emoji in the picker, an ellipsis or an em dash can finish a word just like Space. Press Delete once to undo the correction and remove the delimiter.
+
 Type **depends in**. You can tap **on** to change it to **depends on**, keep typing **into**, or press Space to keep **in**. Picking the same repair twice after the same word can move it to the middle with typing habits on. Delete immediately after a pick to restore your spelling and dismiss the suggestion for that phrase.
 
 Try typing **if theu** and **on theu**. The same taps can produce **if they** or **on the** when you press Space. Ducking weighs your tap positions against the preceding word. Press Delete to restore what you typed and Space to keep it.
