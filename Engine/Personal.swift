@@ -279,6 +279,41 @@ struct Preferences: Codable {
     }
 }
 
+// The keyboard is hosted in a different window from the welcome screen.
+// On Duo the side status bar constrains the prompt but not the letter grid.
+struct CalibrationPlacement: Equatable {
+    let width:Double
+    let leading:Double
+    let trailing:Double
+    let bottom:Double
+    let footer:Double
+    let inlineGlobe:Bool
+
+    init(safeWidth:Double,safeHeight:Double,top:Double,leading:Double,trailing:Double,bottom:Double,
+         compact:Bool,hasDivision:Bool) {
+        let sideBar = top == 0 && bottom > 0 && min(leading,trailing) == 0 && max(leading,trailing) > 0
+        inlineGlobe = sideBar || hasDivision
+        if inlineGlobe {
+            // Measured extension margins in iOS 27.3. The wide layouts
+            // have room on both ends, including when the hinge is open.
+            let span = safeWidth + leading + trailing
+            let wide = span > safeHeight + top + bottom
+            let margin = wide ? 75.0 : 7.0
+            width = max(0,span - 2*margin)
+            self.leading = margin - leading
+            self.trailing = margin - trailing
+            self.bottom = (wide ? 16 : hasDivision ? 70 : 32) - bottom
+            footer = 0
+        } else {
+            width = safeWidth
+            self.leading = 0
+            self.trailing = 0
+            self.bottom = 0
+            footer = !compact && bottom > 0 ? max(0,75-bottom) : 0
+        }
+    }
+}
+
 struct Calibration {
     // All letters on the same staggered grid as the extension.
     static let prompts = ["quick","brown","fox","jumps","over","the","lazy","dog"]

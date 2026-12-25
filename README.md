@@ -56,6 +56,8 @@ For a two-letter swipe, Ducking checks how far your thumb drifted along the stro
 
 Tap the highlighted letters at your normal pace. The current word stays in the center and the next word moves into place automatically. At larger text sizes and in landscape, only the current word appears. The 32 taps cover all 26 letters and save a touch profile on your device. If you miss a key, the prompt repeats and your progress stays put. The exercise uses the keyboard’s row spacing and adjusts the prompt when you turn your phone or use larger text. You can skip the exercise and calibrate later under **Personalize keyboard**. Existing calibrations are preserved.
 
+On iPhone Duo, the exercise follows the keyboard as you fold, unfold or rotate the device. You keep your place. The first tap after a layout change starts a new movement sample.
+
 Before you finish, tap **Delete** to undo the last accepted letter and its effect on your touch profile. You can go back across words. Holding Delete undoes just one letter. Misses leave the profile unchanged.
 
 If you switch away during the welcome exercise, Ducking keeps your place and the partial touch profile in its protected local cache. This temporary copy is separate from the keyboard’s active settings. Ducking resumes at the next letter when you reopen it within 24 hours, provided iOS has kept the cache. Undo history stays in memory. After a relaunch, you can undo new taps or use the restart arrow to start over. Restarting, finishing or skipping removes the partial copy. Recalibration in Personalize remains opt-in and requires **Apply calibration**.
@@ -286,6 +288,8 @@ For isolated learning tests, shut down the configured simulator and use `xcrun s
 For bottom-row comparisons, run `testAppleAddressReference` on a 440 × 956 pt simulator with Apple’s English keyboard selected. On a matching simulator with Ducking selected, run `testDomainKeys` and `testDomainRelease`. The tests use the same email, URL and web search fields in KeyboardHost. Compare the screenshot attachments for each layout. The Apple reference uses iOS 27.3. The regional ending depends on the simulator locale.
 
 On a disposable configured 440 × 956 pt simulator, run `testInterruptedCalibration` and `testInterruptedSettings` to verify recovery after terminating the app mid-word and while Settings is open. Run `testCompactCalibration` and `testCompactCalibrationLargeText` on a 375 × 667 pt simulator to check retries, Delete, rotation and the handoff to Practice. The large text test sets the largest Dynamic Type size inside Welcome only.
+
+On a disposable iPhone Duo simulator with Ducking enabled, run `testDuoCalibration` with Xcode 27.3. It measures the live keyboard in Practice, then replays the same taps during calibration on the cover display, the inner display and the cover again. The frame checks use a one-point tolerance. The Swift suite also checks the two rotated layouts against the iOS 27.3 simulator measurements.
 
 Run `testShortContext` once per fresh simulator copy. It undoes the correction from “if theu” to “if they”. Rerunning it on the same copy can preserve the rejected spelling, as intended. The Swift suite checks both the initial correction and the learned rejection.
 

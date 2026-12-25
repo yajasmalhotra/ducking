@@ -2294,6 +2294,63 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    #if compiler(>=6.4)
+    // Run with Ducking enabled on a disposable iPhone Duo. Measure the
+    // installed extension first, then replay its taps in the welcome view.
+    @MainActor func testDuoCalibration() throws {
+        guard #available(iOS 27.1,*), let hinge = XCUIDevice.shared.hinge else {
+            throw XCTSkip("Requires the iPhone Duo simulator")
+        }
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        let original = hinge.angle
+        defer { hinge.angle = original }
+        hinge.angle = 0
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        app.buttons["ducking.skipCalibration"].tap()
+        app.buttons["ducking.openPractice"].tap()
+        let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        for _ in 0..<3 {
+            if ready.waitForExistence(timeout:4) { break }
+            let intro = app.buttons["Continue"].firstMatch
+            if intro.exists { intro.tap() }
+            let globe = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",["Next keyboard","Next Keyboard"])).firstMatch
+            if globe.exists { globe.tap() }
+        }
+        guard ready.waitForExistence(timeout:5) else { return XCTFail("Select Ducking in Practice") }
+        var positions = [(CGRect,CGRect)]()
+        let states:[(CGFloat,String,String)] = [(0,"Q","Cover"),(.pi,"U","Inside"),(0,"I","ClosedAgain")]
+        for (angle,key,name) in states {
+            hinge.angle = angle
+            Thread.sleep(forTimeInterval:1.5)
+            guard ready.waitForExistence(timeout:6) else { return XCTFail("Lost Practice during fold") }
+            captureScreen(name+"Keyboard")
+            positions.append((app.buttons[key].firstMatch.frame,app.buttons["Delete"].firstMatch.frame))
+        }
+        XCTAssertGreaterThan(positions[1].1.midX,positions[0].1.midX+100)
+        app.launch()
+        let prompt = app.staticTexts["ducking.tapPrompt"]
+        let undo = app.buttons["ducking.undoCalibration"]
+        for (i,state) in states.enumerated() {
+            let (angle,key,name) = state
+            hinge.angle = angle
+            Thread.sleep(forTimeInterval:1.5)
+            XCTAssertEqual(prompt.label,"Tap "+key)
+            captureScreen(name+"Calibration")
+            let (letter,delete) = positions[i]
+            XCTAssertEqual(undo.frame.midX,delete.midX,accuracy:1)
+            XCTAssertEqual(undo.frame.midY,delete.midY,accuracy:1)
+            // The Duo reports the application's portrait coordinate space
+            // even when its child elements are on the wide inner display.
+            let origin = undo.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
+            origin.withOffset(CGVector(dx:letter.midX-delete.midX,dy:letter.midY-delete.midY)).tap()
+            XCTAssertTrue(app.staticTexts["ducking.progress"].label.hasPrefix("\(i+1) of 32"))
+        }
+        undo.tap()
+        XCTAssertEqual(prompt.label,"Tap I")
+    }
+    #endif
+
     // Exercise real touch locations, independent of any accessibility labels
     // or debug state. The compact phone has no globe/microphone footer.
     @MainActor func testCompactCalibration() throws {

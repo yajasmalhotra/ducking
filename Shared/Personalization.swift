@@ -710,13 +710,24 @@ struct CalibrationExercise: View {
         .frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 
+    private func placement(in bounds:GeometryProxy) -> CalibrationPlacement {
+        let safe = bounds.safeAreaInsets
+        var divided = false
+        #if os(iOS) && compiler(>=6.4)
+        if #available(iOS 27.1,*) {
+            // A fully open inner screen still hosts the wider keyboard.
+            divided = !bounds.reservedRegions(kind:.division,options:.includeInactive).isEmpty
+        }
+        #endif
+        return CalibrationPlacement(safeWidth:bounds.size.width,safeHeight:bounds.size.height,
+                                    top:safe.top,leading:safe.leading,trailing:safe.trailing,bottom:safe.bottom,
+                                    compact:landscape,hasDivision:divided)
+    }
+
     var body:some View {
         GeometryReader { bounds in
-            let height = SuggestionBar.keyboardHeight(compact:landscape,width:bounds.size.width)
-            // iOS reserves space below the extension for its globe and microphone.
-            // Home-button phones have no such row. The app already respects safe areas.
-            let bottom = bounds.safeAreaInsets.bottom
-            let footer = !landscape && bottom > 0 ? max(0,75-bottom) : 0
+            let layout = placement(in:bounds)
+            let height = SuggestionBar.keyboardHeight(compact:landscape,width:layout.width)
             VStack(spacing:0) {
                 if landscape {
                     HStack(spacing:restart == nil ? 24 : 12) {
@@ -728,14 +739,18 @@ struct CalibrationExercise: View {
                 } else {
                     portrait(compact:bounds.size.height < 720 || typeSize.isAccessibilitySize)
                 }
-                Board(typing:keyboard,target:session.target,calibrationTap:{ point,time in
+                Board(typing:keyboard,switcher:layout.inlineGlobe ? AnyView(Image(systemName:"globe").font(.system(size:21))) : nil,
+                      target:session.target,calibrationTap:{ point,time in
                     let before = session.count
                     session.accept(point,now:time)
                     retry = before == session.count
                     if session.finished { complete() }
-                },calibrationUndo:session.canUndo ? undo : nil,calibrationFooter:footer)
-                .frame(height:height+footer)
+                },calibrationUndo:session.canUndo ? undo : nil,calibrationFooter:layout.footer)
+                .frame(width:layout.width,height:height+layout.footer)
+                .padding(.leading,layout.leading).padding(.trailing,layout.trailing)
+                .padding(.bottom,layout.bottom)
             }
+            .onChange(of:layout) { session.breakSequence() }
         }
         .onChange(of:landscape) { session.breakSequence() }
         .onAppear {

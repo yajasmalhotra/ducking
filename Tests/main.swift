@@ -4831,6 +4831,32 @@ expect(text == "ZyxQuack ","swipe custom word")
 settings.words.removeAll()
 typing.apply(settings)
 expect(typeLine("wrold ") == "world ","removing restores normal correction")
+do {
+    // From the first and last letter frames in the iOS 27.3 extension.
+    // Check both axes including the region outside the app's safe area.
+    func checkGrid(_ width:Double,_ height:Double,_ top:Double,_ side:Double,
+                   compact:Bool,division:Bool,x:Double,y:Double) {
+        let layout = CalibrationPlacement(safeWidth:width-side,safeHeight:height-top-34,
+                                          top:top,leading:0,trailing:side,bottom:34,
+                                          compact:compact,hasDivision:division)
+        let board = SuggestionBar.keyboardHeight(compact:compact,width:layout.width)
+        let row = height-34-layout.bottom-layout.footer-board+(compact ? 44 : 48)
+        expect(layout.leading+TapGrid.outerInset == x && row == y,"first key matches live Duo frame")
+        expect(layout.width + layout.leading + layout.trailing == width-side &&
+               layout.leading == layout.trailing + side,"center Duo keys independently of status rail")
+        expect(layout.inlineGlobe && layout.footer == 0,"Duo has a globe in its bottom row")
+    }
+    checkGrid(466,678,0,84,compact:false,division:false,x:10.5,y:422)
+    checkGrid(951,669,0,84,compact:false,division:true,x:78.5,y:429)
+    checkGrid(669,951,82,0,compact:false,division:true,x:10.5,y:657)
+    checkGrid(678,466,0,84,compact:true,division:false,x:78.5,y:284)
+    for (width,bottom,side,compact) in [(375.0,0.0,0.0,false),(402,34,0,false),(440,34,0,false),(750,21,62,true)] {
+        let layout = CalibrationPlacement(safeWidth:width,safeHeight:622,top:0,leading:side,trailing:side,
+                                          bottom:bottom,compact:compact,hasDivision:false)
+        expect(!layout.inlineGlobe && layout.width == width && layout.footer == (bottom == 34 ? 41 : 0),
+               "preserve standard phone and home-button keyboard dimensions")
+    }
+}
 var calibration = Calibration()
 calibration.accept(Point(9.5,2.5),now:0)
 expect(calibration.count == 0 && calibration.retries == 1,"reject stray calibration tap")
