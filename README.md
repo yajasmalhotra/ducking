@@ -6,6 +6,10 @@ Try typing **good morning** several times. The next time you type **good mor**, 
 
 On iPhone, Space can apply a suggested spelling such as **tomorrow** after typing **tommorow**. It can also fix a neighboring tap like **expecred** → **expected** on the first try. For these repairs Ducking checks that iOS accepts the suggestion and rejects the input. If another spelling could explain the taps, Ducking can leave the choice to you. Tap the quoted original to keep it, or press Delete immediately to undo the correction. Ducking remembers that choice.
 
+The action key follows the text field. Look for a magnifying glass to search, an up arrow to send, a chevron to advance, or a checkmark to finish. Email fields offer domain endings after **@**. In a URL field, try **https://** and the **.com** key. Web search adds a period next to Space. The host app decides what submitting does.
+
+With predictions enabled, type a simple calculation like **12.50 * 4 =** on its own line. Tap **50** to insert the answer. Ducking only offers short, exact results for two nonnegative numbers. Domain and calculation suggestions work locally and require a tap. They stay out of credential fields.
+
 The extension uses UIKit’s keyboard-style input view for its backdrop, translucent keycaps and SF Symbols. The Mac preview and dark calibration screen use SwiftUI Liquid Glass. Light calibration uses a gray backdrop for contrast. Host apps and the OS control the final backdrop. The Mac preview uses the shared SwiftUI keyboard with its own editable sample.
 
 Type **PatchPilot** and tap the quoted spelling. You can now swipe it in the same draft or type **pat** to see a completion. For an uncertain gesture the name can appear alongside the ordinary word. Choosing it teaches Ducking your motion. This requires both learning switches in **Personalize keyboard → Swipe predictions**.

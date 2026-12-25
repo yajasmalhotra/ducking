@@ -193,6 +193,10 @@ for key, observations in queries.items():
                 else:
                     c["typos"] += count
                     c["fixed"] += count * (answer in gold)
+                    if args.audit_highlights and original == typed and highlights[0][key][0] in gold:
+                        c["baseline missed"] += count
+                        c["misses recovered"] += count * (answer in gold)
+                        c["misses changed incorrectly"] += count * (answer not in gold and answer != typed)
                     if highlights[i]:
                         shown, center = highlights[i][key]
                         c["right center"] += count * (center in gold)

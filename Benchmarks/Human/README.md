@@ -2461,6 +2461,54 @@ python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/mobile.74" "$d/mob
 python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/start.74" "$d/start.104" "$d/start.105"
 ```
 
+## Contextual highlights on Space
+
+Follow [iOS spelling agreement](#ios-spelling-agreement) with reference a52c7b0 and tags 105 and 106. Use the same `Space.swift` driver with both builds. For both runs record the highlight, the middle choice, the actual edit, and the Delete and repeat Space check. The audit now counts recoveries in the original missed set even if suggestion ranking changes later.
+
+```sh
+for tag in 105 106; do
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/contextual" --record-highlight > "$d/contextual.$tag"
+    xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/start" --sentence --record-highlight > "$d/start.$tag"
+done
+python3 Benchmarks/Human/mobile.py --contextual --audit-highlights "$mobile" "$d/contextual.105" "$d/contextual.106"
+python3 Benchmarks/Human/mobile.py --openings --audit-highlights "$mobile" "$d/start.105" "$d/start.106"
+```
+
+Reuse the nine [adaptive duplicate](#adaptive-duplicate-contacts) contact sets, including the clean and mixed controls. These additional fixtures generate independent neighboring substitutions and compound errors. Seed 106563 was used for development. The second seed reuses the sentence source and draws new contacts.
+
+```sh
+for seed in 106563 106997; do
+    for mode in single-slip edge-slip compound-motion; do
+        f="$d/$mode.$seed"
+        python3 Benchmarks/Human/motor.py "$d/english.txt" --seed "$seed" "--$mode" > "$f"
+        for tag in 105 106; do
+            xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$f" --record-taps > "$f.$tag"
+        done
+        python3 Benchmarks/Human/openings.py --contextual "$f.105" "$f.106"
+    done
+done
+```
+
+Use the [extra tap](#extra-taps-on-space) files `speller` and `dictExtra` with the following screen. Unlike the neighbor-only control, this covers deletions, insertions, substitutions and swaps including both endpoints. The second run deliberately adds a common preceding word to exercise grammatical evidence.
+
+```sh
+python3 Benchmarks/Human/spelling_controls.py --all-edits --dictionary /usr/share/dict/words > "$d/oneEdit"
+cat "$d/speller" "$d/dictExtra" | sort -u > "$d/otherWords"
+for f in oneEdit otherWords; do
+    awk -F '\t' 'BEGIN {OFS=FS} {$4="the"; print}' "$d/$f" > "$d/$f.the"
+    for set in "$f" "$f.the"; do
+        for tag in 105 106; do
+            xcrun simctl spawn "$id" "$d/ios$tag" "$PWD/Engine/model.tsv" "$d/$set" --record-highlight > "$d/$set.$tag"
+        done
+        python3 Benchmarks/Human/openings.py --contextual --highlight "$d/$set.105" "$d/$set.106"
+    done
+done
+```
+
+Repeat the centered timing run from [tap scoring and calibration](#tap-scoring-and-calibration) without calibration on 3,722 inputs. Use the build order 105, 106, 106, 105, 106, 105, 105, 106. Compare outputs with the same rows in the complete replay.
+
+For installed tests launch KeyboardHost with `--field=search`, `--field=email`, `--field=url` or `--field=web` on the same simulator size as the typing fixture. Omit the flag for ordinary typing. Run `testActionKeys`, `testAddressActions`, `testWebActions`, `testHighlightedContext`, `testSingleKeySubstitutions` and `testTypedRepairs`. Use a fresh test keyboard for rejection tests.
+
 ## Fresh-process prediction startup
 
 Compare the editor with debfa27 on a booted local simulator. Set `id` to its identifier and `d` to an absolute scratch directory. Use the same Swift driver, SDK, resources and device for both builds. The driver supplies an empty document and default settings. No personal preferences or user text are read.

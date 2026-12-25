@@ -1,5 +1,49 @@
 # Ducking keyboard benchmarks
 
+## Build 106 · Applying highlighted corrections in context
+
+The [paired iOS simulator replay](Human/README.md#contextual-highlights-on-space) compares the editor with a52c7b0, using the same UIKit English spell checker and the same centered taps. The comparison tracked the specific items where Build 105 showed the intended spelling and preserved the typo. The denominator includes completions, possible names, ambiguous contractions and other suggestions that should sometimes remain optional.
+
+| [Typing37k-clean](https://huggingface.co/datasets/MostLime/typing37k-clean) weighted observations | Build 105 | Build 106 |
+|---|---:|---:|
+| Automatic repairs after a preceding word, out of 12,899 typos | 2,966 | 3,194 |
+| Automatic repairs at sentence start, out of 4,352 typos | 790 | 814 |
+| All automatic repairs, out of 17,251 typos | 3,756 | 4,008 |
+| Correct highlights left unapplied | 5,412 | 5,160 |
+| Typos changed to another wrong word | 112 | 112 |
+| Correct inputs changed incorrectly, out of 399,712 | 0 | 0 |
+
+All 252 additional fixes came from the original missed set (4.66%). They covered 220 distinct input and context pairs. Of these 252 weighted occurrences, 201 were on the test split. The suggestions stayed the same and every previous fix was retained. All new fixes were neighboring substitutions. The editor also checked that Delete restores the original spelling and that a second Space keeps it. These are repeated public observations, not an estimate of individual typing accuracy.
+
+A new fallback considers an adjacent key or transposition in a verified 6–14 letter tap sequence. A preceding word must support the candidate through a known pair or positive grammatical evidence. At sentence start a familiar target and unusual spelling pattern are required. The editor still checks the system dictionary, user vocabulary, rejections and competing one-edit spellings. It defers when a similarly common plural could explain the input. No new vocabulary, example-specific replacements or network requests were added to autocorrect.
+
+### Where broader rules failed
+
+An early version recovered 1,386 of the missed cases but changed 20 typos into another wrong word and also changed uncommon dictionary words. A narrower version recovered 419 with no new errors on the mobile subset, yet introduced 126 wrong edits on simulated compound inputs that included extra contacts. A 300-fix version avoided those mistakes but added four errors on the second compound sample. Both motion seeds informed the final decision. The final version leaves extra or missing taps to the existing rules and requires supporting context even for very unusual spellings.
+
+| Simulated typing with touch noise | Rows | Correct before | Correct after | Wrong replacements before and after |
+|---|---:|---:|---:|---:|
+| Neighbor inside the word | 8,000 | 3,555 | 3,866 | 14 |
+| Neighbor at a word edge | 8,000 | 2,685 | 2,842 | 33 |
+| Two simultaneous errors | 31,850 | 6,028 | 6,028 | 623 |
+| Paired clean controls | 47,850 | 47,845 | 47,845 | 5 |
+
+Both builds changed “shands” four times and split “andaman” once on the clean controls. The zero false changes in the centered mobile test therefore cannot be generalized to all typing. No previous correct result was lost. The 72,260 earlier extra, mixed and boundary tap trials also matched. All 14,201 spelling controls and their repetitions after “the” were unchanged. These included 7,547 dictionary neighbors, 6,437 extra-contact controls and 217 earlier spelling controls. The groups can contain overlapping words.
+
+| Simulator editor time in ms, median / p95 / p99 | Build 105 | Build 106 |
+|---|---:|---:|
+| Letters | 0.062 / 0.121 / 0.173 | 0.063 / 0.123 / 0.175 |
+| Final tap | 0.061 / 0.102 / 0.121 | 0.063 / 0.103 / 0.124 |
+| Space | 0.130 / 0.205 / 0.266 | 0.135 / 0.219 / 0.313 |
+
+These are medians over four alternating runs per build on 3,722 centered inputs. Measured Space processing increased by 0.005 ms at the median and 0.046 ms at p99 using the unrounded times. The simulator editor benchmark excludes the host, touch delivery and drawing. It does not measure latency on a physical phone.
+
+### Action keys and suggestions
+
+Compared the host's Search, Send, Go, Join, Next and Done screens against the system keyboard on iOS 27.3. Search uses a magnifying glass, Send uses an up arrow, Go and Join use a right arrow, Next uses a neutral chevron and Done uses a checkmark. The host still receives the same submit event. Email and URL suggestions append missing characters on selection. Credential and number fields suppress these offers. Calculation suggestions require an explicit equals sign and a tap to insert.
+
+The Swift suite, both Release builds and iPhone code signature checks passed. All six installed keyboard tests passed on a clean simulator, including Space, Delete, repeated Space, Search submission, email completion and URL shortcuts. Repeating a first-correction test on an editor that had already rejected that spelling kept the original as intended. The UI fixture now allows up to five seconds for the host accessibility value to update.
+
 ## Build 105 · Tap scoring and calibration
 
 [Paired replays](Human/README.md#tap-scoring-and-calibration) against 2e0c352. The editor checks which letters are present before loading a possible spelling. It preserves prefix completions and vocabulary order. To score taps it reuses three rows of alignment costs and only looks up a learned key center when it could affect the result. Calibration can move a center by at most 0.24 key units and the distance penalty stops at 2. Tests compared the scores directly with the full alignment matrix for both fresh and shifted profiles, with and without contact coordinates.

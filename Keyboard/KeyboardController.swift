@@ -141,6 +141,7 @@ final class KeyboardController: UIInputViewController {
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return nil }
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""
         }
+        typing.hostHasText = { [weak self] in self?.textDocumentProxy.hasText ?? false }
         typing.afterCursor = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false,
                   let suffix = proxy.documentContextAfterInput else { return "" }
@@ -256,7 +257,9 @@ final class KeyboardController: UIInputViewController {
         case .decimalPad: field = .decimal
         case _ where sensitive: field = .credential
         case .emailAddress: field = .email
+        case _ where kind == .emailAddress: field = .email
         case .URL: field = .url
+        case _ where kind == .URL: field = .url
         default: field = .normal
         }
         // During cold launch UIKit can send textDidChange before attaching
@@ -270,18 +273,28 @@ final class KeyboardController: UIInputViewController {
             if typing.symbols { typing.symbols = false }
             if typing.field != field { typing.field = field }
         }
-        let label: String
-        switch proxy.returnKeyType {
-        case .go: label = "go"
-        case .search, .google, .yahoo: label = "search"
-        case .next: label = "next"
-        case .send: label = "send"
-        case .done: label = "done"
-        case .join: label = "join"
-        case .continue: label = "continue"
-        default: label = "return"
+        let layout:InputLayout
+        switch proxy.keyboardType {
+        case .webSearch: layout = .webSearch
+        case .twitter: layout = .social
+        default: layout = .standard
         }
-        if typing.returnLabel != label { typing.returnLabel = label }
+        if typing.inputLayout != layout { typing.inputLayout = layout }
+        let action:ReturnAction
+        switch proxy.returnKeyType {
+        case .go: action = .go
+        case .search, .google, .yahoo: action = .search
+        case .next: action = .next
+        case .send: action = .send
+        case .done: action = .done
+        case .join: action = .join
+        case .continue: action = .continue
+        case .route: action = .route
+        case .emergencyCall: action = .emergency
+        default: action = .return
+        }
+        if typing.returnAction != action { typing.returnAction = action }
+        typing.requiresText = proxy.enablesReturnKeyAutomatically == true
         let literal = field.literal
         typing.capitalize = !literal && proxy.autocapitalizationType != UITextAutocapitalizationType.none
         typing.predictions = current != nil && !literal && proxy.autocorrectionType != .no

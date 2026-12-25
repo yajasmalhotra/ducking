@@ -757,8 +757,22 @@ struct Board: View {
                 if let action {
                     shortcutButton(action)
                 }
+                let actions = typing.inlineActions
                 let words = typing.displayedOptions
-                if words.isEmpty { Color.clear }
+                if !actions.isEmpty {
+                    HStack(spacing:0) {
+                        ForEach(Array(actions.enumerated()),id:\.offset) { i,item in
+                            if i > 0 { Divider().frame(height:24) }
+                            Button { typing.perform(item) } label: {
+                                Text(verbatim:item.label).font(.system(size:17))
+                                    .lineLimit(1).minimumScaleFactor(0.72)
+                                    .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(SuggestionPress())
+                            .accessibilityHint("Insert "+item.suffix)
+                        }
+                    }
+                } else if words.isEmpty { Color.clear }
                 else {
                     ViewThatFits(in:.horizontal) {
                         SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
@@ -966,18 +980,32 @@ struct Board: View {
                     }.frame(width:1.25*w).accessibilityLabel("Emoji")
                 }
             }
-            spaceKey
-            if typing.field == .url || typing.field == .email {
-                let shortcut = typing.field == .email ? "@" : "/"
-                Button { typing.tap(shortcut) } label: { tile(shortcut) }.frame(width:w)
-                Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
+            if typing.field == .url {
+                Button { typing.tap(".") } label: { tile(".") }
+                Button { typing.tap("/") } label: { tile("/") }
+                Button { typing.insertVerbatim(".com") } label: { tile(".com") }
+            } else {
+                spaceKey
+                if typing.field == .email {
+                    Button { typing.tap("@") } label: { tile("@") }.frame(width:w)
+                    Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
+                } else if typing.field == .normal && typing.inputLayout == .webSearch {
+                    Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
+                } else if typing.field == .normal && typing.inputLayout == .social {
+                    Button { typing.tap("@") } label: { tile("@") }.frame(width:w)
+                    Button { typing.tap("#") } label: { tile("#") }.frame(width:w)
+                }
             }
+            let action = typing.returnAction
+            let prominent = action.prominent && !typing.returnDisabled
             Button { typing.tap("\n") } label: {
-                let plain = typing.returnLabel == "return"
-                tile(typing.returnLabel,icon:plain,fill:plain ? control : accent)
-                    .foregroundStyle(plain ? ink : colors.actionText).accessibilityLabel(typing.returnLabel)
+                tile(action.symbol,icon:true,fill:prominent ? (action == .emergency ? Color.red : accent) : control)
+                    .foregroundStyle(prominent ? (action == .emergency ? Color.white : colors.actionText) : ink)
                     .padding(.trailing,outerInset).contentShape(Rectangle())
-            }.frame(width:w*2.5+outerInset)
+            }
+            .frame(width:w*2.5+outerInset)
+            .accessibilityLabel(action.label)
+            .disabled(typing.returnDisabled)
         }.frame(height:h).disabled(calibrating)
     }
     private func numbers(_ h:CGFloat) -> some View {
@@ -1015,7 +1043,12 @@ struct Board: View {
                     HStack {
                         if typing.field == .decimal, let switcher { switcher.frame(width:44) }
                         Spacer()
-                        Button(typing.returnLabel) { typing.tap("\n") }.padding(.horizontal)
+                        Button { typing.tap("\n") } label: {
+                            Image(systemName:typing.returnAction.symbol).font(.system(size:21))
+                                .frame(width:60,height:44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(typing.returnAction.label)
+                        .disabled(typing.returnDisabled)
                     }.frame(height:reserve)
                     numbers(h)
                 } else if toolsOpen && !calibrating && typing.field != .credential {

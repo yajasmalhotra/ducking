@@ -7,6 +7,7 @@ group = parser.add_mutually_exclusive_group(required=True)
 group.add_argument("--dictionary", type=Path, help="One word per line, including capitalized entries")
 group.add_argument("--inputs", type=Path, nargs="+", help="Space.swift replay files")
 pattern = parser.add_mutually_exclusive_group()
+pattern.add_argument("--all-edits", action="store_true", help="All one-edit neighbors of frequent words")
 pattern.add_argument("--extra", action="store_true", help="Screen words with one extra contact")
 pattern.add_argument("--omit", action="store_true", help="Screen internal missing contacts")
 pattern.add_argument("--neighbors", action="store_true", help="Screen internal adjacent-key substitutions")
@@ -29,7 +30,22 @@ def variants(word):
                 yield shorter[:j] + shorter[j] + shorter[j:]
 
 
-if args.extra:
+if args.all_edits:
+    # Match substitutions, adjacent swaps and single extra or missing
+    # letters, including endpoints. Keep uncommon spellings for evaluation.
+    targets = set(ranks[:12000])
+    ranked = set(ranks)
+    def matches(word):
+        if not (6 <= len(word) <= 14 and word.isascii() and word.isalpha()) or word in ranked:
+            return False
+        for i in range(len(word)+1):
+            a, b = word[:i], word[i:]
+            if a+b[1:] in targets or a+b[1::-1]+b[2:] in targets:
+                return True
+            if any(a+c+b in targets or a+c+b[1:] in targets for c in "abcdefghijklmnopqrstuvwxyz"):
+                return True
+        return False
+elif args.extra:
     # Scan source words rather than materializing millions of possible insertions.
     targets = set(ranks[:12000])
     def matches(word):
@@ -54,7 +70,7 @@ else:
     eligible = {raw for word in ranks[:4096] if word.isascii() and word.isalpha() and 7 <= len(word) <= 14
                 for raw in variants(word) if len(raw) >= 7 and raw != word}
     eligible.difference_update(ranks[:12000])
-if not args.extra:
+if not (args.extra or args.all_edits):
     matches = eligible.__contains__
 if args.dictionary:
     for word in sorted(filter(matches, set(args.dictionary.read_text().lower().split()))):

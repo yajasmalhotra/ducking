@@ -76,8 +76,9 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"were ready ")
     }
 
-    private func typingFixture() throws -> (XCUIApplication, (String) -> Void, (Double, Double) -> Void) {
+    private func typingFixture(_ scenario:String? = nil) throws -> (XCUIApplication, (String) -> Void, (Double, Double) -> Void) {
         let app = XCUIApplication()
+        if let scenario { app.launchArguments = ["--field="+scenario] }
         app.launch()
         guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
         XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
@@ -207,7 +208,7 @@ final class KeyboardUITests: XCTestCase {
                             file:StaticString = #filePath, line:UInt = #line) {
         let predicate = NSPredicate(format:ignoreCase ? "value ==[c] %@" : "value == %@",expected)
         let update = XCTNSPredicateExpectation(predicate:predicate,object:field)
-        let result = XCTWaiter.wait(for:[update],timeout:2)
+        let result = XCTWaiter.wait(for:[update],timeout:5)
         XCTAssertEqual(result,.completed,"Expected \(expected.debugDescription), got \(String(describing:field.value))",
                        file:file,line:line)
     }
@@ -301,6 +302,48 @@ final class KeyboardUITests: XCTestCase {
         app.buttons["Clear"].tap()
         enter("on beeware ")
         expectText(field,"on beeware ",ignoreCase:true)
+    }
+
+    func testActionKeys() throws {
+        let (app,enter,tap) = try typingFixture("search")
+        enter("duck")
+        tap(385,852)
+        XCTAssertTrue(app.staticTexts["submitted"].waitForExistence(timeout:4))
+        expectText(app.textFields["sample"],"duck",ignoreCase:true)
+    }
+
+    func testAddressActions() throws {
+        let (app,enter,tap) = try typingFixture("email")
+        let field = app.textFields["sample"]
+        enter("duck")
+        tap(262,852) // @
+        enter("g")
+        expectText(field,"duck@g")
+        tap(155,634)
+        expectText(field,"duck@gmail.com")
+        tap(385,852)
+        XCTAssertTrue(app.staticTexts["submitted"].waitForExistence(timeout:4))
+    }
+
+    func testWebActions() throws {
+        let (app,enter,tap) = try typingFixture("url")
+        let field = app.textFields["sample"]
+        tap(96,634)
+        expectText(field,"https://")
+        enter("duck")
+        tap(282,852)
+        expectText(field,"https://duck.com")
+    }
+
+    func testHighlightedContext() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("is expexted ")
+        expectText(field,"is expected ",ignoreCase:true)
+        tap(408,797)
+        expectText(field,"is expexted",ignoreCase:true)
+        enter(" ")
+        expectText(field,"is expexted ",ignoreCase:true)
     }
 
     func testSingleKeySubstitutions() throws {

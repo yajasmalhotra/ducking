@@ -195,6 +195,65 @@ do {
     editor.refresh(external:true)
     expect(editor.shift,"restores sentence capitalization after deselection")
 }
+do {
+    let editor = Typing(defaults:nil,loadModel:{ nil })
+    var before = "", after = ""
+    editor.context = { before }
+    editor.afterCursor = { after }
+    editor.insert = { before += $0 }
+    editor.hostHasText = { !before.isEmpty || !after.isEmpty }
+    editor.requiresText = true
+    editor.refresh()
+    expect(editor.returnDisabled,"host requested an inactive action on empty input")
+    after = "suffix"
+    editor.refresh(external:true)
+    expect(!editor.returnDisabled,"host can submit with caret at start")
+    after = ""
+    editor.requiresText = false
+    editor.refresh()
+    expect(!editor.returnDisabled,"ordinary return remains enabled")
+    expect(ReturnAction.search.symbol == "magnifyingglass" && ReturnAction.send.symbol == "arrow.up" &&
+           ReturnAction.next.symbol == "chevron.right" && !ReturnAction.next.prominent &&
+           ReturnAction.done.symbol == "checkmark","submission icons")
+    func actions(_ field:Field,_ text:String) -> [String] {
+        editor.field = field
+        before = text
+        editor.refresh()
+        return editor.inlineActions.map(\.label)
+    }
+    expect(actions(.email,"sam@g") == ["gmail.com"],"filter email domain")
+    if let completion = editor.inlineActions.first {
+        editor.perform(completion)
+        expect(before == "sam@gmail.com" && editor.inlineActions.isEmpty,"only append missing letters")
+        editor.perform(completion)
+        expect(before == "sam@gmail.com","ignore stale email suggestion")
+    }
+    expect(actions(.email,"sam@example.").first == ".com","custom email suffixes")
+    expect(actions(.url,"https://www.duck.c").first == ".com","filter URL suffixes")
+    if let completion = editor.inlineActions.first {
+        after = "om"
+        editor.perform(completion)
+        expect(before == "https://www.duck.c","do not overwrite text after cursor")
+        after = ""
+        editor.perform(completion)
+        expect(before == "https://www.duck.com","do not duplicate period or partial suffix")
+    }
+    expect(actions(.url,"https://example.com/docs").isEmpty && actions(.email,"user@@").isEmpty,
+           "no completions for paths or invalid addresses")
+    expect(actions(.normal,"12.50 * 4 =") == ["50"],"exact decimal result")
+    if let answer = editor.inlineActions.first {
+        editor.perform(answer)
+        expect(before == "12.50 * 4 =50","insert only on confirmation")
+    }
+    for malformed in ["x + 4=", "12/0=", "3*4+2=", "4/3=", "1.2.3+4="] {
+        expect(actions(.normal,malformed).isEmpty,"no partial calculation for "+malformed)
+    }
+    for field in [Field.credential,.number,.decimal] {
+        expect(actions(field,"sam@").isEmpty && actions(field,"1+2=").isEmpty,"no sensitive field actions")
+    }
+    editor.endSession()
+    expect(editor.inlineActions.isEmpty,"forget actions across fields")
+}
 typing.capitalize = false
 func typeLine(_ raw: String, prefix: String = "") -> String {
     typing.endSession()
@@ -2600,7 +2659,7 @@ do {
                         "probably","security","someday","happiness","generous","interesting",
                         "business","living","beware","tonight","anniversary"])
     editor.systemRecognizes = { accepted.contains($0.lowercased()) }
-    for (prefix,raw,word) in [("","tommorow","Tomorrow"), ("please ","seperate","separate"),
+    for (prefix,raw,word) in [("is ","expexted","expected"), ("","tommorow","Tomorrow"), ("please ","seperate","separate"),
                               ("that ","occured","occurred"), ("will ","definately","definitely"),
                               ("","hopefylly","Hopefully"), ("were ","expecred","expected"),
                               ("be ","carryibg","carrying"), ("be ","competitve","competitive"),
@@ -2625,6 +2684,33 @@ do {
         editor.tap(" ")
         expect(text == original+" ","retain spelling after rejection across sessions")
         editor.resetPreferences()
+    }
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) || $0 == "Expexted" }
+    opening("expexted",prefix:"is ")
+    editor.tap(" ")
+    expect(text == "is expexted ","a recognized name wins over contextual evidence")
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) }
+    opening("expexted",prefix:"is ")
+    editor.choose("expexted")
+    opening("expexted",prefix:"is ")
+    editor.tap(" ")
+    expect(text == "is expexted ","explicitly retained contextual spelling")
+    editor.resetPreferences()
+    for (prefix,raw,stem) in [("flat ","mifror","mirror"),("other ","prkduct","product"),("their ","effott","effort")] {
+        editor.systemRecognizes = { $0.lowercased() == stem }
+        opening(raw,prefix:prefix)
+        editor.tap(" ")
+        expect(text == prefix+raw+" ","a plausible lost plural should block a silent change to "+stem)
+    }
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) }
+    // The same spelling must have positive support from its context.
+    expect(bundled.highlightedSlip("expexted",preview:"expected",previous:"is") &&
+           !bundled.highlightedSlip("expexted",preview:"expected",previous:"under"),
+           "use the preceding grammatical class for an ambiguous repair")
+    for (left,raw,choice) in [("are","desvribe","describe"),("pays","proplse","propose"),
+                              ("he","releaed","released"),("the","spaecraft","spacecraft")] {
+        expect(!bundled.highlightedSlip(raw,preview:choice,previous:left),
+               "skip a competing compound or rare spelling "+raw)
     }
     // An extra contact can coincide with a valid name, an intentional
     // repeat, or one of several plausible targets. Leave those literal.

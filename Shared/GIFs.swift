@@ -179,7 +179,7 @@ private struct GIFQuery:View {
             .onAppear {
                 input.predictions = false
                 input.capitalize = false
-                input.returnLabel = "Search"
+                input.returnAction = .search
                 input.context = { query.wrappedValue }
                 input.insert = { value in
                     if value == "\n" { send(query.wrappedValue) }

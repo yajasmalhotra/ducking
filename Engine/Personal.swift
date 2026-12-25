@@ -283,6 +283,26 @@ enum Field: Equatable {
     var literal: Bool { self != .normal }
 }
 
+enum ReturnAction:String, CaseIterable {
+    case `return`, search, send, go, next, done, join, route, `continue`, emergency
+    var symbol:String {
+        switch self {
+        case .return: return "return"
+        case .search: return "magnifyingglass"
+        case .send: return "arrow.up"
+        case .next: return "chevron.right"
+        case .done: return "checkmark"
+        case .go, .join, .continue: return "arrow.right"
+        case .route: return "arrow.triangle.turn.up.right.diamond"
+        case .emergency: return "phone.fill"
+        }
+    }
+    var label:String { self == .emergency ? "Emergency Call" : rawValue.capitalized }
+    var prominent:Bool { self != .return && self != .next }
+}
+
+enum InputLayout { case standard, webSearch, social }
+
 enum SuggestionBar {
     enum Shortcut: String, CaseIterable {
         case automatic, paste, snippets, hidden

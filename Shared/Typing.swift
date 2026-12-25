@@ -65,7 +65,11 @@ final class Typing: ObservableObject {
     @Published var alternate = false
     @Published private(set) var preferences = Preferences()
     @Published var field: Field = .normal
-    @Published var returnLabel = "return"
+    @Published var returnAction:ReturnAction = .return
+    @Published var inputLayout:InputLayout = .standard
+    @Published private(set) var returnDisabled = false
+    var requiresText = false
+    var hostHasText: () -> Bool = { true }
     @Published private(set) var review: String?
     @Published private(set) var reviewing = false
     @Published private(set) var reviewError = false
@@ -430,6 +434,7 @@ final class Typing: ObservableObject {
         shiftTime = -.infinity
         previousTime = -.infinity
         snapshot = nil
+        if !inlineActions.isEmpty { inlineActions = [] }
         options = []
         resetWord()
         lastPath = []
@@ -487,6 +492,12 @@ final class Typing: ObservableObject {
         refresh(context(),external:external)
     }
     private func refresh(_ current:String?, external:Bool = false) {
+        if field == .email || field == .url || current?.last == "=" || !inlineActions.isEmpty {
+            let actions = availableActions(current)
+            if inlineActions != actions { inlineActions = actions }
+        }
+        let disabled = requiresText && !hostHasText()
+        if returnDisabled != disabled { returnDisabled = disabled }
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }
         duplicateChoice = nil
         if external || !learnsSwipes || current?.isEmpty != false { draft = .init() }
@@ -723,7 +734,9 @@ final class Typing: ObservableObject {
               (highlightedOption == visible && model.keySlipCandidate(
                   raw,preview:option,taps:taps,profile:profile,acceptsTitle:{
                       typed == raw && systemRecognizes(raw.capitalized)
-                  })),
+                  })) ||
+              (highlightedOption == visible && model.highlightedSlip(raw,preview:option,previous:previous)
+                  && !systemRecognizes(raw.capitalized)),
               !protectsSpelling(typed), !protectsSpelling(visible),
               personal[Self.normalized(typed)] == nil, personal[Self.normalized(visible)] == nil,
               !draft.contains(typed), !memory.contains(typed,visible),
@@ -1388,6 +1401,90 @@ final class Typing: ObservableObject {
               let snapshot else { return nil }
         return EmojiSuggestion(snapshot,committed:committed)
     }
+    // Actions only insert a suffix. They never submit the field or
+    // replace host text, and don't contribute to spelling or tap learning.
+    struct InlineAction:Equatable {
+        let label, suffix:String
+    }
+    @Published private(set) var inlineActions = [InlineAction]()
+    private func availableActions(_ current:String?) -> [InlineAction] {
+        guard let text = current else { return [] }
+        switch field {
+        case .email, .url:
+            let choices = Self.addressActions(text,email:field == .email)
+            return choices.isEmpty || !afterCursor().isEmpty ? [] : choices
+        case .normal:
+            guard predictions, text.last == "=", let answer = Self.calculation(text),
+                  afterCursor().isEmpty else { return [] }
+            return [InlineAction(label:answer,suffix:answer)]
+        default: return []
+        }
+    }
+    func perform(_ action:InlineAction) {
+        guard context() == snapshot, availableActions(snapshot).contains(action) else { return }
+        insertVerbatim(action.suffix)
+    }
+
+    private static func addressActions(_ text:String,email:Bool) -> [InlineAction] {
+        guard !text.contains(where: \.isWhitespace) else { return [] }
+        var host = text.lowercased()[...]
+        if email {
+            guard let at = host.firstIndex(of:"@"), at != host.startIndex else { return [] }
+            host = host[host.index(after:at)...]
+        } else {
+            if host.isEmpty {
+                return ["https://","www."].map { InlineAction(label:$0,suffix:$0) }
+            }
+            for prefix in ["https://","http://","www."] where host.hasPrefix(prefix) {
+                host = host.dropFirst(prefix.count)
+            }
+        }
+        guard host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-".contains($0)) }),
+              !host.hasPrefix("."), !host.contains("..") else { return [] }
+        if email && !host.contains(".") {
+            let providers = ["gmail.com","icloud.com","outlook.com","yahoo.com","hotmail.com","proton.me"]
+            let matches = providers.filter { $0.hasPrefix(host) }
+            if !matches.isEmpty {
+                return matches.prefix(3).map { InlineAction(label:$0,suffix:String($0.dropFirst(host.count))) }
+            }
+        }
+        guard !host.isEmpty else { return [] }
+        let partial = host.lastIndex(of:".").map { String(host[$0...]) } ?? ""
+        let endings = [".com",".org",".net",".edu",".io",".co",".dev",".app",".ai"]
+        guard !endings.contains(partial) || partial == ".co" else { return [] }
+        return endings.filter { $0 != partial && $0.hasPrefix(partial) }.prefix(3).map {
+            InlineAction(label:$0,suffix:String($0.dropFirst(partial.count)))
+        }
+    }
+
+    // Only a complete, simple expression on its own line. Decline
+    // ambiguous text, nonterminating decimals and oversized results.
+    private static func calculation(_ text:String) -> String? {
+        let start = text.lastIndex(where: \.isNewline).map { text.index(after:$0) } ?? text.startIndex
+        let line = text.dropLast()[start...]
+        guard line.count <= 36, let op = line.firstIndex(where:{ "+-×*/÷".contains($0) }) else { return nil }
+        func number(_ part:Substring) -> Decimal? {
+            let s = part.trimmingCharacters(in:.whitespaces)
+            guard !s.isEmpty, s.count <= 12, s.first != ".", s.last != ".",
+                  s.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+                  s.filter({ $0 == "." }).count <= 1 else { return nil }
+            return Decimal(string:s,locale:Locale(identifier:"en_US_POSIX"))
+        }
+        guard let a = number(line[..<op]),
+              let b = number(line[line.index(after:op)...]) else { return nil }
+        let value:Decimal
+        switch line[op] {
+        case "+": value = a+b
+        case "-": value = a-b
+        case "×","*": value = a*b
+        default:
+            guard b != 0 else { return nil }
+            value = a/b
+        }
+        let answer = NSDecimalNumber(decimal:value).stringValue
+        return answer.count <= 14 ? answer : nil
+    }
+
     // A paste or snippet is a single literal insertion. Do not send it
     // through correction, swipe learning or the typed word history.
     func insertVerbatim(_ text:String) {

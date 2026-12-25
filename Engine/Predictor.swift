@@ -5528,6 +5528,56 @@ extension Predictor {
             && (!checkName || !acceptsTitle())
     }
 
+    // One plausible typo in the actual highlighted word can be better
+    // evidence than a different spelling requiring two independent errors.
+    // The caller also checks UIKit, the exact tap history and rejections.
+    func highlightedSlip(_ raw:String, preview:String, previous:String) -> Bool {
+        let n = raw.utf8.count
+        guard (6...14).contains(n), preview.utf8.count == n,
+              let detailIndex, (recognized[preview] ?? .max) < 12000,
+              !recognizes(raw), !Self.shorthand.contains(raw), !Self.deliberateOnly.contains(raw),
+              !Self.fragments.contains(raw), !Self.clippedNegatives.contains(raw),
+              !raw.hasSuffix("in"), personal[raw] == nil, personal[preview] == nil,
+              ordinaryTapWord(preview), !Self.shorthand.contains(preview),
+              !Self.deliberateOnly.contains(preview), !Self.fragments.contains(preview),
+              !supplementalSpelling(raw) else { return false }
+        let a = Array(raw.utf8), b = Array(preview.utf8)
+        guard a.allSatisfy({ (97...122).contains($0) }), b.allSatisfy({ (97...122).contains($0) }),
+              !detailIndex.contains(a), let i = a.indices.first(where:{ a[$0] != b[$0] })
+        else { return false }
+        // With a prior word, demand positive grammatical evidence or an
+        // attested pair. Without it, require an unusual letter sequence
+        // inside a familiar word. Never extend a prefix on this path.
+        let left = previous.lowercased()
+        let lift = language?.classLift(preview,after:left) ?? 0
+        let strong = pairs[left]?[preview] != nil || lift >= 1
+        guard strong || left.isEmpty || lift > 0 else { return false }
+        let span = language?.spelling?.unusual(a)
+        let familiar = spoken[preview] != nil
+        if a[(i+1)...].elementsEqual(b[(i+1)...]) {
+            guard Self.keys[Int(a[i]-97)].distance(Self.keys[Int(b[i]-97)]) < 1.2 else { return false }
+            if let span {
+                guard span.first+3 >= i, span.last <= i,
+                      strong || (familiar && (!left.isEmpty || i > 0 || span.count >= 2))
+                else { return false }
+            } else {
+                guard familiar, strong, n >= 7, i > 0,
+                      i+1 < n || (!raw.hasSuffix("s") && !preview.hasSuffix("s")) else { return false }
+            }
+        } else {
+            guard familiar, let span, span.first+3 >= i, span.last <= i+1,
+                  i+1 < n, a[i] == b[i+1], a[i+1] == b[i],
+                  a[(i+2)...].elementsEqual(b[(i+2)...]) else { return false }
+        }
+        // A missing final s and a slip inside the stem can look like
+        // a single error in the singular. A coarse grammatical class
+        // cannot disambiguate two similarly frequent inflections.
+        if let base = recognized[preview], let plural = recognized[preview+"s"],
+           common.contains(preview+"s"), Int(plural) <= 4 * Int(base) { return false }
+        for j in 2..<n where a[j] == a[j-1] && a[j] == a[j-2] { return false }
+        return !hasSpellingRival(a,except:preview,budget:1)
+    }
+
     private func isolatedSlip(_ raw:[UInt8], at i:Int, toward target:UInt8,
                               taps:[TouchProfile.Tap], profile:TouchProfile) -> Bool {
         guard taps.count == raw.count else { return false }

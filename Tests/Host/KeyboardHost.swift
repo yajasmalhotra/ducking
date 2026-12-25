@@ -16,13 +16,41 @@ import SwiftUI
         return range.lowerBound == space || range.lowerBound == text.index(after:space)
     }
     @FocusState private var focused: Bool
+    private let scenario = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--field=") }
+    @State private var submitted = false
+
+    private var action:SubmitLabel {
+        switch scenario {
+        case "--field=send": return .send
+        case "--field=go", "--field=url": return .go
+        case "--field=done": return .done
+        case "--field=email", "--field=next": return .next
+        case "--field=continue": return .continue
+        case "--field=join": return .join
+        default: return .search
+        }
+    }
+
+    private var layout:UIKeyboardType {
+        switch scenario {
+        case "--field=email": return .emailAddress
+        case "--field=url": return .URL
+        case "--field=web": return .webSearch
+        default: return .default
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
             VStack(alignment:.leading,spacing:20) {
                 Text("Keyboard test").font(.title.bold())
                 Group {
-                    if observeInsertion { TextField("Write here",text:$text,selection:$selection) }
+                    if scenario != nil {
+                        TextField("Write here",text:$text)
+                            .keyboardType(layout)
+                            .submitLabel(action)
+                            .onSubmit { submitted = true }
+                    } else if observeInsertion { TextField("Write here",text:$text,selection:$selection) }
                     else { TextField("Write here",text:$text) }
                 }
                 .textFieldStyle(.roundedBorder)
@@ -32,6 +60,7 @@ import SwiftUI
                     text = ""
                     focused = true
                 }
+                if submitted { Text("Submitted").accessibilityIdentifier("submitted") }
                 if keyboardShown {
                     Text("Keyboard visible").accessibilityIdentifier("keyboardShown")
                 }
