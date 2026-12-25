@@ -268,7 +268,6 @@ final class KeyboardController: UIInputViewController {
         super.viewWillAppear(animated)
         prepareHeight()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        if typing.symbols { typing.symbols = false }
         typing.beginSession(.load())
         active = true
         presses.intensity = typing.preferences.keyImpact
@@ -322,6 +321,7 @@ final class KeyboardController: UIInputViewController {
         // Number pads already disable prediction, review and clipboard.
         case .numberPad, .asciiCapableNumberPad: field = .number
         case .decimalPad: field = .decimal
+        case .numbersAndPunctuation: field = .numbersAndPunctuation
         case _ where purpose != .none: field = .credential
         case .emailAddress: field = .email
         case _ where kind == .emailAddress: field = .email
@@ -340,10 +340,10 @@ final class KeyboardController: UIInputViewController {
             let raw = active && current != nil && purpose == .none ? kind?.rawValue : nil
             if raw != practice?.identifier { practice = PracticeField(raw) }
         }
-        if current == nil || document != current {
+        let documentChanged = document != current
+        if current == nil || documentChanged {
             document = current
             if !starting { typing.endSession() }
-            if typing.symbols { typing.symbols = false }
         }
         let layout:InputLayout
         switch proxy.keyboardType {
@@ -375,7 +375,8 @@ final class KeyboardController: UIInputViewController {
         default: capitalization = .sentences
         }
         typing.configureField(field,capitalization:capitalization,autoFill:purpose,
-                              predictions:current != nil && proxy.autocorrectionType != .no)
+                              predictions:current != nil && proxy.autocorrectionType != .no,
+                              starting:starting || documentChanged)
         typing.refresh(external:true)
         updateVocabulary()
     }

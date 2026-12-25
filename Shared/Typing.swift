@@ -61,7 +61,7 @@ struct SystemVocabulary: Sendable {
 final class Typing: ObservableObject {
     @Published var options = [String]()
     @Published private(set) var agentSession:UUID?
-    var permitsTextTools:Bool { !protectedInput && !field.numeric }
+    var permitsTextTools:Bool { !protectedInput && !field.numeric && field != .numbersAndPunctuation }
     func openAgent() {
         guard permitsTextTools else { return }
         agentSession = UUID()
@@ -128,7 +128,7 @@ final class Typing: ObservableObject {
     // A session covers one continuous period with an empty, marked field.
     // The prefix can be empty even when there is text after the caret.
     private func refreshCodeSession() {
-        if oneTimeCode && (field == .credential || field.numeric) && emptyCodeField() {
+        if oneTimeCode && (field == .credential || field.numeric || field == .numbersAndPunctuation) && emptyCodeField() {
             if codeSession == nil { codeSession = UUID() }
         } else if codeSession != nil { codeSession = nil }
     }
@@ -142,7 +142,7 @@ final class Typing: ObservableObject {
     }
 
     func configureField(_ next:Field, capitalization requested:Capitalization,
-                        autoFill purpose:AutoFillPurpose, predictions enabled:Bool) {
+                        autoFill purpose:AutoFillPurpose, predictions enabled:Bool, starting:Bool = false) {
         let code = purpose == .code
         let mode:Capitalization
         if next == .name {
@@ -153,11 +153,18 @@ final class Typing: ObservableObject {
             mode = requested
         }
         // A host can change traits without changing the document or its text.
-        if next != field || purpose != autoFillPurpose || mode != capitalization {
+        let changed = next != field || purpose != autoFillPurpose || mode != capitalization
+        if changed {
             if field != next { field = next } else { endSession() }
-            if symbols { symbols = false }
             if autoFillPurpose != purpose { autoFillPurpose = purpose }
             capitalization = mode
+        }
+        // Start on 123 only at a field boundary. Reapplying it on every
+        // selection update would undo an explicit switch to ABC or #+=.
+        if changed || starting {
+            if alternate { alternate = false }
+            let startOnSymbols = next == .numbersAndPunctuation
+            if symbols != startOnSymbols { symbols = startOnSymbols }
         }
         // Some hosts mark name fields only by requesting word capitals.
         predictions = enabled && purpose == .none && !next.literal && !mode.shiftsAfterWord
@@ -865,7 +872,7 @@ final class Typing: ObservableObject {
         if protectedInput {
             shiftTime = -.infinity
             insert(shift && !symbols ? raw.uppercased() : raw)
-            if symbols && (raw == " " || raw == "\n") { symbols = false }
+            if symbols && field != .numbersAndPunctuation && (raw == " " || raw == "\n") { symbols = false }
             refresh()
             return
         }
@@ -1035,7 +1042,7 @@ final class Typing: ObservableObject {
         tappedRun = run
         automaticInitial = initial
         insert(value)
-        if symbols && (key == " " || key == "\n") { symbols = false }
+        if symbols && field != .numbersAndPunctuation && (key == " " || key == "\n") { symbols = false }
         // Confirm learning and refresh the bar from the same post-insert
         // document. Destructive corrections still recheck before erasing.
         let current = context()

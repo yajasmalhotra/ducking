@@ -277,7 +277,7 @@ do {
     for malformed in ["x + 4=", "12/0=", "3*4+2=", "4/3=", "1.2.3+4="] {
         expect(actions(.normal,malformed).isEmpty,"no partial calculation for "+malformed)
     }
-    for field in [Field.credential,.number,.decimal] {
+    for field in [Field.credential,.number,.decimal,.numbersAndPunctuation] {
         expect(actions(field,"sam@").isEmpty && actions(field,"1+2=").isEmpty,"no sensitive field actions")
     }
     editor.endSession()
@@ -298,7 +298,7 @@ do {
     editor.insertAnswer("Track 9",session:fresh)
     editor.insertAnswer("duplicate",session:fresh)
     expect(host == "Track 9" && editor.agentSession == nil,"one explicit verbatim insertion")
-    for field in [Field.credential,.number,.decimal] {
+    for field in [Field.credential,.number,.decimal,.numbersAndPunctuation] {
         editor.configureField(field,capitalization:.none,autoFill:.none,predictions:false)
         editor.openAgent()
         expect(editor.agentSession == nil,"agent disabled in sensitive fields")
@@ -306,6 +306,43 @@ do {
     editor.configureField(.normal,capitalization:.none,autoFill:.code,predictions:false)
     editor.openAgent()
     expect(editor.agentSession == nil,"agent disabled for verification codes")
+}
+// A host sends the same traits repeatedly while the user changes pages.
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var host = ""
+    editor.context = { host }
+    editor.insert = { host += $0 }
+    editor.emptyCodeField = { host.isEmpty }
+    func focus(_ purpose:Typing.AutoFillPurpose = .none, starting:Bool = false) {
+        editor.configureField(.numbersAndPunctuation,capitalization:.sentences,
+                              autoFill:purpose,predictions:true,starting:starting)
+        editor.refresh(external:true)
+    }
+    focus()
+    expect(editor.symbols && !editor.predictions && !editor.permitsTextTools,"literal punctuation layout")
+    for key in "12 34" { editor.tap(String(key)); focus() }
+    expect(host == "12 34" && editor.symbols,"space keeps numeric layout")
+    editor.alternate = true
+    focus()
+    expect(editor.alternate,"preserve #+= during selection changes")
+    editor.symbols = false
+    editor.alternate = false
+    focus()
+    expect(!editor.symbols,"keep ABC in the current field")
+    editor.endSession()
+    focus(starting:true)
+    expect(editor.symbols && !editor.alternate,"new field reopens on digits")
+    host = ""
+    editor.context = { fatalError("read protected punctuation input") }
+    focus(.code)
+    expect(editor.protectedInput && editor.codeSession != nil,"accept code in marked punctuation input")
+    let session = editor.codeSession!
+    focus(.payment)
+    editor.insertCode(session:session) { fatalError("read stale offer") }
+    expect(host.isEmpty && editor.codeSession == nil,"payment rejects stale offer")
+    editor.configureField(.normal,capitalization:.sentences,autoFill:.none,predictions:true)
+    expect(!editor.symbols && editor.predictions && editor.permitsTextTools,"restore normal typing")
 }
 // Sign-in layout is independent of the field's privacy rules. Host fields
 // may switch purpose without a new document identifier or a changed prefix.
@@ -399,7 +436,7 @@ do {
         expect(text == (mode == .words ? "Hello W" : "HELLO W"),"capitalize swipe and deferred next word")
     }
     typing.deferSwipeSpace = false
-    for field in [Field.credential,.number,.decimal] {
+    for field in [Field.credential,.number,.decimal,.numbersAndPunctuation] {
         configure(field,.sentences,code:true)
         expect(typeLine("teh ") == "teh " && typing.oneTimeCode && !typing.predictions &&
                typing.options.isEmpty && typing.inlineActions.isEmpty && !typing.canReview,

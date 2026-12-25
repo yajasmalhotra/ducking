@@ -1,4 +1,7 @@
 import SwiftUI
+#if targetEnvironment(simulator)
+import WebKit
+#endif
 
 // A separate app with a normal iOS text field. No Ducking imports, group
 // entitlements, custom input views or programmatic text injection.
@@ -34,6 +37,7 @@ import SwiftUI
     private var layout:UIKeyboardType {
         switch scenario {
         case "--field=code", "--field=digits": return .numberPad
+        case "--field=punctuation", "--field=punctuationcode": return .numbersAndPunctuation
         case "--field=email": return .emailAddress
         case "--field=url": return .URL
         case "--field=web": return .webSearch
@@ -44,7 +48,7 @@ import SwiftUI
     private var content:UITextContentType? {
         switch scenario {
         case "--field=name": return .name
-        case "--field=code", "--field=textcode", "--field=uppercode": return .oneTimeCode
+        case "--field=code", "--field=textcode", "--field=uppercode", "--field=punctuationcode": return .oneTimeCode
         default: return nil
         }
     }
@@ -66,6 +70,10 @@ import SwiftUI
                     SignInFields(hasPassword:scenario == "--field=signin")
                 } else if scenario == "--field=split" {
                     CodeBoxes()
+                } else if scenario == "--field=webcode" {
+                    #if targetEnvironment(simulator)
+                    WebCodeForm()
+                    #endif
                 } else {
                     sample
                 }
@@ -75,7 +83,7 @@ import SwiftUI
                 Spacer()
             }
             .padding()
-            .onAppear { focused = scenario != "--field=signin" && !ProcessInfo.processInfo.arguments.contains("--share-sample") }
+            .onAppear { focused = scenario != "--field=signin" && scenario != "--field=webcode" && !ProcessInfo.processInfo.arguments.contains("--share-sample") }
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--measure-presentation"),
                       let probe = PresentationProbe(application:.shared) else { return }
@@ -279,3 +287,47 @@ private struct SignInFields:View {
                                               atomically:true,encoding:.utf8)
     }
 }
+
+#if targetEnvironment(simulator)
+// A local page using real WebKit input traits. Only the page knows how
+// to distribute a single insertion across its six visual boxes.
+private struct WebCodeForm:UIViewRepresentable {
+    func makeUIView(context:Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let page = WKWebView(frame:.zero, configuration:configuration)
+        page.loadHTMLString("""
+        <!doctype html>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+        <style>
+          input {font:18px system-ui; padding:8px; margin-bottom:10px; width:90%}
+          div input {width:8%; text-align:center}
+        </style>
+        <input aria-label="Note" placeholder="Note">
+        <input aria-label="Quantity" placeholder="Quantity" inputmode="numeric" autocomplete="off">
+        <input aria-label="Numeric code" placeholder="Numeric code" inputmode="numeric" autocomplete="one-time-code">
+        <input aria-label="Text code" placeholder="Text code" autocomplete="one-time-code" autocapitalize="characters">
+        <div>
+          <input aria-label="Digit 1" inputmode="numeric" autocomplete="one-time-code">
+          <input aria-label="Digit 2" inputmode="numeric">
+          <input aria-label="Digit 3" inputmode="numeric">
+          <input aria-label="Digit 4" inputmode="numeric">
+          <input aria-label="Digit 5" inputmode="numeric">
+          <input aria-label="Digit 6" inputmode="numeric">
+        </div>
+        <script>
+          const digits = document.querySelectorAll('div input');
+          digits[0].addEventListener('input', event => {
+            const value = event.target.value;
+            if (value.length !== digits.length) return;
+            digits.forEach((box, index) => box.value = value[index]);
+            digits[5].focus();
+          });
+        </script>
+        """, baseURL:nil)
+        return page
+    }
+    func updateUIView(_ page:WKWebView, context:Context) {}
+}
+#endif

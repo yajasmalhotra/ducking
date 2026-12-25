@@ -286,7 +286,7 @@ struct Calibration {
 }
 
 enum Field: Equatable {
-    case normal, name, email, url, number, decimal, credential
+    case normal, name, email, url, number, decimal, numbersAndPunctuation, credential
     var numeric: Bool { self == .number || self == .decimal }
     var literal: Bool { self != .normal }
 }

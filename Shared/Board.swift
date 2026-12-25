@@ -1010,8 +1010,10 @@ struct Board: View {
                 Button { typing.cancelReview() } label: {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Cancel review")
-            } else if typing.field == .credential {
+            } else if typing.protectedInput {
                 autoFillBar
+            } else if !typing.permitsTextTools {
+                Color.clear
             } else if showSnippets && !typing.preferences.snippets.isEmpty {
                 ViewThatFits(in:.horizontal) {
                     snippets.fixedSize(horizontal:true,vertical:false)

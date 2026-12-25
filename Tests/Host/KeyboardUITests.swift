@@ -325,6 +325,80 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if canImport(AppIntentsTesting) && targetEnvironment(simulator)
+    @MainActor func testPunctuationCodeOffer() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("punctuationcode")
+        let field = app.textFields["sample"]
+        let offer = app.buttons["Insert code ending in 36"]
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"004 136").run()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("No code on 123 layout") }
+        XCTAssertTrue(app.buttons["Switch for AutoFill"].isHittable)
+        XCTAssertEqual(field.value as? String,"Write here")
+        captureScreen("PunctuationOffer")
+        offer.tap()
+        expectText(field,"004136")
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        app.buttons["Clear"].tap()
+        XCTAssertFalse(offer.exists)
+        tap(25,684)
+        expectText(field,"1")
+    }
+
+    @MainActor func testWebCode() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=webcode"]
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let fields = app.webViews.textFields
+        let note = fields["Note"].firstMatch
+        let quantity = fields["Quantity"].firstMatch
+        let numeric = fields["Numeric code"].firstMatch
+        let text = fields["Text code"].firstMatch
+        let offer = app.buttons["Insert code ending in 42"]
+        let switcher = app.buttons["Switch for AutoFill"]
+        guard note.waitForExistence(timeout:6) else { return XCTFail("No web input") }
+        note.tap()
+        XCTAssertTrue(app.buttons["Keyboard tools"].waitForExistence(timeout:5))
+        try await actions["OfferCodeIntent"].makeIntent(code:"003 842").run()
+        XCTAssertFalse(offer.exists)
+        numeric.tap()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("Missing numeric offer") }
+        XCTAssertTrue(switcher.isHittable)
+        captureScreen("WebNumeric")
+        quantity.tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        XCTAssertFalse(switcher.exists)
+        captureScreen("WebQuantity")
+        numeric.tap()
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        offer.tap()
+        expectText(numeric,"003842")
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        text.tap()
+        XCTAssertFalse(offer.exists)
+        try await actions["OfferCodeIntent"].makeIntent(code:"001942").run()
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        captureScreen("WebText")
+        offer.tap()
+        expectText(text,"001942")
+        try await actions["OfferCodeIntent"].makeIntent(code:"004742").run()
+        XCTAssertFalse(offer.exists)
+        fields["Digit 1"].firstMatch.tap()
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        offer.tap()
+        for (i,digit) in "004742".enumerated() {
+            expectText(fields["Digit \(i+1)"].firstMatch,String(digit))
+        }
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        XCTAssertFalse(switcher.exists)
+        captureScreen("WebFilled")
+        note.tap()
+        XCTAssertTrue(app.buttons["Keyboard tools"].waitForExistence(timeout:5))
+        XCTAssertFalse(offer.exists)
+    }
+
     @MainActor func testSignInForm() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         try await exerciseSignIn(hasPassword:true)
@@ -690,6 +764,26 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"1")
     }
     #endif
+
+    func testNumbersAndPunctuation() throws {
+        for scenario in ["punctuation","punctuationcode"] {
+            let (app,enter,tap) = try typingFixture(scenario)
+            let field = app.textFields["sample"]
+            captureScreen(scenario)
+            XCTAssertFalse(app.buttons["Keyboard tools"].exists)
+            XCTAssertEqual(app.buttons["Switch for AutoFill"].exists,scenario == "punctuationcode")
+            tap(25,684)
+            tap(68,684)
+            expectText(field,"12")
+            tap(26,852) // ABC
+            enter("teh ")
+            expectText(field,"12teh ")
+            tap(26,852) // 123
+            tap(111,684)
+            expectText(field,"12teh 3")
+            app.terminate()
+        }
+    }
 
     func testNumericInputs() throws {
         for scenario in ["digits","code"] {
