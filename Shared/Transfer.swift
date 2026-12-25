@@ -62,19 +62,6 @@ struct VerificationCode:Codable, Equatable, Sendable {
         issued = now
     }
 
-    // SwiftUI ShareLink can vend public.plain-text as an archived NSString.
-    // Limit the envelope and permitted root class before decoding. Both
-    // paths apply the same strict validation as Paste and Shortcuts.
-    static func sharedText(_ data:Data) -> VerificationCode? {
-        if data.count <= 32, let input = String(data:data,encoding:.utf8) {
-            return VerificationCode(input)
-        }
-        guard data.count <= 1024, data.starts(with:"bplist00".utf8),
-              let text = try? NSKeyedUnarchiver.unarchivedObject(ofClass:NSString.self,from:data)
-        else { return nil }
-        return VerificationCode(text as String)
-    }
-
     private static func isNumeric(_ raw:String) -> Bool {
         raw.utf8.allSatisfy { (48...57).contains($0) }
     }
@@ -113,6 +100,54 @@ struct VerificationCode:Codable, Equatable, Sendable {
     }
     var masked:String { preview.masked }
 }
+
+#if DUCKING_CODE_ACTION || DUCKING_TEST_FIXTURES
+// Only the user-invoked Share Sheet can interpret a short selection.
+// Never pass the surrounding text to a view, Shortcuts, Paste or Keychain.
+struct SharedCodeSelection:Sendable {
+    let code:VerificationCode
+    let fromLine:Bool
+
+    init?(_ data:Data) {
+        // ShareLink can vend plain text as a securely archived NSString.
+        guard data.count <= 1024 else { return nil }
+        let text:String
+        if data.starts(with:"bplist00".utf8) {
+            guard let value = try? NSKeyedUnarchiver.unarchivedObject(ofClass:NSString.self,from:data) else { return nil }
+            text = value as String
+        } else {
+            guard let value = String(data:data,encoding:.utf8) else { return nil }
+            text = value
+        }
+        if let direct = VerificationCode(text) {
+            code = direct
+            fromLine = false
+            return
+        }
+        guard text.utf8.count <= 240 else { return nil }
+        let line = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard let match = Self.labeled.firstMatch(in:line,range:NSRange(line.startIndex...,in:line)),
+              let range = Range(match.range(at:match.range(at:1).location == NSNotFound ? 2 : 1),in:line),
+              let parsed = VerificationCode(String(line[range])) else { return nil }
+        code = parsed
+        fromLine = true
+    }
+
+    // Match the complete line in either word order. An explicit sign-in
+    // label is required. Links, extra codes, prose and domain-bound SMS
+    // payloads don't fit. Keep original case and zeros in the capture.
+    private static let labeled:NSRegularExpression = {
+        let label = #"(?:(?:verification|security|sign[ -]?in|log[ -]?in|authentication|one[ -]time) (?:code|passcode)|otp)"#
+        let sender = #"(?:[A-Za-z][A-Za-z'-]{0,29} ){0,3}"#
+        let token = #"([0-9]{3}[ \x{00a0}\x{2009}\x{202f}\x{2011}-][0-9]{3}|[A-Za-z0-9]{4,8})"#
+        let forward = sender + label + #"(?: is[:]? |: ?)"# + token
+        let reverse = token + " is " + sender + label
+        let notice = #"(?:[.!] (?:(?:it |this code )?expires in [1-9][0-9]? minutes?|(?:do not|don't|never) share (?:it|this code)))?[.!]?"#
+        return try! NSRegularExpression(pattern:#"\A(?:"# + forward + "|" + reverse + ")" + notice + #"\z"#,
+                                        options:.caseInsensitive)
+    }()
+}
+#endif
 
 #if os(iOS)
 import Security

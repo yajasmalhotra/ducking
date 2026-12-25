@@ -1060,13 +1060,13 @@ private struct CodeSharingGuide:View {
         List {
             Section { sample }
             Section {
-                Label("Select just the code in your message or email and tap Share.",systemImage:"1.circle")
+                Label("Select the code or a short line like “Your verification code is 031459” and tap Share.",systemImage:"1.circle")
                 Label("Choose Offer Code in Ducking. Check the last two characters and tap Offer for 60 seconds.",systemImage:"2.circle")
                 Label("Return to the app that requested the code. Tap the empty verification field, then tap the offer above Ducking.",systemImage:"3.circle")
             } header: {
                 Text("Share selected text")
             } footer: {
-                Text("Ducking keeps one code in this iPhone’s Keychain for one use. It expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask. Check the site before filling. If Share is unavailable, copy only the code and use Paste.")
+                Text("Ducking checks your selection on this iPhone. Only the confirmed code goes into Keychain, for one use. It expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask. Check the site before filling. For Paste or Shortcuts, use only the code.")
             }
             Section("Optional shortcut") {
                 Label("Tap Edit if it appears. Search for Ducking and add Offer Verification Code.",systemImage:"1.circle")

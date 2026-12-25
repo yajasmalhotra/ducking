@@ -150,7 +150,10 @@ import WebKit
             focused = true
         }
         #if targetEnvironment(simulator)
-        if (scenario == "--field=textcode" || scenario == "--field=punctuationcode") &&
+        if ProcessInfo.processInfo.arguments.contains("--share-mail") {
+            ShareLink("Share subject",item:"Your Example verification code is: 00rT6B.")
+                .accessibilityIdentifier("shareSample")
+        } else if (scenario == "--field=textcode" || scenario == "--field=punctuationcode") &&
             ProcessInfo.processInfo.arguments.contains("--share-sample") {
             ShareLink("Share sample",item:"09rB3z").accessibilityIdentifier("shareSample")
         }
@@ -160,6 +163,12 @@ import WebKit
             if ProcessInfo.processInfo.arguments.contains("--share-sample") {
                 if ProcessInfo.processInfo.arguments.contains("--select-digits") {
                     SampleMessage().frame(height:100)
+                } else if ProcessInfo.processInfo.arguments.contains("--share-sms") {
+                    ShareLink("Share line",item:"001 521 is your sign-in code. Don't share it.")
+                        .accessibilityIdentifier("shareSample")
+                } else if ProcessInfo.processInfo.arguments.contains("--share-two") {
+                    ShareLink("Share two",item:"Your verification code is 001521 or 006391")
+                        .accessibilityIdentifier("shareSample")
                 } else {
                     ShareLink("Share sample",item:"007 341").accessibilityIdentifier("shareSample")
                     ShareLink("Share message",item:"Your code is 903814").accessibilityIdentifier("shareMessage")

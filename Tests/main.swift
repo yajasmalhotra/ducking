@@ -2312,14 +2312,41 @@ do {
     let shared = "031 459"
     let archived = try! NSKeyedArchiver.archivedData(withRootObject:shared as NSString,requiringSecureCoding:true)
     for data in [Data(shared.utf8),archived] {
-        expect(VerificationCode.sharedText(data)?.value == code.value,"accept one shared plain text selection")
+        let selection = SharedCodeSelection(data)
+        expect(selection?.code.value == code.value && selection?.fromLine == false,"accept one shared plain text selection")
     }
     let whole = try! NSKeyedArchiver.archivedData(withRootObject:"Use 031459" as NSString,requiringSecureCoding:true)
     let list = try! NSKeyedArchiver.archivedData(withRootObject:[shared] as NSArray,requiringSecureCoding:true)
     for data in [whole,list,Data("bplist00".utf8)+Data(repeating:0,count:80),archived+Data(repeating:0,count:1024)] {
-        expect(VerificationCode.sharedText(data) == nil,"reject shared messages, collections and invalid envelopes")
+        expect(SharedCodeSelection(data) == nil,"reject ambiguous messages, collections and invalid envelopes")
     }
     let preview = code.preview
+    for (selection,value) in [
+        ("Your verification code is 031459","031459"),
+        ("Your Example security code is: 007-341. This code expires in 10 minutes.","007341"),
+        ("001\u{202f}521 is your sign-in code. Don't share it.","001521"),
+        ("Your one-time passcode: 00rT6B","00rT6B"),
+        ("A1bc23 is your Example login code.","A1bc23"),
+        ("OTP: 0041","0041"),
+        ("  VERIFICATION CODE:008816.\n","008816")
+    ] {
+        let archived = try NSKeyedArchiver.archivedData(withRootObject:selection as NSString,requiringSecureCoding:true)
+        for data in [Data(selection.utf8),archived] {
+            let sharedLine = SharedCodeSelection(data)
+            expect(sharedLine?.code.value == value && sharedLine?.fromLine == true,"recognize explicitly shared sign-in line")
+        }
+        expect(VerificationCode(selection) == nil,"Shortcuts and Paste still require only the code")
+    }
+    for selection in [
+        "Your code is 903814", "Order number: 001234", "Your postal code is 12345", "Discount code: SALE123",
+        "Your verification code is 123456 or 654321", "Verification code: 123456 123456",
+        "Security code: 003971\n@example.test #003971", "OTP: 001234. https://example.test",
+        "OTP: 01234\u{200b}5", "Your security code is 012345678", "OTP: 1A2B", "OTP: ABCDEF",
+        "Verification code: 1234 5678", "OTP: 012345.\nDon't share it.", "OTP: 031-459/008-443",
+        "OTP: ００９８７６", "OTP: 000001. It expires in 1234 minutes.", "OTP: 012345"+String(repeating:" ",count:240)
+    ] {
+        expect(SharedCodeSelection(Data(selection.utf8)) == nil,"reject ambiguous, oversized or domain-bound selections")
+    }
     expect(preview.id == code.id && preview.ending == "59" && preview.masked == "••59",
            "masked preview belongs to the offered code")
     expect(preview.interval == issued...issued.addingTimeInterval(60),"preview uses original deadline")
@@ -2342,7 +2369,7 @@ do {
         let data = try JSONEncoder().encode(mixed)
         let decoded = try JSONDecoder().decode(VerificationCode.self,from:data)
         expect(decoded == mixed && !decoded.valid(at:issued.addingTimeInterval(60)),"mixed code expiry")
-        expect(VerificationCode.sharedText(Data(raw.utf8))?.value == raw,"mixed code from Share")
+        expect(SharedCodeSelection(Data(raw.utf8))?.code.value == raw,"mixed code from Share")
     }
     expect(!preview.requiresLetters,"digits work with either layout")
     for raw in ["abcdef","ABCDE","AB123","12abcdef0","Q12 3F5","Q12-3F5","a1b_23","Ａb23CD","ᏟD3456","123ÄBC","ab12\nCD","a1b2\u{200B}CD"] {

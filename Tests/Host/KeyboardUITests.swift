@@ -968,8 +968,9 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
-    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,field:String = "code") throws {
+    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,field:String = "code",fixture:String? = nil) throws {
         app.launchArguments = ["--field="+field,"--share-sample"] + (selection ? ["--select-digits"] : [])
+        if let fixture { app.launchArguments.append("--share-"+fixture) }
         app.launch()
         if selection {
             let source = app.textViews["sampleMessage"]
@@ -1003,6 +1004,59 @@ final class KeyboardUITests: XCTestCase {
     @MainActor func testSelectedDigits() throws { try checkOffer(selection:true) }
     @MainActor func testMixedSharedOffer() throws { try checkOffer(selection:false,layout:"textcode") }
     @MainActor func testMixedSharedOfferOnABC() throws { try checkOffer(selection:false,layout:"punctuationcode") }
+
+    @MainActor func testSharedMailLine() throws { try checkSharedLine("mail",expected:"00rT6B") }
+    @MainActor func testSharedSMSLine() throws { try checkSharedLine("sms",expected:"001521") }
+
+    @MainActor private func checkSharedLine(_ fixture:String,expected:String) throws {
+        let app = XCUIApplication()
+        try openCodeAction(app,field:fixture == "mail" ? "textcode" : "code",fixture:fixture)
+        let confirm = app.buttons["ducking.confirmOffer"]
+        guard confirm.waitForExistence(timeout:6) else {
+            captureScreen("Missing"+fixture)
+            return XCTFail("No confirmation for " + fixture)
+        }
+        let ending = String(expected.suffix(2))
+        XCTAssertTrue(app.staticTexts["From your selection"].exists)
+        XCTAssertTrue(app.staticTexts["Code ending in "+ending].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@",expected)).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Example verification'")).firstMatch.exists)
+        XCTAssertTrue(confirm.isHittable)
+        captureScreen("Review"+fixture)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout:5))
+        let field = app.textFields["sample"]
+        field.tap()
+        let offer = app.buttons["Insert code ending in "+ending]
+        guard offer.waitForExistence(timeout:6) else { return XCTFail("No matching keyboard offer") }
+        XCTAssertEqual(field.value as? String,"Write here")
+        captureScreen("Ready"+fixture)
+        offer.tap()
+        expectText(field,expected)
+        app.buttons["Clear"].tap()
+        XCTAssertFalse(offer.waitForExistence(timeout:1))
+    }
+
+    @MainActor func testCancelledSharedLine() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let app = XCUIApplication()
+        try await actions["OfferCodeIntent"].makeIntent(code:"001234").run()
+        try openCodeAction(app,fixture:"sms")
+        XCTAssertTrue(app.staticTexts["From your selection"].waitForExistence(timeout:6))
+        app.buttons["ducking.cancelOffer"].tap()
+        app.terminate()
+        try openCodeAction(app,fixture:"two")
+        XCTAssertTrue(app.staticTexts["Select just the code"].waitForExistence(timeout:6))
+        XCTAssertFalse(app.buttons["ducking.confirmOffer"].exists)
+        app.buttons["ducking.cancelOffer"].tap()
+        app.terminate()
+        let (host,_,_) = try typingFixture("code")
+        let old = host.buttons["Insert code ending in 34"]
+        guard old.waitForExistence(timeout:5) else { return XCTFail("Prior offer lost after Cancel") }
+        old.tap()
+        expectText(host.textFields["sample"],"001234")
+    }
 
     @MainActor func testUnconfirmedSelectionExpires() async throws {
         let app = XCUIApplication()

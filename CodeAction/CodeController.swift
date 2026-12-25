@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // user explicitly confirms a masked preview in the system action sheet.
 final class CodeController:UIViewController {
     private enum Step:Equatable {
-        case loading, confirm(VerificationCode.Preview), invalid, expired, unavailable
+        case loading, confirm(VerificationCode.Preview,fromLine:Bool), invalid, expired, unavailable
     }
     private final class Model:ObservableObject {
         @Published var step = Step.loading
@@ -36,18 +36,18 @@ final class CodeController:UIViewController {
               provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
         else { model.step = .invalid; return }
         load = provider.loadDataRepresentation(forTypeIdentifier:UTType.plainText.identifier) { [weak self] data,_ in
-            let code = data.flatMap(VerificationCode.sharedText)
-            Task { @MainActor in self?.present(code) }
+            let selection = data.flatMap(SharedCodeSelection.init)
+            Task { @MainActor in self?.present(selection) }
         }
     }
 
-    private func present(_ code:VerificationCode?) {
+    private func present(_ selection:SharedCodeSelection?) {
         guard !finished else { return }
         load = nil
-        guard let code else { model.step = .invalid; return }
-        selected = code
-        let preview = code.preview
-        model.step = .confirm(preview)
+        guard let selection else { model.step = .invalid; return }
+        selected = selection.code
+        let preview = selection.code.preview
+        model.step = .confirm(preview,fromLine:selection.fromLine)
         expiry = Task { [weak self] in
             await preview.waitForExpiry()
             guard !Task.isCancelled else { return }
@@ -96,10 +96,14 @@ final class CodeController:UIViewController {
                     VStack(spacing:16) {
                         switch model.step {
                         case .loading: ProgressView("Checking selection…")
-                        case .confirm(let preview):
+                        case .confirm(let preview,let fromLine):
                             Image(systemName:"key.fill").font(.system(size:44)).foregroundStyle(.tint)
-                                .transition(.symbolEffect(.appear))
+                                .transition(reduceMotion ? .identity : .scale(scale:0.86).combined(with:.opacity))
                                 .accessibilityHidden(true)
+                            if fromLine {
+                                Text("From your selection")
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            }
                             Text("Code "+preview.masked).font(.largeTitle.bold().monospacedDigit())
                                 .accessibilityLabel("Code ending in "+preview.ending)
                             Text(preview.insertionHint)
@@ -108,7 +112,7 @@ final class CodeController:UIViewController {
                             }
                             .accessibilityIdentifier("ducking.confirmOffer")
                             .buttonStyle(.glassProminent).controlSize(.large)
-                            Text("Only use this code on a site you trust. This replaces any previous offer.")
+                            Text(fromLine ? "Check the last two characters. Only the code will be offered. This replaces any previous offer." : "Only use this code on a site you trust. This replaces any previous offer.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         case .invalid:
                             message("Select just the code","Share 4–8 digits or 6–8 letters and digits together. Leave out links and the rest of the message.")
