@@ -142,16 +142,22 @@ struct SharedCodeSelection:Sendable {
         let line = text.trimmingCharacters(in:.whitespacesAndNewlines)
             .replacingOccurrences(of:"\u{00a0}",with:" ")
             .replacingOccurrences(of:"\u{202f}",with:" ")
+            .replacingOccurrences(of:"\u{2009}",with:" ")
             .replacingOccurrences(of:"\u{2011}",with:"-")
             .replacingOccurrences(of:"’",with:"'")
-        guard let match = Self.labeled.firstMatch(in:line,range:NSRange(line.startIndex...,in:line)),
-              let range = Range(match.range(at:match.range(at:1).location == NSNotFound ? 2 : 1),in:line),
+        // Restrict case-insensitive matching to ASCII after the known typography
+        // substitutions. Each alternative captures just its own code.
+        guard line.utf8.allSatisfy({ $0 < 128 }),
+              let match = Self.labeled.firstMatch(in:line,range:NSRange(line.startIndex...,in:line)),
+              let capture = (1..<match.numberOfRanges).lazy.map({ match.range(at:$0) })
+                  .first(where:{ $0.location != NSNotFound }),
+              let range = Range(capture,in:line),
               let parsed = VerificationCode(String(line[range])) else { return nil }
         code = parsed
         fromLine = true
     }
 
-    // Match the complete selection in either word order. An explicit sign-in
+    // Match the complete selection in a known word order. An explicit sign-in
     // label is required. Links, extra codes, prose and domain-bound SMS
     // payloads don't fit. Keep original case and zeros in the capture.
     private static let labeled:NSRegularExpression = {
@@ -160,21 +166,26 @@ struct SharedCodeSelection:Sendable {
         // a payment card's security or verification digits for a login.
         let name = #"[A-Za-z][A-Za-z'-]{0,29}"#
         let sender = "(?:" + name + " ){0,3}"
-        let service = "(?: for " + name + "(?: " + name + "){0,2})?"
+        let serviceName = name + "(?: " + name + "){0,2}"
+        let service = "(?: for " + serviceName + ")?"
         let heading = sender + label + service
-        let excludeCards = #"(?![^\r\n]*\b(?:card|cvv|cvc)\b)"#
-        let token = #"([0-9]{3}[ \x{2009}-][0-9]{3}|[A-Za-z0-9]{4,8})"#
-        // One optional blank line between the label and a standalone code.
-        // Keep line breaks out of the token, sender and trailing notice.
-        let wrapped = #"(?: is)?:?[ \t]*(?:\r?\n[ \t]*){1,2}"#
-        let forward = heading + #"(?: is:? |: ?|"# + wrapped + ")" + token
+        let excludeCards = #"(?![^\r\n]*\b(?:(?:credit|debit|gift)?cards?|cvv|cvc)\b)"#
+        let token = #"([0-9]{3}[ -][0-9]{3}|[A-Za-z0-9]{4,8})"#
+        // Permit one blank line before a standalone code or known notice.
+        // Never join lines inside a token, service name or warning.
+        let wrapped = #"[ \t]*(?:\r?\n[ \t]*){1,2}"#
+        let forward = heading + #"(?: is:? +|: *|(?: is)?:?"# + wrapped + ")" + token
         let reverse = token + " is " + heading
+        let instruction = "use " + token + " (?:as your " + label + service +
+            "|to (?:sign|log) in to " + serviceName + ")"
         // At most one of each fixed notice, in either order. Never admit
         // arbitrary text or a second candidate after the captured token.
-        let expiry = #"[.!] (?:it |this code )?expires in [1-9][0-9]? minutes?"#
-        let warning = #"[.!] (?:do not|don't|never) share (?:it|this code)(?: with anyone)?"#
+        let separator = #"(?:[.!] +|[.!]?"# + wrapped + ")"
+        let expiry = separator + #"(?:(?:it |this code )?expires in|(?:(?:it|this code) is )?valid for) [1-9][0-9]? minutes?"#
+        let warning = separator + #"(?:do not|don't|never) share (?:it|this code)(?: with anyone)?"#
         let notice = "(?:" + expiry + "(?:" + warning + ")?|" + warning + "(?:" + expiry + ")?)?[.!]?"
-        return try! NSRegularExpression(pattern:#"\A"# + excludeCards + "(?:" + forward + "|" + reverse + ")" + notice + #"\z"#,
+        let body = "(?:" + forward + "|" + reverse + "|" + instruction + ")"
+        return try! NSRegularExpression(pattern:#"\A"# + excludeCards + body + notice + #"\z"#,
                                         options:.caseInsensitive)
     }()
 }
@@ -260,11 +271,12 @@ struct PracticeField:Equatable {
 
 enum CodeHandoff {
     enum Failure:LocalizedError {
-        case invalid, unavailable
+        case invalid, unavailable, changed
         var errorDescription:String? {
             switch self {
             case .invalid: "Select 4–8 digits or 6–8 letters and digits together. Keep any leading zeros."
             case .unavailable: "Unlock your iPhone and try again."
+            case .changed: "The pending code changed. Check the current offer and try again."
             }
         }
     }
@@ -303,7 +315,11 @@ enum CodeHandoff {
         notify_post(changed)
         return true
     }
-    static func offer(_ input:String) throws {
+    enum Destination {
+        case latest
+        case reviewed(UUID?)
+    }
+    @discardableResult static func offer(_ input:String, destination:Destination = .latest) throws -> UUID {
         guard let code = VerificationCode(input) else { throw Failure.invalid }
         let attributes:[String:Any] = [
             kSecAttrGeneric as String:Data(code.id.uuidString.utf8),
@@ -311,6 +327,23 @@ enum CodeHandoff {
         ]
         var item = query.merging(attributes) { _,new in new }
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        // Another Share or Shortcut can arrive while a confirmation is
+        // open. Match the reviewed slot in the write itself, even when
+        // the new code has the same masked ending.
+        if case .reviewed(let previous) = destination {
+            let status:OSStatus
+            if let previous {
+                var match = query
+                match[kSecAttrGeneric as String] = Data(previous.uuidString.utf8)
+                status = SecItemUpdate(match as CFDictionary,attributes as CFDictionary)
+            } else {
+                status = SecItemAdd(item as CFDictionary,nil)
+            }
+            if status == errSecItemNotFound || status == errSecDuplicateItem { throw Failure.changed }
+            guard status == errSecSuccess else { throw Failure.unavailable }
+            notify_post(changed)
+            return code.id
+        }
         for _ in 0..<3 {
             var status = SecItemAdd(item as CFDictionary,nil)
             if status == errSecDuplicateItem {
@@ -319,7 +352,7 @@ enum CodeHandoff {
             }
             guard status == errSecSuccess else { throw Failure.unavailable }
             notify_post(changed)
-            return
+            return code.id
         }
         throw Failure.unavailable
     }

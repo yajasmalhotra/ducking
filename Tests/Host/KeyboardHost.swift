@@ -166,8 +166,8 @@ import WebKit
                         let sample:String = switch title {
                         case "Trip": "Booking ID: AB01234. Arrive on January 14, 2027."
                         case "Bare": "007 341"
-                        case "SMS": "001 521 is your sign-in code. Don't share it."
-                        case "Mail": "Your sign-in code is:\r\n\r\n  00rT6B"
+                        case "SMS": "Use 001 521 to sign in to Example.\nDon't share it."
+                        case "Mail": "Your sign-in code is:\r\n\r\n  00rT6B\r\nValid for 10 minutes."
                         default: "Verification code: 123456 or 654321"
                         }
                         UIPasteboard.general.setItems([["public.utf8-plain-text":sample]],

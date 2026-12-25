@@ -912,6 +912,7 @@ struct ReviewCodeIntent:AppIntent {
     func perform() async throws -> some IntentResult {
         guard let code = SharedCodeSelection.labeledCode(in:excerpt) else { throw Failure.invalid }
         let preview = code.preview
+        let previous = CodeHandoff.preview()?.id
         try await requestConfirmation(dialog:"Offer this code on Ducking for 60 seconds? This replaces any pending code.") {
             HStack(spacing:12) {
                 Image(systemName:"key.fill").foregroundStyle(.tint).accessibilityHidden(true)
@@ -926,7 +927,7 @@ struct ReviewCodeIntent:AppIntent {
         }
         try Task.checkCancellation()
         guard code.valid(at:Date()) else { throw Failure.expired }
-        try CodeHandoff.offer(code.value)
+        try CodeHandoff.offer(code.value,destination:.reviewed(previous))
         return .result()
     }
 }
@@ -977,12 +978,149 @@ struct DuckingShortcuts:AppShortcutsProvider {
     }
 }
 
+// This is the containing app's system paste control. No keyboard Full
+// Access, clipboard polling or message history is needed for this path.
+private struct PasteCodeRow:View {
+    let offered:(UUID)->Void
+    private struct Review {
+        let code:VerificationCode
+        let previous:UUID?
+    }
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var session = UUID()
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var review:Review?
+    @State private var problem:LocalizedStringKey?
+    @State private var visible = false
+    @AccessibilityFocusState(for:.voiceOver) private var reviewing:Bool
+
+    private func reset() {
+        session = UUID()
+        review = nil
+        problem = nil
+    }
+    private func confirm(_ id:UUID) {
+        guard scene == .active, visible, let review, review.code.id == id else { return }
+        reset()
+        guard review.code.valid(at:Date()) else {
+            problem = "Review expired. Paste a current code."
+            return
+        }
+        do {
+            let id = try CodeHandoff.offer(review.code.value,destination:.reviewed(review.previous))
+            offered(id)
+        } catch CodeHandoff.Failure.changed {
+            problem = "The pending code changed. Check it before pasting again."
+        } catch {
+            problem = "Couldn’t offer the code. Unlock your iPhone and try again."
+        }
+    }
+
+    var body:some View {
+        let token = session
+        let preview = review?.code.preview
+        VStack(alignment:.leading,spacing:8) {
+            if let preview, scene == .active {
+                HStack {
+                    Label("Code \(preview.masked)",systemImage:"clipboard")
+                        .font(.headline.monospacedDigit())
+                        .accessibilityLabel("Copied code ending in \(preview.ending)")
+                        .accessibilityIdentifier("ducking.copiedPreview")
+                        .accessibilityFocused($reviewing)
+                        .onAppear { reviewing = true }
+                    Spacer()
+                    if !typeSize.isAccessibilitySize {
+                        CodeCountdown(interval:preview.interval)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            .accessibilityHint("Time left to review this code")
+                    }
+                    Button { reset() } label: {
+                        Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width:44,height:44).contentShape(Rectangle())
+                    }.buttonStyle(.borderless).accessibilityLabel("Cancel copied code")
+                }
+                Text(review?.previous == nil
+                     ? "Check the last two characters. Continue only if you requested this code."
+                     : "Check the last two characters. This will replace the pending code.")
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Button { confirm(preview.id) } label: {
+                    Text("Offer for 60 seconds").frame(maxWidth:.infinity,minHeight:32)
+                }
+                .buttonStyle(.glassProminent).accessibilityIdentifier("ducking.offerPaste")
+                .padding(.vertical,4)
+            } else {
+                ViewThatFits(in:.horizontal) {
+                    HStack {
+                        Text("Copied a code?").fixedSize()
+                        Spacer(minLength:12)
+                        paste(token).fixedSize()
+                    }
+                    VStack(alignment:.leading,spacing:8) {
+                        Text("Copied a code?")
+                        paste(token)
+                    }
+                }
+                if let problem {
+                    Text(problem).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal:false,vertical:true)
+                        .accessibilityIdentifier("ducking.codePasteProblem")
+                }
+            }
+        }
+        .padding(.vertical,4)
+        .animation(reduceMotion ? nil : .smooth(duration:0.24),value:preview?.id)
+        .task(id:preview?.id) {
+            guard let preview else { return }
+            await preview.waitForExpiry()
+            if !Task.isCancelled && review?.code.id == preview.id {
+                reset()
+                problem = "Review expired. Paste a current code."
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false; reset() }
+        .onChange(of:scene) { _,phase in if phase != .active { reset() } }
+    }
+
+    private func paste(_ token:UUID) -> some View {
+        PasteButton(payloadType:String.self) { values in
+            guard token == session, visible, scene == .active, review == nil else { return }
+            reset()
+            guard values.count == 1, let selected = SharedCodeSelection(text:values[0]) else {
+                problem = "Copy one code or a short verification line without links."
+                return
+            }
+            review = Review(code:selected.code,previous:CodeHandoff.preview()?.id)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.capsule).frame(minHeight:44)
+        .accessibilityIdentifier("ducking.pasteCode")
+        .accessibilityHint("Review one copied code or verification line from Mail or Messages.")
+        .id(token)
+    }
+}
+
 private struct AutoFillGuide:View {
     @State private var active:VerificationCode.Preview?
+    @State private var confirmed:UUID?
+    @AccessibilityFocusState(for:.voiceOver) private var ready:Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settingsFailed = false
     @Environment(\.scenePhase) private var scene
     var body:some View {
+        ScrollViewReader { list in
+            guide.onChange(of:confirmed) {
+                guard confirmed != nil, confirmed == active?.id else { return }
+                // A new offer can land above the visible area on a short
+                // screen. Move only after a confirmation in this guide.
+                withAnimation(reduceMotion ? nil : .smooth(duration:0.28)) {
+                    list.scrollTo("activeOffer")
+                }
+                ready = true
+            }
+        }
+    }
+    private var guide:some View {
         List {
             if let active, scene == .active {
                 Section {
@@ -1003,6 +1141,7 @@ private struct AutoFillGuide:View {
                             .fixedSize(horizontal:false,vertical:true)
                     }
                     .padding(.vertical,6)
+                    .id("activeOffer")
                     Button("Discard code",role:.destructive) {
                         CodeHandoff.discard(active.id)
                         self.active = CodeHandoff.preview()
@@ -1025,14 +1164,28 @@ private struct AutoFillGuide:View {
                 } label: {
                     Label("AutoFill & Passwords",systemImage:"key")
                 }.accessibilityIdentifier("ducking.providers")
+            }
+            Section {
+                PasteCodeRow { id in
+                    active = CodeHandoff.preview()
+                    confirmed = id
+                }
                 NavigationLink {
                     CodeSharingGuide()
                 } label: {
-                    Label("Share a code with Ducking",systemImage:"square.and.arrow.up")
+                    Label {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("Share a code with Ducking")
+                            Text("Try a sample or set up Shortcuts.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.padding(.vertical,3)
+                    } icon: { Image(systemName:"square.and.arrow.up") }
                 }
                 .accessibilityIdentifier("ducking.codeGuide")
+            } header: {
+                Text("From Mail or Messages")
             } footer: {
-                Text("Full Access is optional. Ducking can’t read your inbox or password vault.")
+                Text("You can paste a code or a short verification line here without Full Access. Ducking can’t read your inbox or password vault.")
             }
             Section("Help") {
                 DisclosureGroup("Choose a password manager") {
@@ -1044,7 +1197,7 @@ private struct AutoFillGuide:View {
                 DisclosureGroup("Codes in separate boxes") {
                     Text("Tap the first empty box, then tap the code. If the app accepts only one digit, type the rest. To see a pending offer again after typing, clear all the boxes and tap the first one.")
                 }
-                DisclosureGroup("Paste a copied code") {
+                DisclosureGroup("Paste directly on the keyboard") {
                     Text("With Full Access, tap Paste on Ducking in an empty verification field. A code by itself fills immediately. If you copy a line like “Your verification code is 031459”, check the preview and tap it to fill. It expires in 60 seconds. For letters, switch to ABC first. Without Full Access, copy just the code and use the app’s Paste menu.")
                 }
                 DisclosureGroup("Siri & Shortcuts") {
@@ -1097,6 +1250,7 @@ private struct AutoFillGuide:View {
         .accessibilityElement(children:.ignore)
         .accessibilityLabel("Code ending in \(offer.ending)")
         .accessibilityIdentifier("ducking.activeCode")
+        .accessibilityFocused($ready)
     }
 
     private func countdown(_ offer:VerificationCode.Preview) -> some View {

@@ -209,6 +209,10 @@ Tap **AutoFill & Passwords** to open [the iOS provider settings](https://develop
 
 In a marked, empty code field, Ducking’s **Paste** fills a bare code immediately. If you copied one clearly labeled line from a message instead, Ducking previews the code for up to 60 seconds. Check the digits and tap the preview to fill, or tap **×** to dismiss it. This preview stays in the current empty field. It never goes into Keychain or replaces a pending Share Sheet or Shortcuts offer. Filling the same code also consumes a matching offer. Clearing or changing the field drops the preview. Ducking reads the copied line only when you tap Paste.
 
+If you copied a verification line and Full Access is off, open **Ducking → AutoFill & codes → Paste**. You can also ask Siri to show Ducking AutoFill help. Tap Paste yourself, check the last two characters and tap **Offer for 60 seconds**. Return to the sign-in screen and tap the code above Ducking. If you copied just the digits, the sign-in app’s own Paste menu can be faster.
+
+The guide always asks for confirmation, even for a bare code. An unconfirmed review expires after a minute and clears when you leave the app. Only the confirmed code enters the one-use handoff. If another code arrives or the existing offer is consumed while you’re reviewing, the guide asks you to check again. The Share Sheet and Review Verification Text shortcut use the same protection.
+
 If AutoFill isn’t available and the app supports sharing selected text, use **Share → Offer Code in Ducking**. No Shortcut setup is required.
 
 1. Select just the code, or a short line such as “Your verification code is 031459” or “001 521 is your sign-in code.” The code can also sit on the next line below its label, with up to one blank line between them. Keep any leading zeros and the original letter case.
@@ -219,7 +223,7 @@ Switching layouts leaves the code unused and keeps its original deadline. Number
 
 The [iOS Action extension](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Action.html) checks one plain text selection on the device. If you include surrounding text, select one code with a recognized English label such as “verification code”, “sign-in code” or “OTP”. The sheet shows **From your selection** and the last two characters. Only the confirmed code goes into Keychain. Ducking doesn’t fetch email or SMS, keep the surrounding text or send it to an agent. For longer messages, links, multiple codes or unsupported wording, select just the code.
 
-Share and Paste also recognize a short service name after “for” and a one-time password label. For example, “Your one-time password for Example Mail is 00aB07. It expires in 5 minutes. Never share this code.” Up to one expiry and one sharing warning can appear in either order. The parser rejects labeled card security codes.
+Share, Paste and Review Verification Text also recognize “Use 031459 as your verification code”, “Use 001 521 to sign in to Example” and “Your one-time password for Example Mail is 00aB07.” A short expiry such as “Valid for 10 minutes” and a warning such as “Never share this code” can follow in either order, including on separate lines. The parser rejects labeled card security codes.
 
 Under **Ducking → AutoFill & codes → Share a code with Ducking**, tap the six boxes to practice on the keyboard. Tap **031459** above Ducking or type the sample digits. This lesson uses a fixed example and leaves pending offers alone.
 
@@ -372,6 +376,8 @@ Use `testCheckoutFields` to keep a synthetic code pending through phone, cardhol
 Run `testSelectedDigits`, `testDirectOffer` and `testDeclineOffer` to exercise selected digits, grouped codes and unrecognized text in the built-in Share Sheet. Run `testSharedMailLine`, `testSharedSMSLine` and `testCancelledSharedLine` to check labeled text, case, leading zeros, cancellation and rejection of competing codes while preserving a pending offer. Run `testWrappedMailWhileFocused` to replace a pending Shortcut offer from a wrapped email selection while the keyboard is open. The field must stay empty until you tap the new offer, and neither offer can be used again. The test host shares synthetic text locally. Run `testUnconfirmedSelectionExpires` to leave a selection open for a full minute and verify that it never becomes an offer. No shortcut is required.
 
 Run `testLookupResults` with `TEST_RUNNER_DUCKING_LOOKUP_FIXTURE=1` only on a disposable English 440 × 956 simulator with Full Access and network access. It searches for Paris using Apple Maps, Wikipedia and Open-Meteo, requests the USD/EUR rate from Frankfurter, and checks the inserted link and estimate.
+
+On a disposable 440 × 956 simulator with Ducking selected and Full Access off, run `testCopiedMailInGuide`, `testCopiedSMSInGuide`, `testCopiedAmbiguousGuide` and `testCopiedCodePrivacy`. The host writes a short-lived local clipboard sample. Check the masked review, cancellation, replacement, expiry and one-time insertion. The privacy test waits a full minute. Run `testInterruptedShare` and `testStaleSharedCode` to check backgrounding during Share and the arrival of a newer offer with the same last two digits.
 
 Run `testLabeledCodePaste`, `testCodePasteLifetime` and `testSmartPasteReference` on a disposable simulator with Ducking selected and Full Access enabled. These tests write short-lived synthetic messages to the simulator clipboard. Check that none skipped. The tests cover cancellation, unrelated offers, confirmation, leading zeros, mixed case, ambiguous text, immediate bare-code insertion, expiry after a minute, manual typing and local booking reference extraction.
 

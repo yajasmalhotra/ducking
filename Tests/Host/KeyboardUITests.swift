@@ -1200,6 +1200,46 @@ final class KeyboardUITests: XCTestCase {
     @MainActor func testSharedMailExpiry() throws { try checkSharedLine("expiry",expected:"00aB07") }
     @MainActor func testSharedSMSLine() throws { try checkSharedLine("sms",expected:"001521") }
 
+    @MainActor func testInterruptedShare() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let host = XCUIApplication()
+        try await actions["OfferCodeIntent"].makeIntent(code:"005742").run()
+        try openCodeAction(host,field:"textcode",fixture:"wrapped")
+        let confirm = host.buttons["ducking.confirmOffer"]
+        guard confirm.waitForExistence(timeout:6) else { return XCTFail("Missing Share confirmation") }
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(host.wait(for:.runningBackground,timeout:6))
+        host.activate()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout:4))
+        XCTAssertFalse(host.staticTexts["Code ending in 6B"].exists)
+        let (fieldApp,_,_) = try typingFixture("textcode")
+        let offer = fieldApp.buttons["Insert code ending in 42"]
+        XCTAssertTrue(offer.waitForExistence(timeout:6))
+        offer.tap()
+        expectText(fieldApp.textFields["sample"],"005742")
+    }
+
+    @MainActor func testStaleSharedCode() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let host = XCUIApplication()
+        try await actions["OfferCodeIntent"].makeIntent(code:"000742").run()
+        try openCodeAction(host,field:"textcode",fixture:"wrapped")
+        let confirm = host.buttons["ducking.confirmOffer"]
+        guard confirm.waitForExistence(timeout:6) else { return XCTFail("Missing Share confirmation") }
+        try await actions["OfferCodeIntent"].makeIntent(code:"005142").run()
+        confirm.tap()
+        XCTAssertTrue(host.staticTexts["Pending code changed"].waitForExistence(timeout:4))
+        captureScreen("StaleShare")
+        host.buttons["ducking.cancelOffer"].tap()
+        let (fieldApp,_,_) = try typingFixture("textcode")
+        let offer = fieldApp.buttons["Insert code ending in 42"]
+        XCTAssertTrue(offer.waitForExistence(timeout:6))
+        offer.tap()
+        expectText(fieldApp.textFields["sample"],"005142")
+    }
+
     @MainActor func testWrappedMailWhileFocused() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
@@ -1427,6 +1467,120 @@ final class KeyboardUITests: XCTestCase {
         try reveal(guide,in:app)
         guide.tap()
         XCTAssertTrue(app.navigationBars["Share a code"].waitForExistence(timeout:5))
+    }
+
+    // The test host writes a synthetic, short-lived local pasteboard item.
+    // Use a disposable simulator with the keyboard's Full Access disabled.
+    @MainActor private func copiedLine(_ sample:String) async throws -> (XCUIApplication,XCUIApplication) {
+        #if targetEnvironment(simulator)
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let host = XCUIApplication()
+        host.launchArguments = ["--field=textcode","--paste-samples"]
+        host.launch()
+        XCTAssertTrue(host.buttons["Switch for AutoFill"].waitForExistence(timeout:6))
+        XCTAssertFalse(host.buttons["Paste verification code"].exists)
+        host.buttons[sample].firstMatch.tap()
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        try await IntentDefinitions(bundleIdentifier:bundle).intents["OpenDuckingAutoFill"].makeIntent().run()
+        XCTAssertTrue(app.navigationBars["AutoFill"].waitForExistence(timeout:6))
+        return (app,host)
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
+    @MainActor private func pasteInGuide(_ app:XCUIApplication) throws {
+        let paste = app.buttons["ducking.pasteCode"].firstMatch
+        guard paste.waitForExistence(timeout:5), paste.wait(for:\.isEnabled,toEqual:true,timeout:4) else {
+            captureScreen("PasteMissing")
+            throw NSError(domain:"Paste unavailable in guide",code:1)
+        }
+        paste.tap()
+    }
+
+    @MainActor func testCopiedMailInGuide() async throws {
+        let (app,host) = try await copiedLine("Mail")
+        let confirm = app.buttons["ducking.offerPaste"]
+        let preview = app.descendants(matching:.any)["ducking.copiedPreview"].firstMatch
+        XCTAssertFalse(confirm.exists)
+        captureScreen("GuideBeforePaste")
+        try pasteInGuide(app)
+        guard confirm.waitForExistence(timeout:4) else {
+            captureScreen("ReviewMissing")
+            return XCTFail("Missing review")
+        }
+        XCTAssertTrue(preview.label.contains("6B"))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS '00rT6B'")).firstMatch.exists)
+        captureScreen("CopiedMail")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["Discard code ending in 6B"].waitForExistence(timeout:5))
+        captureScreen("ReadyMail")
+        host.activate()
+        let offer = host.buttons["Insert code ending in 6B"]
+        XCTAssertTrue(offer.waitForExistence(timeout:6))
+        offer.tap()
+        expectText(host.textFields["sample"],"00rT6B")
+        host.buttons["Clear"].tap()
+        XCTAssertFalse(offer.waitForExistence(timeout:2))
+    }
+
+    @MainActor func testCopiedSMSInGuide() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,host) = try await copiedLine("SMS")
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"008992").run()
+        let live = app.buttons["Discard code ending in 92"]
+        XCTAssertTrue(live.waitForExistence(timeout:5))
+        let confirm = app.buttons["ducking.offerPaste"]
+        try pasteInGuide(app)
+        XCTAssertTrue(confirm.waitForExistence(timeout:4))
+        app.buttons["Cancel copied code"].tap()
+        XCTAssertTrue(live.exists)
+        try pasteInGuide(app)
+        XCTAssertTrue(confirm.waitForExistence(timeout:4))
+        // A newer pending code with the same masked ending must win.
+        try await actions["OfferCodeIntent"].makeIntent(code:"007592").run()
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["ducking.codePasteProblem"].waitForExistence(timeout:4))
+        XCTAssertTrue(live.exists)
+        try pasteInGuide(app)
+        XCTAssertTrue(confirm.waitForExistence(timeout:4))
+        captureScreen("ReplacePending")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["Discard code ending in 21"].waitForExistence(timeout:4))
+        XCTAssertFalse(live.exists)
+        host.activate()
+        let offer = host.buttons["Insert code ending in 21"]
+        XCTAssertTrue(offer.waitForExistence(timeout:6))
+        offer.tap()
+        expectText(host.textFields["sample"],"001521")
+    }
+
+    @MainActor func testCopiedCodePrivacy() async throws {
+        let (app,host) = try await copiedLine("Bare")
+        let confirm = app.buttons["ducking.offerPaste"]
+        try pasteInGuide(app)
+        XCTAssertTrue(confirm.waitForExistence(timeout:4))
+        host.activate()
+        XCTAssertFalse(host.buttons["Insert code ending in 41"].exists)
+        app.activate()
+        XCTAssertTrue(app.buttons["ducking.pasteCode"].waitForExistence(timeout:5))
+        XCTAssertFalse(confirm.exists)
+        try pasteInGuide(app)
+        XCTAssertTrue(confirm.waitForExistence(timeout:4))
+        XCTAssertTrue(confirm.waitForNonExistence(timeout:65))
+        XCTAssertTrue(app.staticTexts["ducking.codePasteProblem"].exists)
+        XCTAssertFalse(app.buttons["Discard code ending in 41"].exists)
+    }
+
+    @MainActor func testCopiedAmbiguousGuide() async throws {
+        let (app,_) = try await copiedLine("Two")
+        try pasteInGuide(app)
+        XCTAssertTrue(app.staticTexts["ducking.codePasteProblem"].waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["ducking.offerPaste"].exists)
+        XCTAssertFalse(app.descendants(matching:.any)["ducking.copiedPreview"].firstMatch.exists)
     }
 
     @MainActor func testCreateCodeShortcut() async throws {
@@ -1879,7 +2033,7 @@ final class KeyboardUITests: XCTestCase {
     @MainActor func testReviewedCodeHandoff() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
-        try await actions["ReviewCodeIntent"].makeIntent(excerpt:"Your verification code is 031 459").run()
+        try await actions["ReviewCodeIntent"].makeIntent(excerpt:"Use 031 459 to sign in to Example.\nValid for 5 minutes.\nNever share this code.").run()
         let (host,_,_) = try typingFixture("code")
         let offer = host.buttons["Insert code ending in 59"]
         XCTAssertTrue(offer.waitForExistence(timeout:5))

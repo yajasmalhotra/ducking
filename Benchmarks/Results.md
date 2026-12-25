@@ -1,5 +1,28 @@
 # Ducking keyboard benchmarks
 
+## Build 158 · Verification text from Mail and Messages
+
+The [format replay](Verification.swift) checks six synthetic English code messages with a warning and an expiry. It varies the wording, order and line breaks. The negative cases append a second number, an OTP line, a link or a domain-bound SMS suffix to each message.
+
+| Result | Build 157 | Build 158 |
+|---|---:|---:|
+| Exact code, including case and leading zeros | 36 / 2,304 | 2,304 / 2,304 |
+| Incorrect code returned | 0 | 0 |
+| Invalid excerpts accepted | 0 / 9,216 | 0 / 9,216 |
+| Median parsing time, µs | 21.67 | 32.21 |
+| 95th percentile parsing time, µs | 35.21 | 65.83 |
+
+These cases exercise the expanded grammar. They don't estimate coverage of real inboxes. Timing covers the labeled parser for the positive set on one Mac run, including early rejection in the older build. It excludes clipboard access, UI and Keychain. Parsing runs on an explicit action, outside normal typing.
+
+```sh
+d=$(mktemp -d)
+git show 9fe87cf:Shared/Transfer.swift > "$d/before.swift"
+swiftc -O -D DUCKING_CODE_ACTION "$d/before.swift" Benchmarks/Verification.swift -o "$d/before"
+swiftc -O -D DUCKING_CODE_ACTION Shared/Transfer.swift Benchmarks/Verification.swift -o "$d/current"
+"$d/before"
+"$d/current" --require-all
+```
+
 ## Build 157 · Erasing a corrected word
 
 The [Delete replay](Human/README.md#retyping-after-holding-delete) measures a specific failure. Type a word, press Space, hold Delete until the word disappears, and type the same word again in a new field. [Build 156](https://github.com/yajasmalhotra/ducking/commit/0fc5418) remembered the first Delete as a rejection even when the user kept deleting. The table scores the **second attempt only**. These figures do not measure general autocorrect accuracy.
