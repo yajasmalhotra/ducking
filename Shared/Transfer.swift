@@ -118,6 +118,14 @@ struct VerificationCode:Codable, Equatable, Sendable {
 import Security
 import notify
 
+extension VerificationCode.Preview {
+    var insertionHint:LocalizedStringResource {
+        requiresLetters
+            ? "Return to the app and tap the empty code field. If you see “Show code on ABC”, tap it first. Then tap the matching code."
+            : "Return to the app that requested the code. Tap the empty code field, then tap the matching code above Ducking."
+    }
+}
+
 #if !DUCKING_CODE_ACTION
 // Only the containing app's guided Practice field supplies this semantic
 // type. A new UUID isolates each lesson. The notifications carry no

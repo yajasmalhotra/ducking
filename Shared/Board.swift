@@ -259,41 +259,60 @@ private struct VerificationBar:View {
     let switcher:((Bool) -> AnyView)?
     let paste:Bool
     let allowLetters:Bool
+    let showLetters:(()->Void)?
     let submit:(()->String?)->Void
     @State private var code:VerificationCode.Preview?
-    @State private var invalid = false
+    @State private var pasteError:LocalizedStringKey?
     private var compatible:VerificationCode.Preview? {
         guard let code, allowLetters || !code.requiresLetters else { return nil }
         return code
     }
+    private func label(_ text:Text,for preview:VerificationCode.Preview) -> some View {
+        let title = text.monospacedDigit().lineLimit(1)
+        return ViewThatFits(in:.horizontal) {
+            HStack(spacing:8) {
+                title.fixedSize()
+                CodeCountdown(interval:preview.interval)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            title.minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+    }
     var body:some View {
-        let compact = compatible != nil || invalid
+        let needsABC = showLetters != nil && code?.requiresLetters == true
+        let compact = compatible != nil || needsABC || pasteError != nil
         HStack(spacing:0) {
             // Keep the same UIKit input-mode control mounted, even if an
             // offer arrives or expires during a press on the keyboard switch.
             switcher?(compact).frame(minWidth:44,maxWidth:compact ? 44 : .infinity,minHeight:44)
-            if invalid {
-                Text(allowLetters ? "Copy only the code" : "Copy 4–8 digits").font(.subheadline)
+            if let pasteError {
+                Text(pasteError).font(.subheadline)
                     .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
                     .task {
                         try? await Task.sleep(for:.seconds(2))
-                        if !Task.isCancelled { invalid = false }
+                        if !Task.isCancelled { self.pasteError = nil }
                     }
+            } else if needsABC, let code, let showLetters {
+                // Switching pages is never permission to insert the offer.
+                Button {
+                    let latest = CodeHandoff.preview()
+                    self.code = latest
+                    if latest?.id == code.id { showLetters() }
+                } label: {
+                    label(Text("Show code on ABC"),for:code)
+                        .padding(.trailing,paste ? 0 : 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Show code on ABC")
+                .accessibilityHint("Switch to letters to review the code before filling.")
+                .id(code.id)
             } else if let code = compatible {
                 Button {
                     submit { CodeHandoff.redeem(code.id,allowLetters:allowLetters) }
                     self.code = CodeHandoff.preview()
                 } label: {
-                    let title = Text("Code \(code.masked)").monospacedDigit().lineLimit(1)
-                    ViewThatFits(in:.horizontal) {
-                        HStack(spacing:8) {
-                            title.fixedSize()
-                            CodeCountdown(interval:code.interval)
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        title.minimumScaleFactor(0.7)
-                    }
-                    .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                    label(Text("Code \(code.masked)"),for:code)
                 }
                 .accessibilityLabel("Insert code ending in \(code.ending)")
                 .id(code.id)
@@ -307,9 +326,15 @@ private struct VerificationBar:View {
             }
             if paste {
                 PasteButton(payloadType:String.self) { items in
-                    guard items.count == 1, let selected = VerificationCode(items[0]),
-                          allowLetters || !selected.requiresLetters else { invalid = true; return }
-                    invalid = false
+                    guard items.count == 1, let selected = VerificationCode(items[0]) else {
+                        pasteError = allowLetters ? "Copy only the code" : "Copy 4–8 digits"
+                        return
+                    }
+                    guard allowLetters || !selected.requiresLetters else {
+                        pasteError = showLetters == nil ? "Copy 4–8 digits" : "Switch to ABC, then paste"
+                        return
+                    }
+                    pasteError = nil
                     submit {
                         // Pasting the offered code also uses that offer.
                         // Leave any unrelated pending code alone.
@@ -1030,7 +1055,8 @@ struct Board: View {
     @ViewBuilder private var autoFillBar:some View {
         #if os(iOS)
         if let session = typing.codeSession {
-            VerificationBar(switcher:autoFillSwitch,paste:allowPaste,allowLetters:typing.acceptsCodeLetters) { read in
+            VerificationBar(switcher:autoFillSwitch,paste:allowPaste,allowLetters:typing.acceptsCodeLetters,
+                            showLetters:typing.canShowCodeLetters ? { typing.showCodeLetters(session:session) } : nil) { read in
                 typing.insertCode(session:session,read:read)
             }.id(session)
         } else {

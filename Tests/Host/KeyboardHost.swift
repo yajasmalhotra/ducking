@@ -150,7 +150,8 @@ import WebKit
             focused = true
         }
         #if targetEnvironment(simulator)
-        if scenario == "--field=textcode" && ProcessInfo.processInfo.arguments.contains("--share-sample") {
+        if (scenario == "--field=textcode" || scenario == "--field=punctuationcode") &&
+            ProcessInfo.processInfo.arguments.contains("--share-sample") {
             ShareLink("Share sample",item:"09rB3z").accessibilityIdentifier("shareSample")
         }
         #endif

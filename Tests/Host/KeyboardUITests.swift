@@ -409,6 +409,93 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"1")
     }
 
+    @MainActor func testMixedCodeOnABC() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (host,_,tap) = try typingFixture("punctuationcode")
+        let field = host.textFields["sample"]
+        let bundle = "com.yajasmalhotra.ducking"
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        let guide = XCUIApplication(bundleIdentifier:bundle)
+        let offer = host.buttons["Insert code ending in A7"]
+        let reveal = host.buttons["Show code on ABC"]
+        let switcher = host.buttons["Switch for AutoFill"]
+        tap(25,684)
+        expectText(field,"1")
+        // Bring a different app forward while the code field is occupied.
+        // Offer a replacement there, just as a user could from Shortcuts.
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        guard guide.navigationBars["AutoFill"].waitForExistence(timeout:6) else {
+            return XCTFail("Could not leave the form")
+        }
+        try await actions["OfferCodeIntent"].makeIntent(code:"001921").run()
+        XCTAssertTrue(guide.buttons["Discard code ending in 21"].waitForExistence(timeout:5))
+        try await actions["OfferCodeIntent"].makeIntent(code:"00m4A7").run()
+        XCTAssertTrue(guide.buttons["Discard code ending in A7"].waitForExistence(timeout:5))
+        XCTAssertTrue(guide.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Show code on ABC'")).firstMatch.exists)
+        captureScreen("MixedGuide")
+        host.activate()
+        if !switcher.waitForExistence(timeout:3) { field.tap() }
+        guard switcher.waitForExistence(timeout:5) else { return XCTFail("Keyboard did not return") }
+        expectText(field,"1")
+        XCTAssertFalse(offer.exists)
+        XCTAssertFalse(reveal.exists)
+        XCTAssertFalse(host.buttons["Insert code ending in 21"].exists)
+        captureScreen("Partial")
+        host.buttons["Clear"].tap()
+        XCTAssertEqual(field.value as? String,"Write here")
+        guard reveal.waitForExistence(timeout:4) else { return XCTFail("No hint on 123") }
+        XCTAssertTrue(switcher.isHittable)
+        XCTAssertFalse(switcher.frame.intersects(reveal.frame))
+        XCTAssertGreaterThanOrEqual(reveal.frame.height,44)
+        XCTAssertFalse(offer.exists)
+        captureScreen("ShowOnABC")
+        tap(26,852) // ABC
+        guard offer.waitForExistence(timeout:4) else {
+            captureScreen("MissingMixed")
+            return XCTFail("Mixed code unavailable on ABC")
+        }
+        tap(26,852) // 123 again
+        XCTAssertTrue(reveal.waitForExistence(timeout:4))
+        XCTAssertFalse(offer.exists)
+        tap(30,797) // #+= also supports a switch back to letters
+        reveal.tap()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("Switch lost the code") }
+        XCTAssertFalse(reveal.exists)
+        captureScreen("Letters")
+        XCTAssertFalse(host.buttons["Keyboard tools"].exists)
+        XCTAssertEqual(field.value as? String,"Write here")
+        offer.tap()
+        expectText(field,"00m4A7")
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        host.buttons["Clear"].tap()
+        XCTAssertFalse(offer.waitForExistence(timeout:1))
+        XCTAssertFalse(reveal.exists)
+    }
+
+    @MainActor func testMixedCodeDeadline() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (host,_,tap) = try typingFixture("punctuationcode")
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let reveal = host.buttons["Show code on ABC"]
+        let offer = host.buttons["Insert code ending in 78"]
+        try await actions["OfferCodeIntent"].makeIntent(code:"00bA78").run()
+        let clock = ContinuousClock()
+        let start = clock.now
+        guard reveal.waitForExistence(timeout:5) else { return XCTFail("Missing ABC action") }
+        // Change pages late enough that a fresh timer would be unmistakable.
+        try await clock.sleep(until:start.advanced(by:.seconds(45)),tolerance:.zero)
+        captureScreen("BeforeABC")
+        reveal.tap()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("Offer expired early") }
+        captureScreen("AfterABC")
+        XCTAssertTrue(offer.waitForNonExistence(timeout:18))
+        XCTAssertLessThan(clock.now,start.advanced(by:.seconds(66)))
+        XCTAssertTrue(host.buttons["Switch for AutoFill"].isHittable)
+        tap(26,852)
+        XCTAssertFalse(reveal.waitForExistence(timeout:2))
+        XCTAssertEqual(host.textFields["sample"].value as? String,"Write here")
+    }
+
     @MainActor func testMixedCodeFields() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let app = XCUIApplication()
@@ -431,6 +518,7 @@ final class KeyboardUITests: XCTestCase {
             input.tap()
             XCTAssertTrue(offer.waitForNonExistence(timeout:4))
             XCTAssertTrue(switcher.waitForExistence(timeout:4))
+            XCTAssertFalse(app.buttons["Show code on ABC"].exists)
             XCTAssertFalse(app.buttons["Discard code"].exists)
             text.tap()
             XCTAssertTrue(offer.waitForExistence(timeout:5))
@@ -850,8 +938,8 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
-    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,mixed:Bool = false) throws {
-        app.launchArguments = [mixed ? "--field=textcode" : "--field=code","--share-sample"] + (selection ? ["--select-digits"] : [])
+    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,field:String = "code") throws {
+        app.launchArguments = ["--field="+field,"--share-sample"] + (selection ? ["--select-digits"] : [])
         app.launch()
         if selection {
             let source = app.textViews["sampleMessage"]
@@ -883,7 +971,8 @@ final class KeyboardUITests: XCTestCase {
 
     @MainActor func testDirectOffer() throws { try checkOffer(selection:false) }
     @MainActor func testSelectedDigits() throws { try checkOffer(selection:true) }
-    @MainActor func testMixedSharedOffer() throws { try checkOffer(selection:false,mixed:true) }
+    @MainActor func testMixedSharedOffer() throws { try checkOffer(selection:false,layout:"textcode") }
+    @MainActor func testMixedSharedOfferOnABC() throws { try checkOffer(selection:false,layout:"punctuationcode") }
 
     @MainActor func testUnconfirmedSelectionExpires() async throws {
         let app = XCUIApplication()
@@ -901,9 +990,10 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(host.buttons["Insert code ending in 41"].exists)
     }
 
-    @MainActor private func checkOffer(selection:Bool,mixed:Bool = false) throws {
+    @MainActor private func checkOffer(selection:Bool,layout:String = "code") throws {
         let app = XCUIApplication()
-        try openCodeAction(app,selection:selection,mixed:mixed)
+        try openCodeAction(app,selection:selection,field:layout)
+        let mixed = layout == "textcode" || layout == "punctuationcode"
         let expected = mixed ? "09rB3z" : selection ? "005612" : "007341"
         let ending = String(expected.suffix(2))
         let confirm = app.buttons["ducking.confirmOffer"]
@@ -911,11 +1001,20 @@ final class KeyboardUITests: XCTestCase {
         captureScreen("Confirm")
         guard ready else { return XCTFail("Missing confirmation") }
         XCTAssertTrue(app.staticTexts["Code ending in "+ending].exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Show code on ABC'")).firstMatch.exists,mixed)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@",expected)).firstMatch.exists)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout:5))
         let field = app.textFields["sample"]
         field.tap()
         let offer = app.buttons["Insert code ending in "+ending]
+        if layout == "punctuationcode" {
+            let reveal = app.buttons["Show code on ABC"]
+            guard reveal.waitForExistence(timeout:6) else { return XCTFail("No mixed Share Sheet handoff on 123") }
+            XCTAssertFalse(offer.exists)
+            captureScreen("SharedOn123")
+            reveal.tap()
+        }
         guard offer.waitForExistence(timeout:6) else { return XCTFail("No offer in keyboard") }
         XCTAssertEqual(field.value as? String,"Write here")
         captureScreen("DirectOffer")

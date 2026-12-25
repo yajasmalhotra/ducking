@@ -2396,7 +2396,38 @@ do {
         editor.insertCode(session:id) { "0b4AQ7" }
         expect(!editor.acceptsCodeLetters && output.isEmpty && editor.codeSession == id,
                "incompatible code leaves numeric receiver available")
+        expect(editor.canShowCodeLetters == (layout == .numbersAndPunctuation),
+               "only a punctuation layout offers an ABC switch")
+        if layout.numeric {
+            editor.showCodeLetters(session:id)
+            expect(!editor.acceptsCodeLetters && editor.codeSession == id,"number pad stays numeric")
+        }
     }
+    let digits = editor.codeSession!
+    editor.alternate = true
+    output = "1"
+    editor.showCodeLetters(session:digits)
+    expect(editor.symbols && editor.alternate && output == "1","partial input blocks a delayed page switch")
+    output = ""
+    editor.showCodeLetters(session:digits)
+    let abc = editor.codeSession!
+    expect(editor.acceptsCodeLetters && !editor.canShowCodeLetters && !editor.symbols && !editor.alternate &&
+           output.isEmpty && abc != digits,"showing ABC does not consume a code")
+    editor.insertCode(session:digits) { fatalError("123 callback followed focus to ABC") }
+    editor.symbols = true
+    editor.insertCode(session:abc) { fatalError("ABC callback consumed an offer after returning to 123") }
+    editor.showCodeLetters(session:digits)
+    expect(editor.symbols && !editor.acceptsCodeLetters,"stale switch cannot force letters")
+    editor.symbols = false
+    editor.insertCode(session:abc) { fatalError("revisiting ABC restored a stale callback") }
+    let freshABC = editor.codeSession!
+    editor.configureField(.numbersAndPunctuation,capitalization:.none,autoFill:.code,predictions:true)
+    editor.refresh(external:true)
+    expect(freshABC == editor.codeSession && editor.acceptsCodeLetters,"a repeated trait update preserves ABC")
+    editor.insertCode(session:freshABC) { "00s8Tf" }
+    expect(output == "00s8Tf" && editor.codeSession == nil && !editor.canUndo && !editor.predictions,
+           "preserve exact mixed code on ABC")
+    output = ""
     editor.configureField(.credential,capitalization:.allCharacters,autoFill:.code,predictions:true)
     editor.refresh(external:true)
     let id = editor.codeSession!

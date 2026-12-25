@@ -777,7 +777,7 @@ private struct AutoFillGuide:View {
                                 countdown(active)
                             }
                         }
-                        Text("Return to the app that requested the code. Tap the empty code field, then tap the matching code above Ducking.")
+                        Text(active.insertionHint)
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal:false,vertical:true)
                     }
@@ -824,7 +824,7 @@ private struct AutoFillGuide:View {
                     Text("Start in the first box. If the app only accepts one digit at a time, type the rest yourself. Ducking never sends a code across multiple fields.")
                 }
                 DisclosureGroup("Paste a copied code") {
-                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. Mixed codes need a letter keyboard. Six digits can have a space or hyphen in the middle.")
+                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. For codes with letters, switch to ABC before pasting. Six digits can have a space or hyphen in the middle.")
                 }
                 DisclosureGroup("Siri & Shortcuts") {
                     siriExample("“Siri, how do I fill a code with Ducking?”",

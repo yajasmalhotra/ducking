@@ -165,9 +165,11 @@ Tap **AutoFill & Passwords** to open [the iOS provider settings](https://develop
 
 If AutoFill isn’t available and the app supports sharing selected text, use **Share → Offer Code in Ducking**. No Shortcut setup is required.
 
-1. Select only the code. Use a field that requests a letter keyboard for a mixed code. Ducking hides mixed offers on numeric and punctuation pads and keeps them available until the original deadline.
+1. Select only the code. Keep any leading zeros and the original letter case.
 2. Check the last two characters in Ducking’s confirmation sheet, then tap **Offer for 60 seconds**. The selection expires after a minute if you leave it unconfirmed. Cancelling leaves an earlier offer alone. Confirming replaces it and starts a new one-minute timer.
-3. Return to the trusted app and tap its empty verification field. Check the masked ending and tap the matching offer above Ducking.
+3. Return to the trusted app and tap its empty verification field. For a mixed code on the **123** or **#+=** layout, tap **Show code on ABC** or switch to **ABC** yourself. Check the last two characters and tap the matching offer to fill.
+
+Switching layouts leaves the code unused and keeps its original deadline. Number and decimal pads without **ABC** never show mixed offers. If you have already typed part of the code, you can finish typing or clear the field to see the offer. To paste a mixed code with Ducking, switch to **ABC** before tapping Paste.
 
 The [iOS Action extension](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Action.html) accepts a single plain text selection. It never scans a message for codes. If an app only lets you share an entire message, use the system Paste menu with the selected code instead. Try the interactive sample under **Ducking → AutoFill & codes → Share a code with Ducking**. The sample leaves real offers alone.
 
@@ -286,7 +288,7 @@ With just Ducking and English enabled, run `testCodeRoundTrip` to switch to Appl
 
 Run `testKeyboardHeights` in light appearance on the same 3× simulator. It measures the host app’s keyboard layout guide and compares four rendered key rows with Apple’s keyboard through two switches, typing and reopening. On iOS 27.3, the initial height and Apple’s height were 347 pt. After switching back, the host reported 364 pt while the extension stayed at 272 pt and the rows stayed aligned. The test records that specific 17 pt gap as an expected failure on iOS 27. Other height differences and changes in the key positions fail the test.
 
-Run `testMixedCodeFields` and `testMixedSharedOffer` for case-sensitive codes through WebKit and the native Share Sheet. Run `testReplacingPressedOffer` and `testConcurrentCodeOffers` to replace a code during a press and check overlapping Shortcut requests.
+Run `testMixedCodeOnABC` to check partial entry across an app switch, offer replacement in the background, and both ways to switch to letters. Run `testMixedCodeFields`, `testMixedSharedOffer` and `testMixedSharedOfferOnABC` for case-sensitive codes through WebKit and the native Share Sheet. `testMixedCodeDeadline` switches pages after 45 seconds and waits for the original offer to expire. Run `testReplacingPressedOffer` and `testConcurrentCodeOffers` to replace a code during a press and check overlapping Shortcut requests.
 
 Use `testCheckoutFields` to keep a synthetic code pending through phone, cardholder, card number, expiration, security and notes fields. It checks the system keypad handoff and verifies that only the final marked verification field can insert the offer. Run `testNumericInputs` for number, verification and decimal pads on an English (US) simulator.
 

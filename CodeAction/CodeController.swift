@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // user explicitly confirms a masked preview in the system action sheet.
 final class CodeController:UIViewController {
     private enum Step:Equatable {
-        case loading, confirm(String), invalid, expired, unavailable
+        case loading, confirm(VerificationCode.Preview), invalid, expired, unavailable
     }
     private final class Model:ObservableObject {
         @Published var step = Step.loading
@@ -47,7 +47,7 @@ final class CodeController:UIViewController {
         guard let code else { model.step = .invalid; return }
         selected = code
         let preview = code.preview
-        model.step = .confirm(preview.ending)
+        model.step = .confirm(preview)
         expiry = Task { [weak self] in
             await preview.waitForExpiry()
             guard !Task.isCancelled else { return }
@@ -96,13 +96,13 @@ final class CodeController:UIViewController {
                     VStack(spacing:16) {
                         switch model.step {
                         case .loading: ProgressView("Checking selection…")
-                        case .confirm(let ending):
+                        case .confirm(let preview):
                             Image(systemName:"key.fill").font(.system(size:44)).foregroundStyle(.tint)
                                 .transition(.symbolEffect(.appear))
                                 .accessibilityHidden(true)
-                            Text("Code ••"+ending).font(.largeTitle.bold().monospacedDigit())
-                                .accessibilityLabel("Code ending in "+ending)
-                            Text("Return to the app that requested this code. Tap the empty code field, then tap the offer above Ducking.")
+                            Text("Code "+preview.masked).font(.largeTitle.bold().monospacedDigit())
+                                .accessibilityLabel("Code ending in "+preview.ending)
+                            Text(preview.insertionHint)
                             Button(action:accept) {
                                 Text("Offer for 60 seconds").frame(maxWidth:.infinity,minHeight:32)
                             }

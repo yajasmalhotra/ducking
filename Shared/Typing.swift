@@ -74,7 +74,15 @@ final class Typing: ObservableObject {
         insertVerbatim(answer)
     }
     @Published var shift = true
-    @Published var symbols = false
+    @Published var symbols = false {
+        didSet {
+            // ABC changes which codes a punctuation field accepts. Invalidate
+            // pending Paste callbacks even for a quick ABC → 123 → ABC trip.
+            if oldValue != symbols, field == .numbersAndPunctuation, codeSession != nil {
+                codeSession = UUID()
+            }
+        }
+    }
     @Published var alternate = false
     @Published private(set) var preferences = Preferences()
     @Published var field: Field = .normal {
@@ -125,7 +133,15 @@ final class Typing: ObservableObject {
     @Published private(set) var autoFillPurpose:AutoFillPurpose = .none
     var protectedInput:Bool { field == .credential || autoFillPurpose != .none }
     var oneTimeCode:Bool { autoFillPurpose == .code }
-    var acceptsCodeLetters:Bool { oneTimeCode && field == .credential }
+    var acceptsCodeLetters:Bool {
+        oneTimeCode && (field == .credential || (field == .numbersAndPunctuation && !symbols))
+    }
+    var canShowCodeLetters:Bool { oneTimeCode && field == .numbersAndPunctuation && symbols }
+    func showCodeLetters(session:UUID) {
+        guard session == codeSession, canShowCodeLetters, emptyCodeField() else { return }
+        alternate = false
+        symbols = false
+    }
     var emailKeys:Bool { field == .email || autoFillPurpose == .emailLogin }
     @Published private(set) var codeSession:UUID?
     var emptyCodeField:()->Bool = { false }
