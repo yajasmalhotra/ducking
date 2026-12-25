@@ -299,6 +299,103 @@ private struct VerificationBar:View {
 }
 #endif
 
+// Keep the tap target in the bottom row while the picker extends over
+// the letters. Dragging across it never starts a swipe or a second key.
+private struct DomainKey:View {
+    let typing:Typing
+    let tap:AddressEnding?
+    let width, height, boardWidth, trailing:CGFloat
+    let fill:Color
+    let portrait:Bool
+    let feedback:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var touching = false
+    @State private var session:UInt?
+    @State private var timer:Task<Void,Never>?
+    @State private var choice:Int?
+    @State private var cancelled = false
+
+    private var title:String { tap?.label ?? "." }
+    private var cell:CGFloat { min(84,width*1.25,(boardWidth-24)/5) }
+    private var offset:CGFloat { width/2 + trailing - cell*2.5 - 12 }
+    @Environment(\.colorScheme) private var scheme
+    private var backgroundFill:Color { scheme == .dark ? Color(white:0.23) : .white }
+    private var picker:some View {
+        HStack(spacing:0) {
+            ForEach(AddressEnding.allCases.indices,id:\.self) { i in
+                Text(AddressEnding.allCases[i].label)
+                    .font(.system(size:17)).lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(width:cell,height:height-12)
+                    .background(choice == i ? Color.primary.opacity(0.13) : .clear,
+                                in:RoundedRectangle(cornerRadius:10))
+            }
+        }
+        .padding(10)
+        .background(backgroundFill,in:RoundedRectangle(cornerRadius:19))
+        .shadow(color:.black.opacity(0.16),radius:6,y:1)
+        .offset(x:offset,y:-height-1)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func update(_ drag:DragGesture.Value) {
+        if session == nil {
+            session = typing.addressSession
+            timer = Task { @MainActor in
+                do { try await Task.sleep(for:.milliseconds(390)) } catch { return }
+                guard !cancelled, session == typing.addressSession else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration:0.08)) { choice = 2 }
+                feedback()
+            }
+        }
+        let delta = drag.translation
+        guard choice != nil else {
+            if hypot(delta.width,delta.height) > 24 { cancelled = true; timer?.cancel() }
+            return
+        }
+        // When the finger moves up into the popup follow its actual location.
+        // A sideways slide along the key row starts from the default .com.
+        let inPopup = drag.location.y < 0
+        let x = inPopup ? drag.location.x-width/2-offset : delta.width
+        let next = max(0,min(4,Int((x/cell).rounded())+2))
+        cancelled = abs(x) > cell*3 || delta.height > height || delta.height < -height*2
+        if !cancelled && next != choice { choice = next; feedback() }
+    }
+
+    private func reset() {
+        timer?.cancel()
+        timer = nil
+        session = nil
+        cancelled = false
+        choice = nil
+    }
+
+    var body:some View {
+        keyFace(label:title,icon:false,fill:touching ? .secondary.opacity(0.25) : fill,portraitExtension:portrait)
+            .frame(width:width,height:height)
+            .overlay { if choice != nil && !cancelled { picker } }
+            .gesture(DragGesture(minimumDistance:0)
+                .updating($touching) { _,state,_ in state = true }
+                .onChanged(update)
+                .onEnded { drag in
+                    defer { reset() }
+                    guard let session else { return }
+                    update(drag)
+                    if !cancelled {
+                        typing.addressKey(choice.map { AddressEnding.allCases[$0] } ?? tap,session:session)
+                    }
+                })
+            .onChange(of:touching) { _,down in if !down { reset() } }
+            .onDisappear { reset() }
+            .accessibilityLabel(title).accessibilityAddTraits(.isButton)
+            .accessibilityAction { typing.addressKey(tap,session:typing.addressSession) }
+            .accessibilityActions {
+                ForEach(AddressEnding.allCases,id:\.self) { ending in
+                    Button(ending.label) { typing.addressKey(ending,session:typing.addressSession) }
+                }
+            }
+    }
+}
+
 struct Board: View {
     @ObservedObject var typing: Typing
     var switcher: AnyView? = nil
@@ -1034,15 +1131,26 @@ struct Board: View {
         typing.alternate = false
     }
 
+    private func domainKey(_ tap:AddressEnding?,width:CGFloat,height:CGFloat,w:CGFloat,actionWidth:CGFloat) -> some View {
+        DomainKey(typing:typing,tap:tap,width:width,height:height,boardWidth:10*w+2*outerInset,
+                  trailing:actionWidth,fill:keyFill,portrait:portraitExtension,feedback:selectionFeedback)
+    }
+
     private func bottom(_ w:CGFloat, _ h:CGFloat) -> some View {
-        HStack(spacing:0) {
+        let address = typing.emailKeys || typing.field == .url || (typing.webKeys && !emoji)
+        let leading = address ? 2.5*w - (switcher == nil ? 0 : 1.12*w) : 1.25*w
+        let actionWidth = (typing.webKeys && !emoji ? 1.75 : 2.5)*w + outerInset
+        return HStack(spacing:0) {
             Button(action:changeLayout) {
                 tile(typing.symbols || emoji ? "ABC" : "123",fill:control)
                     .transaction { $0.animation = nil }
                     .padding(.leading,outerInset).contentShape(Rectangle())
             }
-            .frame(width:w*1.25+outerInset)
+            .frame(width:leading+outerInset)
             .contextMenu {
+                if typing.webKeys && !emoji && searchHeader == nil {
+                    Button("Emoji",systemImage:"face.smiling",action:openEmoji)
+                }
                 Button(marginGuideVisible ? "Hide side tap areas" : "Show side tap areas") {
                     if systemBackdrop { guideHidden.toggle() } else { showMargins.toggle() }
                 }
@@ -1051,7 +1159,7 @@ struct Board: View {
                 Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
             }
             if let switcher { switcher.frame(width:w*1.12) }
-            if !typing.field.literal && searchHeader == nil {
+            if !address && !typing.field.literal && searchHeader == nil {
                 if emoji {
                     deleteKey.frame(width:1.25*w)
                 } else {
@@ -1063,14 +1171,14 @@ struct Board: View {
             if typing.field == .url {
                 Button { typing.tap(".") } label: { tile(".") }
                 Button { typing.tap("/") } label: { tile("/") }
-                Button { typing.insertVerbatim(".com") } label: { tile(".com") }
+                domainKey(.com,width:w*5/3,height:h,w:w,actionWidth:actionWidth)
             } else {
                 spaceKey
                 if typing.emailKeys {
-                    Button { typing.tap("@") } label: { tile("@") }.frame(width:w)
-                    Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
-                } else if typing.field == .normal && typing.inputLayout == .webSearch {
-                    Button { typing.tap(".") } label: { tile(".") }.frame(width:w)
+                    Button { typing.tap("@") } label: { tile("@") }.frame(width:1.25*w)
+                    domainKey(nil,width:1.25*w,height:h,w:w,actionWidth:actionWidth)
+                } else if typing.webKeys && !emoji {
+                    domainKey(nil,width:w,height:h,w:w,actionWidth:actionWidth)
                 } else if typing.field == .normal && typing.inputLayout == .social {
                     Button { typing.tap("@") } label: { tile("@") }.frame(width:w)
                     Button { typing.tap("#") } label: { tile("#") }.frame(width:w)
@@ -1083,10 +1191,13 @@ struct Board: View {
                     .foregroundStyle(prominent ? (action == .emergency ? Color.white : colors.actionText) : ink)
                     .padding(.trailing,outerInset).contentShape(Rectangle())
             }
-            .frame(width:w*2.5+outerInset)
+            .frame(width:actionWidth)
             .accessibilityLabel(action.label)
             .disabled(typing.returnDisabled)
         }.frame(height:h).disabled(calibrating)
+        // The grid uses zIndex 1 for letter previews. Lift the address row
+        // above it so the domain picker can cover the bottom letter row.
+        .zIndex(address ? 2 : 0)
     }
     private func numbers(_ h:CGFloat) -> some View {
         VStack(spacing:0) {
@@ -1203,6 +1314,7 @@ struct Board: View {
             #endif
         }
         .onChange(of:typing.field) { _,_ in resetPanels() }
+        .onChange(of:typing.inputLayout) { _,_ in resetPanels() }
         .onChange(of:typing.options) { _,_ in showSnippets = false }
         .onDisappear { resetPanels(); showMargins = false }
     }

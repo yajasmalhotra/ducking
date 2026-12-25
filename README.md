@@ -134,7 +134,8 @@ The picker requests PG-rated results directly from GIPHY in pages of 12, in prov
 ## Input fields
 
 - Ducking follows the app’s capitalization setting for sentences, each word, all characters or no automatic capitals. In a marked name field, the default sentence setting capitalizes each name component, including O’Connor and Jean-Luc. Tap Shift to override one letter.
-- Name fields keep the spelling you type. Word-capitalized and all-caps fields also skip automatic corrections and typing history. Email and URL layouts keep lowercase entry and domain shortcuts. The host app supplies these field types.
+- Name fields keep the spelling you type. Word-capitalized and all-caps fields also skip automatic corrections and typing history. Email and URL layouts keep lowercase entry. The host app supplies these field types.
+- Hold **.** in email and web search, or **.com** in a URL field. Release for **.com**, slide to select **.net**, **.org**, the regional ending or **.edu**, or drag away to cancel. Tapping the dedicated web-search period keeps the preceding spelling intact. A protected email login accepts a chosen ending without inspecting what you typed. In web search, hold **123** to open Emoji.
 
 ## Paste, snippets and AutoFill
 
@@ -237,6 +238,8 @@ Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand
 Enable Ducking in Settings, select it with the globe and complete or skip calibration once. Install updates in place on that simulator. Run `xcrun simctl list devices` to find its ID, then `zsh scripts/open-practice.sh <simulator-id>`. The launcher boots the saved device and focuses Practice. It leaves the keyboard selection and Full Access setting alone.
 
 For isolated learning tests, shut down the configured simulator and use `xcrun simctl clone <simulator-id> "Ducking Test"`. Pass the returned ID to the launcher. The copy inherits app data and keyboard settings, so use a dedicated test device with no personal data. Keep the original for future sessions.
+
+For bottom-row comparisons, run `testAppleAddressReference` on a 440 × 956 pt simulator with Apple’s English keyboard selected. On a matching simulator with Ducking selected, run `testDomainKeys` and `testDomainRelease`. The tests use the same email, URL and web search fields in KeyboardHost. Compare the screenshot attachments for each layout. The Apple reference uses iOS 27.3. The regional ending depends on the simulator locale.
 
 For AutoFill testing, install the simulator build on a disposable 440 × 956 pt iPhone running iOS 27 with Ducking selected and English next in the keyboard list. Open `Tests/Host/KeyboardHost.xcodeproj` and choose the **KeyboardUITests** scheme. Run `testCodeBoxes` and `testManualCodeBoxes` to check a six-field form with a synthetic leading-zero code. Run `VerificationSwitchTests` last because it waits through code expiry and then switches the active keyboard. These tests run App Intents directly. Check spoken Siri invocation and actual Mail and Messages suggestions separately on hardware. Keep real verification codes out of recordings and logs.
 

@@ -333,6 +333,30 @@ enum ReturnAction:String, CaseIterable {
 
 enum InputLayout { case standard, webSearch, social }
 
+// Keep the defaults in visual order, with .com under a stationary hold.
+enum AddressEnding:CaseIterable {
+    case net, org, com, regional, edu
+
+    static func country(_ region:String?) -> String {
+        guard let region, region.utf8.count == 2, region.utf8.allSatisfy({
+            (65...90).contains($0) || (97...122).contains($0)
+        }) else { return ".io" }
+        let code = region.lowercased()
+        return code == "gb" ? ".uk" : "." + code
+    }
+
+    static let local = country(Locale.current.region?.identifier)
+    var label:String {
+        switch self {
+        case .net: return ".net"
+        case .org: return ".org"
+        case .com: return ".com"
+        case .regional: return Self.local
+        case .edu: return ".edu"
+        }
+    }
+}
+
 enum SuggestionBar {
     enum Shortcut: String, CaseIterable {
         case automatic, paste, snippets, hidden

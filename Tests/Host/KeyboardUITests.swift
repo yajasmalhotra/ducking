@@ -603,6 +603,101 @@ final class KeyboardUITests: XCTestCase {
         expectText(app.textFields["sample"],"duck",ignoreCase:true)
     }
 
+    // Run on a disposable simulator with the stock English keyboard selected.
+    // Exercise the same host traits as the extension tests below.
+    @MainActor func testAppleAddressReference() throws {
+        let app = XCUIApplication()
+        for scenario in ["email","url","web"] {
+            app.launchArguments = ["--field="+scenario]
+            app.launch()
+            guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+            XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+            guard app.keys.firstMatch.waitForExistence(timeout:3) else { throw XCTSkip("Requires Apple’s keyboard") }
+            let tip = app.staticTexts.matching(NSPredicate(format:"label CONTAINS[c] %@", "sliding your finger")).firstMatch
+            if tip.waitForExistence(timeout:1.5) { app.buttons["Continue"].tap() }
+            let keys = app.keys.allElementsBoundByIndex.filter { $0.frame.midY > 820 && $0.frame.midY < 888 }
+            let centers:[CGFloat]
+            switch scenario {
+            case "email": centers = [59,167,248,302]
+            case "url": centers = [59,149,221,293]
+            default: centers = [59,215,340]
+            }
+            for x in centers {
+                XCTAssertTrue(keys.contains { abs($0.frame.midX-x) < 2 })
+            }
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = "Stock" + scenario
+            shot.lifetime = .keepAlways
+            add(shot)
+            guard let suffix = keys.first(where:{ $0.label == ".com" }) ??
+                    keys.first(where:{ $0.label == "." || $0.label == "period" }) else {
+                return XCTFail("No address ending key")
+            }
+            print("Holding " + scenario)
+            suffix.press(forDuration:3)
+            expectText(app.textFields["sample"],".com")
+        }
+    }
+
+    // Same bottom-row centers as the stock reference at 440 pt. Exercise
+    // the touch surface itself, including the hold and drag through the popup.
+    @MainActor func testDomainKeys() throws {
+        for (scenario,x) in [("email",302.0),("url",293.0),("web",340.0)] {
+            let (app,enter,tap) = try typingFixture(scenario)
+            let field = app.textFields["sample"]
+            func point(_ x:Double,_ y:Double) -> XCUICoordinate {
+                app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956))
+            }
+            func start() {
+                if scenario == "email" { enter("sam"); tap(248,852) }
+                enter("teh")
+            }
+            let prefix = scenario == "email" ? "sam@teh" : "teh"
+            start()
+            tap(x,852)
+            expectText(field,prefix+(scenario == "url" ? ".com" : "."),ignoreCase:true)
+            app.buttons["Clear"].tap()
+            start()
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = "Ducking" + scenario
+            shot.lifetime = .keepAlways
+            add(shot)
+            print("Holding " + scenario)
+            point(x,852).press(forDuration:2.7)
+            expectText(field,prefix+".com",ignoreCase:true)
+            app.buttons["Clear"].tap()
+            start()
+            // Drag up to .org, one slot left of the highlighted .com.
+            let org = scenario == "email" ? 191.0 : scenario == "url" ? 137.0 : 238.0
+            point(x,852).press(forDuration:0.56,thenDragTo:point(org,795),
+                               withVelocity:XCUIGestureVelocity(rawValue:480),thenHoldForDuration:0.1)
+            expectText(field,prefix+".org",ignoreCase:true)
+        }
+    }
+
+    @MainActor func testDomainRelease() throws {
+        let (app,enter,tap) = try typingFixture("email")
+        let field = app.textFields["sample"]
+        func point(_ x:Double,_ y:Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956))
+        }
+        enter("a")
+        tap(248,852)
+        enter("teh")
+        let velocity = XCUIGestureVelocity(rawValue:480)
+        point(302,852).press(forDuration:0.55,thenDragTo:point(236,652),
+                             withVelocity:velocity,thenHoldForDuration:0.1)
+        expectText(field,"a@teh")
+        // A period tap still works after a cancelled hold. Selecting
+        // two positions left along the key row should finish with .net.
+        tap(302,852)
+        expectText(field,"a@teh.")
+        print("Holding email")
+        point(302,852).press(forDuration:2.7,thenDragTo:point(167,852),
+                             withVelocity:velocity,thenHoldForDuration:0.1)
+        expectText(field,"a@teh.net")
+    }
+
     func testAddressActions() throws {
         let (app,enter,tap) = try typingFixture("email")
         let field = app.textFields["sample"]

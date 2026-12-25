@@ -83,7 +83,11 @@ final class Typing: ObservableObject {
         }
     }
     @Published var returnAction:ReturnAction = .return
-    @Published var inputLayout:InputLayout = .standard
+    @Published var inputLayout:InputLayout = .standard {
+        didSet { if oldValue != inputLayout { addressSession &+= 1 } }
+    }
+    private(set) var addressSession:UInt = 0
+    var webKeys:Bool { field == .normal && inputLayout == .webSearch && !protectedInput }
     @Published private(set) var returnDisabled = false
     var requiresText = false
     var hostHasText: () -> Bool = { true }
@@ -491,6 +495,7 @@ final class Typing: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
+        addressSession &+= 1
         if codeSession != nil { codeSession = nil }
         closeAgent()
         endDelete()
@@ -1514,6 +1519,30 @@ final class Typing: ObservableObject {
         insertVerbatim(action.suffix)
     }
 
+    // A hold may finish after focus moves. Treat each choice like a
+    // literal key, including on a protected email login. Never inspect
+    // login text to infer a suffix or feed it to the prediction engine.
+    func addressKey(_ ending:AddressEnding?,session:UInt) {
+        guard session == addressSession, emailKeys || field == .url || webKeys else { return }
+        let value = ending?.label ?? "."
+        if protectedInput {
+            guard autoFillPurpose == .emailLogin else { return }
+            endDelete()
+            shiftTime = -.infinity
+            insert(value)
+            refresh()
+        } else {
+            let hasDot = ending != nil && context()?.last == "."
+            insertVerbatim(hasDot ? String(value.dropFirst()) : value)
+        }
+    }
+
+    private static let domainEndings:[String] = {
+        var values = [".com",".org",".net",".edu",".io",".co",".dev",".app",".ai"]
+        if !values.contains(AddressEnding.local) { values.append(AddressEnding.local) }
+        return values
+    }()
+
     private static func addressActions(_ text:String,email:Bool) -> [InlineAction] {
         guard !text.contains(where: \.isWhitespace) else { return [] }
         var host = text.lowercased()[...]
@@ -1539,9 +1568,8 @@ final class Typing: ObservableObject {
         }
         guard !host.isEmpty else { return [] }
         let partial = host.lastIndex(of:".").map { String(host[$0...]) } ?? ""
-        let endings = [".com",".org",".net",".edu",".io",".co",".dev",".app",".ai"]
-        guard !endings.contains(partial) || partial == ".co" else { return [] }
-        return endings.filter { $0 != partial && $0.hasPrefix(partial) }.prefix(3).map {
+        guard !domainEndings.contains(partial) || partial == ".co" else { return [] }
+        return domainEndings.filter { $0 != partial && $0.hasPrefix(partial) }.prefix(3).map {
             InlineAction(label:$0,suffix:String($0.dropFirst(partial.count)))
         }
     }

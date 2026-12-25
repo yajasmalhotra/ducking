@@ -247,6 +247,28 @@ do {
     }
     expect(actions(.url,"https://example.com/docs").isEmpty && actions(.email,"user@@").isEmpty,
            "no completions for paths or invalid addresses")
+    expect(AddressEnding.country("CA") == ".ca" && AddressEnding.country("GB") == ".uk" &&
+           AddressEnding.country("us") == ".us" && AddressEnding.country("419") == ".io" &&
+           AddressEnding.country(nil) == ".io", "regional domain and fallback")
+    expect(AddressEnding.allCases.map(\.label) == [".net",".org",".com",AddressEnding.local,".edu"],
+           "stationary domain hold selects the middle .com")
+    _ = actions(.url,"https://teh.")
+    editor.addressKey(.com,session:editor.addressSession)
+    expect(before == "https://teh.com","domain key avoids duplicate dot")
+    _ = actions(.email,"a@sample")
+    editor.addressKey(.regional,session:editor.addressSession)
+    expect(before == "a@sample"+AddressEnding.local,"local ending inserted once")
+    let stale = editor.addressSession
+    editor.endSession()
+    editor.addressKey(.org,session:stale)
+    expect(before == "a@sample"+AddressEnding.local,"stale domain hold cannot follow focus")
+    _ = actions(.normal,"teh")
+    editor.inputLayout = .webSearch
+    let web = editor.addressSession
+    editor.inputLayout = .standard
+    editor.addressKey(.com,session:web)
+    editor.addressKey(.com,session:editor.addressSession)
+    expect(before == "teh","no address insertion in ordinary text")
     expect(actions(.normal,"12.50 * 4 =") == ["50"],"exact decimal result")
     if let answer = editor.inlineActions.first {
         editor.perform(answer)
@@ -303,6 +325,10 @@ do {
     for c in "teh@ig.io" { editor.tap(String(c)) }
     expect(host == "teh@ig.io" && !editor.returnDisabled && reads == 0 && !editor.midWord,
            "email login stays literal without a document snapshot or tap run")
+    editor.addressKey(.org,session:editor.addressSession)
+    expect(host == "teh@ig.io.org" && reads == 0 && editor.inlineActions.isEmpty,
+           "a protected email can add a literal domain without reading the login")
+    host = "teh@ig.io"
     editor.openAgent()
     editor.insertVerbatim("paste")
     expect(editor.agentSession == nil && editor.inlineActions.isEmpty && editor.options.isEmpty &&
