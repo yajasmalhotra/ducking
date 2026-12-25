@@ -196,6 +196,19 @@ private final class Stub:URLProtocol {
         precondition(tools("giphy").items == [.gifs])
         precondition(ToolSearch("giphy",target:"Spanish",custom:[]).items.isEmpty)
         precondition(ToolSearch("quick fix",target:"Spanish",custom:[]).items.isEmpty)
+        let samples = ["outside","outgoing","far outpost","far\r\nout","out","à côté","cafe\u{301}", "🇨🇦\tOut"]
+        func found(_ query:String) -> [String] {
+            ToolSearch(query,target:"English",custom:[],snippets:samples).items.compactMap {
+                if case .snippet(let text) = $0 { return text }
+                return nil
+            }
+        }
+        precondition(found("OUT") == ["out","far\r\nout","🇨🇦\tOut","outside","outgoing","far outpost"])
+        precondition(found("out fa") == ["far outpost","far\r\nout"])
+        precondition(found("ar out") == ["far outpost","far\r\nout"])
+        precondition(found("café") == ["cafe\u{301}"])
+        precondition(found("🇨🇦") == ["🇨🇦\tOut"])
+        precondition(found("côté à") == ["à côté"])
         precondition(tools("paris").items.isEmpty && tools("25 usd to eur").items.isEmpty)
         print("Local command ranking and writing preview checks passed")
         let fields = SmartPaste.fields("Booking ID: ABC1234 on January 14, 2027. Tracking number 1Z1234567890123456")

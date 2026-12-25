@@ -1,5 +1,16 @@
 # Ducking keyboard benchmarks
 
+## Build 152 · Tool search
+
+Compared with [build 151](https://github.com/yajasmalhotra/ducking/commit/88806fd), ASCII queries now scan ASCII labels for whole words, prefixes and partial matches without splitting each label. Unicode queries and labels still use Swift’s string matching. The [local fixture](Human/README.md#local-tool-search) ran in order A B B A A B. Each cell is the median of three run percentiles on this Mac. Each run timed 600 queries after 30 warm-ups.
+
+| Matcher | 151 median | 152 median | 151 p95 | 152 p95 |
+|---|---:|---:|---:|---:|
+| Inline action | 33.4 µs | 4.8 µs | 85.7 µs | 12.8 µs |
+| Submitted search | 383.4 µs | 18.0 µs | 682.5 µs | 52.2 µs |
+
+The fixture totals stayed at 1,008 inline and 1,050 submitted. A separate comparison of 4,400 generated queries against the old implementation found identical ordered results and inline choices. These timings exclude the UI and model generation. The fixture uses long synthetic snippets and timings varied with system load.
+
 ## Build 150 · Tool search
 
 The [local matcher fixture](Human/README.md#local-tool-search) compares two implementations of the new ranking rules. Build 149 used different matching rules and had no live shortcut. Both versions here used the same synthetic commands, keys, snippets and queries. A split every label into words. B first rejected labels missing a search term, so most long snippets never needed splitting.

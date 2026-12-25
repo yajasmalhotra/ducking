@@ -130,15 +130,50 @@ struct ToolSearch {
     let items:[Item]
     let suggested:WritingChoice?
 
+    private enum Match:Int { case missing, interior, prefix, whole }
+
+    // Scan common ASCII labels without splitting a paragraph into strings.
+    // The weakest term sets the rank. Defer Unicode to Swift's string matcher.
+    private static func asciiRank(_ label:String,_ aliases:String,_ terms:[[UInt8]]) -> Match? {
+        func space(_ c:UInt8) -> Bool { c == 32 || (9...13).contains(c) }
+        var text = aliases.isEmpty ? label : label+" "+aliases
+        return text.withUTF8 { bytes in
+            guard bytes.allSatisfy({ $0 < 128 }) else { return nil }
+            var weakest = Match.whole
+            for term in terms {
+                var best = Match.missing
+                for start in bytes.indices where bytes[start] == term[0] {
+                    let end = start + term.count
+                    if end > bytes.count { break }
+                    guard bytes[start..<end].elementsEqual(term) else { continue }
+                    if start == 0 || space(bytes[start-1]) {
+                        if end == bytes.count || space(bytes[end]) { best = .whole; break }
+                        best = .prefix
+                    } else if best == .missing { best = .interior }
+                }
+                if best == .missing { return .missing }
+                if best.rawValue < weakest.rawValue { weakest = best }
+            }
+            return weakest
+        }
+    }
+
     init(_ query:String, target:String, custom:[String], keys:[String] = [], snippets:[String] = [],
          canReview:Bool = false, canGIF:Bool = false) {
         let words = query.lowercased().split(whereSeparator:\.isWhitespace)
         let phrase = words.joined(separator:" ")
         let browsing = words.isEmpty
+        let terms = !browsing && phrase.utf8.allSatisfy { $0 < 128 } ? words.map { Array($0.utf8) } : []
         func rank(_ title:String, _ aliases:String = "") -> Int? {
             if browsing { return 0 }
             let label = title.lowercased()
             if label == phrase { return 0 }
+            if !terms.isEmpty, let score = Self.asciiRank(label,aliases,terms) {
+                if score == .missing { return nil }
+                if score == .whole && terms.count == 1 { return 1 }
+                if label.hasPrefix(phrase) { return 2 }
+                return score == .interior ? 4 : 3
+            }
             // Most saved snippets do not match. Avoid splitting a whole
             // paragraph into words until every search term is present.
             guard words.allSatisfy({ label.contains($0) || aliases.contains($0) }) else { return nil }
