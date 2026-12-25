@@ -2350,6 +2350,37 @@ final class KeyboardUITests: XCTestCase {
     }
     #endif
 
+    @MainActor func testChangeCase() throws {
+        let (app,enter,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        let tools = app.buttons["Keyboard tools"].firstMatch
+        enter("hello")
+        expectText(field,"hello",ignoreCase:true)
+        func select() throws {
+            field.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)).doubleTap()
+            tools.tap()
+            let change = app.buttons["Change case"].firstMatch
+            guard change.waitForExistence(timeout:4) else {
+                captureScreen("CaseMissing")
+                throw NSError(domain:"No local case tool",code:1)
+            }
+            change.tap()
+        }
+        try select()
+        for name in ["UPPERCASE","lowercase","Capitalize Words","Sentence case"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.isHittable,name)
+        }
+        captureScreen("CasePreview")
+        app.buttons["Back to keyboard"].firstMatch.tap()
+        expectText(field,"Hello")
+        try select()
+        app.buttons["UPPERCASE"].firstMatch.tap()
+        expectText(field,"HELLO")
+        try select()
+        app.buttons["lowercase"].firstMatch.tap()
+        expectText(field,"hello")
+    }
+
     // Use an empty disposable simulator. Never replace an existing key or
     // submit a question from this test. Transport is tested with URLProtocol.
     func testAgentConnection() throws {

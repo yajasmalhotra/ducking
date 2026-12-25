@@ -526,6 +526,7 @@ struct Board: View {
     var allowPaste = false
     var autoFillSwitch: ((Bool) -> AnyView)? = nil
     @State private var toolsOpen = false
+    @State private var selectionActive = false
     @State private var showingGIFs = false
     var searchHeader: AnyView? = nil
     @State private var choosingShortcut = false
@@ -1181,6 +1182,7 @@ struct Board: View {
                     stopGestures()
                     choosingShortcut = false
                     toolsHint = nil
+                    selectionActive = typing.hasSelection
                     toolsOpen = true
                 } label: {
                     Image(systemName:"square.grid.2x2.fill")
@@ -1237,6 +1239,39 @@ struct Board: View {
         .accessibilityAddTraits(shortcut == choice ? .isSelected : [])
     }
 
+    private func casePanel(_ edit:Typing.CaseEdit) -> some View {
+        VStack(spacing:8) {
+            HStack {
+                HeaderIcon(symbol:"chevron.left",label:"Back to tools") { typing.cancelCase() }
+                Text("Change case").font(.headline).frame(maxWidth:.infinity)
+                HeaderIcon(symbol:"keyboard",label:"Back to keyboard") { resetPanels() }
+            }
+            GlassEffectContainer(spacing:6) {
+                ForEach([[Typing.LetterCase.upper,.lower],[.words,.sentence]],id:\.self) { row in
+                    HStack(spacing:8) {
+                        ForEach(row,id:\.self) { style in
+                            Button {
+                                if typing.changeCase(style,id:edit.id) { toolsOpen = false }
+                                else { toolsHint = "Selection changed" }
+                            } label: {
+                                VStack(spacing:3) {
+                                    Text(style.rawValue).font(.system(size:14,weight:.semibold))
+                                    Text(verbatim:style.apply(edit.source)).font(.system(size:13))
+                                        .foregroundStyle(.secondary).privacySensitive()
+                                }
+                                .lineLimit(1).frame(maxWidth:.infinity,maxHeight:.infinity)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.glass).buttonBorderShape(.roundedRectangle(radius:16))
+                            .accessibilityLabel(style.rawValue)
+                        }
+                    }
+                }
+            }
+            .modifier(PanelEntrance())
+        }.padding(.horizontal,12).padding(.bottom,10)
+    }
+
     private var toolsPanel: some View {
         VStack(spacing:10) {
             HStack(spacing:6) {
@@ -1286,10 +1321,17 @@ struct Board: View {
                     }
                 } else {
                     HStack(spacing:10) {
-                        tool("Review","wand.and.stars") {
-                            toolsOpen = false
-                            typing.proofread()
-                        }.disabled(!typing.canReview).opacity(typing.canReview ? 1 : 0.45)
+                        if selectionActive {
+                            tool("Change case","textformat") {
+                                toolsHint = nil
+                                if !typing.previewCase() { toolsHint = "Select a shorter passage" }
+                            }
+                        } else {
+                            tool("Review","wand.and.stars") {
+                                toolsOpen = false
+                                typing.proofread()
+                            }.disabled(!typing.canReview).opacity(typing.canReview ? 1 : 0.45)
+                        }
                         tool("Snippets","text.badge.plus") {
                             if typing.preferences.snippets.isEmpty {
                                 toolsHint = "Save snippets in Personalize keyboard."
@@ -1508,7 +1550,9 @@ struct Board: View {
                     numbers(h)
                 } else if toolsOpen && !calibrating && typing.permitsTextTools {
                     #if os(iOS)
-                    if let session = typing.agentSession, typing.permitsTextTools {
+                    if let edit = typing.caseEdit {
+                        casePanel(edit)
+                    } else if let session = typing.agentSession, typing.permitsTextTools {
                         AgentPanel(fullAccess:allowPaste,settings:typing.preferences,close:typing.closeAgent,
                                    selection:{ typing.agentSelection(session:session) }) { answer,selection in
                             guard typing.agentSession == session else { return }
@@ -1593,6 +1637,7 @@ struct Board: View {
         .onDisappear { resetPanels(); showMargins = false }
     }
     private func resetPanels() {
+        typing.cancelCase()
         typing.closeAgent()
         toolsOpen = false
         showingGIFs = false

@@ -116,6 +116,57 @@ struct SystemVocabulary: Sendable {
 }
 
 final class Typing: ObservableObject {
+    enum LetterCase:String, CaseIterable {
+        case upper = "UPPERCASE", lower = "lowercase", words = "Capitalize Words", sentence = "Sentence case"
+        func apply(_ text:String) -> String {
+            switch self {
+            case .upper: return text.uppercased()
+            case .lower: return text.lowercased()
+            case .words,.sentence:
+                var start = true
+                var result = ""
+                for c in text.lowercased() {
+                    if c.isLetter {
+                        result += start ? c.uppercased() : String(c)
+                        start = false
+                    } else {
+                        result.append(c)
+                        if self == .words {
+                            if c != "'" && c != "’" && !c.isNumber { start = true }
+                        } else if c.isNewline || ".!?。！？".contains(c) {
+                            start = true
+                        }
+                    }
+                }
+                return result
+            }
+        }
+    }
+    struct CaseEdit {
+        let id = UUID()
+        let source:String
+    }
+    var localSelection:()->String? = { nil }
+    @Published private(set) var caseEdit:CaseEdit?
+    var hasSelection:Bool { permitsTextTools && localSelection()?.isEmpty == false }
+    func previewCase() -> Bool {
+        guard permitsTextTools, let source = localSelection(), !source.isEmpty,
+              source.utf8.count <= 8192 else { return false }
+        caseEdit = CaseEdit(source:source)
+        return true
+    }
+    func cancelCase() {
+        if caseEdit != nil { caseEdit = nil }
+    }
+    func changeCase(_ style:LetterCase, id:UUID) -> Bool {
+        guard let edit = caseEdit, edit.id == id else { return false }
+        cancelCase()
+        guard permitsTextTools, let selected = localSelection(),
+              selected.utf8.elementsEqual(edit.source.utf8) else { return false }
+        let result = style.apply(selected)
+        if result != selected { insertVerbatim(result) }
+        return true
+    }
     @Published var options = [String]()
     @Published private(set) var agentSession:UUID?
     var permitsTextTools:Bool { !protectedInput && !field.numeric && field != .numbersAndPunctuation }
@@ -606,6 +657,7 @@ final class Typing: ObservableObject {
         if let data = try? JSONEncoder().encode(profile) { defaults?.set(data,forKey:storageKey) }
     }
     func endSession() {
+        cancelCase()
         addressSession &+= 1
         if codeSession != nil { codeSession = nil }
         closeAgent()

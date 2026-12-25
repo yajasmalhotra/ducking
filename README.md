@@ -106,6 +106,8 @@ Under **Personalize keyboard → Keyboard colors**, choose a suggestion highligh
 
 The four-square button opens Keyboard tools. The plain keyboard icon returns to typing. The pin chooses a shortcut. The best suggestion keeps its full touch target even where the colored glass is inset from the top corner.
 
+Select text in an app and open **Keyboard tools → Change case**. Preview uppercase, lowercase, capitalized words or sentence case. Tap a preview to replace the selection or tap the keyboard icon to cancel. This runs on device without Full Access or an API key. For text longer than 8 KiB, select a shorter passage.
+
 ### Ask your AI agent on iPhone
 
 Ducking is free and has no AI subscription. Bring an API key from one or more providers. Requests go directly to the provider, whose charges and data policies apply. A chat subscription is separate from API access.

@@ -323,6 +323,31 @@ do {
     expect(editor.agentSession == nil,"agent disabled for verification codes")
     expect(editor.agentSelection(session:writing) == nil && reads == 0,"no reading a protected field")
 }
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var selected = "DON’T STOP.  IT'S ME!\nhello 🌍"
+    var edited = ""
+    var reads = 0
+    editor.localSelection = { reads += 1; return selected }
+    editor.insert = { edited = $0 }
+    expect(Typing.LetterCase.words.apply(selected) == "Don’t Stop.  It's Me!\nHello 🌍","word case preserves contractions")
+    expect(Typing.LetterCase.sentence.apply(selected) == "Don’t stop.  It's me!\nHello 🌍","sentence case preserves spacing")
+    expect(Typing.LetterCase.upper.apply("straße") == "STRASSE","case expansion")
+    expect(editor.previewCase(),"preview selected text")
+    let old = editor.caseEdit!.id
+    selected = "Changed"
+    expect(!editor.changeCase(.upper,id:old) && edited.isEmpty,"do not change a stale selection")
+    expect(editor.previewCase(),"new selection")
+    let current = editor.caseEdit!.id
+    expect(!editor.changeCase(.lower,id:old) && editor.changeCase(.upper,id:current) && edited == "CHANGED","only current preview inserts")
+    expect(editor.caseEdit == nil && !editor.changeCase(.lower,id:current),"commit once")
+    selected = String(repeating:"x",count:8193)
+    expect(!editor.previewCase(),"bounded preview")
+    selected = "sensitive"
+    editor.configureField(.normal,capitalization:.none,autoFill:.code,predictions:false)
+    reads = 0
+    expect(!editor.hasSelection && !editor.previewCase() && reads == 0,"never inspect protected selections")
+}
 // A host sends the same traits repeatedly while the user changes pages.
 do {
     let editor = Typing(url:nil,defaults:nil)
