@@ -594,6 +594,7 @@ struct CalibrationExercise: View {
 
     private var word:some View {
         let prompt = session.currentPrompt
+        let nudge = retry && !reduceMotion
         return HStack(spacing:2) {
             ForEach(Array(prompt.word.enumerated()),id:\.offset) { i,letter in
                 Text(String(letter))
@@ -609,6 +610,15 @@ struct CalibrationExercise: View {
         .font(.system(.largeTitle,design:.rounded,weight:.semibold))
         .lineLimit(1).minimumScaleFactor(0.55)
         .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
+        // A second miss leaves the same "Try again" text on screen. Nudge
+        // the prompt on each miss, keeping the keys completely stationary.
+        .keyframeAnimator(initialValue:CGFloat.zero,trigger:session.retries) { content, x in
+            content.offset(x:nudge ? x : 0)
+        } keyframes: { _ in
+            CubicKeyframe(-4,duration:0.055)
+            CubicKeyframe(3,duration:0.08)
+            CubicKeyframe(0,duration:0.07)
+        }
         .accessibilityElement(children:.ignore)
         .accessibilityIdentifier("ducking.word")
         .accessibilityLabel("\(prompt.word), next letter \(String(session.target ?? " "))")
@@ -625,7 +635,7 @@ struct CalibrationExercise: View {
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(retry ? Color.primary : Color.duckingDetail)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                .contentTransition(reduceMotion ? .identity : .numericText(countsDown:false))
+                .contentTransition(reduceMotion || retry ? .identity : .numericText(value:Double(session.count)))
                 .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
                 .accessibilityLabel(retry ? again : count + " letters")
                 .accessibilityIdentifier("ducking.progress")
@@ -677,7 +687,7 @@ struct CalibrationExercise: View {
                     Text(restart != nil ? "Continue calibration" : welcome ? "Welcome to Ducking" : "Calibrate touch")
                         .font(compact ? .title.bold() : .largeTitle.bold())
                         .minimumScaleFactor(0.84).accessibilityAddTraits(.isHeader)
-                    Text("Tap the highlighted keys at your usual pace. Ducking learns where your thumbs land.")
+                    Text("Tap the highlighted keys as you type. Ducking learns where your thumbs land.")
                         .font(.body).foregroundStyle(Color.duckingDetail)
                         .frame(maxWidth:338)
                         .accessibilityIdentifier("ducking.calibrationHelp")
@@ -723,14 +733,20 @@ struct CalibrationExercise: View {
                     session.accept(point,now:time)
                     retry = before == session.count
                     if session.finished { complete() }
-                },calibrationFooter:footer)
+                },calibrationUndo:session.canUndo ? undo : nil,calibrationFooter:footer)
                 .frame(height:height+footer)
             }
         }
+        .onChange(of:landscape) { session.breakSequence() }
         .onAppear {
             keyboard.capitalize = false
             keyboard.apply(.load())
         }
+    }
+
+    private func undo() {
+        session.undo()
+        retry = false
     }
 }
 

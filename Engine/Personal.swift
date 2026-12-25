@@ -286,6 +286,10 @@ struct Calibration {
     private(set) var count = 0
     private(set) var retries = 0
     private(set) var profile = TouchProfile()
+    // At most one aggregate per prompt letter, in memory only. Restoring
+    // the profile also reverses side, pace, spread and direction updates.
+    private var history = [TouchProfile]()
+    var canUndo:Bool { !history.isEmpty && !finished }
     private var lastTime = -Double.infinity
     private var origin: Point?
     var target: Character? { Self.text.dropFirst(count).first }
@@ -337,11 +341,31 @@ struct Calibration {
         session.profile = saved.profile
         return session
     }
+    mutating func breakSequence() {
+        lastTime = -.infinity
+        origin = nil
+    }
+    mutating func undo() {
+        guard canUndo, let previous = history.popLast() else { return }
+        profile = previous
+        count -= 1
+        breakSequence()
+    }
     mutating func accept(_ point:Point, now:Double) {
         guard let letter = target, let center = Layout.centers[letter] else { return }
-        guard point.distance(center) < 0.80 else { retries += 1; return }
+        guard point.distance(center) < 0.80 else {
+            retries += 1
+            breakSequence()
+            return
+        }
+        history.append(profile)
         profile.learn([.init(point:point,fast:now-lastTime < 0.17,origin:origin)],word:String(letter))
         count += 1
+        if finished {
+            history.removeAll()
+            breakSequence()
+            return
+        }
         origin = point
         lastTime = now
     }

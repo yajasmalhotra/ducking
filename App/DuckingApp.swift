@@ -123,6 +123,13 @@ private struct PracticeLetters:View {
                     home
                 } else {
                     Welcome(step:$setup)
+                        #if targetEnvironment(simulator)
+                        .transformEnvironment(\.dynamicTypeSize) { size in
+                            if ProcessInfo.processInfo.arguments.contains("--ducking-welcome-large-text") {
+                                size = .accessibility5
+                            }
+                        }
+                        #endif
                 }
             }
             .sheet(isPresented:guideBinding(inSettings:false)) { guide }
@@ -611,7 +618,10 @@ private struct Welcome: View {
         }
         .sensoryFeedback(.success,trigger:step) { _,new in new == .calibrated }
         .onChange(of:scene) { _,phase in
-            if phase == .inactive && step == .welcome { session.pause() }
+            if phase == .inactive && step == .welcome {
+                session.breakSequence()
+                session.pause()
+            }
             if phase == .active && step != .welcome && didOpenSettings { returned = true }
         }
         .alert("Open Settings to add Ducking",isPresented:$settingsUnavailable) {
@@ -631,9 +641,13 @@ private struct Welcome: View {
         ScrollView {
             VStack(alignment:.leading,spacing:24) {
                 if step == .calibrated {
-                    Label(typeSize.isAccessibilitySize ? "Saved" : "Calibration saved",systemImage:"checkmark.circle.fill")
-                        .accessibilityLabel("Calibration saved")
-                        .foregroundStyle(.green).font(.headline)
+                    Label {
+                        Text(typeSize.isAccessibilitySize ? "Saved" : "Calibration saved")
+                    } icon: {
+                        Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    .accessibilityLabel("Calibration saved")
+                    .font(.headline)
                 } else {
                     mark(62)
                 }
@@ -648,9 +662,9 @@ private struct Welcome: View {
                         instruction("keyboard","Type “hello” to try your keyboard.")
                     }
                 } else {
-                    instruction("gear","From the main Settings screen, go to General → Keyboard → Keyboards.")
-                    instruction("keyboard","Tap Add New Keyboard and choose Ducking.")
-                    instruction("globe","Come back here to practice. Hold the globe key to switch keyboards.")
+                    instruction("gear","In Settings, tap General → Keyboard → Keyboards.")
+                    instruction("keyboard","Tap Add New Keyboard, then Ducking.")
+                    instruction("globe","Come back here to practice. Hold the globe to switch keyboards.")
                 }
                 DisclosureGroup(returned ? "Can’t find Ducking?" : "Settings opened somewhere else?") {
                     Text(returned
@@ -720,9 +734,10 @@ private struct Welcome: View {
 
     private func instruction(_ symbol:String, _ text:LocalizedStringKey) -> some View {
         HStack(alignment:.firstTextBaseline,spacing:14) {
-            Image(systemName:symbol).font(.title2).foregroundStyle(.tint)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(minWidth:30)
-                .accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize {
+                Image(systemName:symbol).font(.title2).foregroundStyle(.tint)
+                    .frame(minWidth:30).accessibilityHidden(true)
+            }
             Text(text).font(.body)
         }
     }

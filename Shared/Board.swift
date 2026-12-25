@@ -560,6 +560,7 @@ struct Board: View {
     }
     var target: Character?
     var calibrationTap: ((Point,Double)->Void)?
+    var calibrationUndo: (() -> Void)?
     var calibrationFooter:CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -788,7 +789,10 @@ struct Board: View {
     private func commit(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat, _ time:Double, _ duration:Double, rollover:Bool = false, motion:SwipeMotion? = nil) {
         guard let start = path.first, !trackpad else { return }
         if let gridControl {
-            guard !calibrating else { return }
+            if calibrating {
+                if gridControl == .delete { calibrationUndo?() }
+                return
+            }
             if gridControl == .shift { shiftKey() }
             if gridControl == .delete { stopDelete() }
             return
@@ -852,6 +856,7 @@ struct Board: View {
                 portrait:portraitExtension,calibrating:calibrating,target:target,pressed:symbolSlide?.key.map { String($0) } ?? pressed,
                 key:keyFill,ink:ink,accent:accent == key ? keyFill : accent,accentInk:colors.actionText))
                 .equatable()
+                .accessibilityHidden(calibrating)
             #if !os(iOS)
             if typing.preferences.swipeSensitivity != .off && trail.count > 3 && bubble == nil && choices.isEmpty && !typing.symbols && !typing.field.literal && !calibrating {
                 Path { path in path.addLines(Array(trail.suffix(55))) }
@@ -861,7 +866,7 @@ struct Board: View {
             #endif
         }
         .frame(width:10*w,height:3*h)
-        .contentShape(Rectangle())
+        .contentShape(calibrating ? [] : .interaction,Rectangle())
         .overlay(alignment:.bottom) {
             HStack(spacing:0) {
                 Button(action:shiftKey) {
@@ -869,10 +874,25 @@ struct Board: View {
                          icon:!showingSymbols,fill:typing.shift && !showingSymbols && dark ? Color.white : control)
                         .foregroundStyle(typing.shift && !showingSymbols ? Color.black : ink)
                         .padding(.trailing,TapGrid.controlSpacing*w)
-                }.frame(width:1.5*w).contentShape(Rectangle())
+                }.frame(width:1.5*w).contentShape(Rectangle()).disabled(calibrating)
+                    .accessibilityHidden(calibrating)
                 Spacer()
-                deleteKey.padding(.leading,TapGrid.controlSpacing*w).frame(width:1.5*w)
-            }.frame(height:h).disabled(calibrating || trackpad)
+                Group {
+                    if calibrating {
+                        // The contact surface commits one undo per lift. Never
+                        // start the editor's delete timer or its word gesture.
+                        Button { calibrationUndo?() } label: {
+                            tile(gridControl == .delete ? "delete.left.fill" : "delete.left",icon:true,fill:control)
+                                .foregroundStyle(calibrationUndo == nil ? Color.secondary : ink)
+                        }
+                        .accessibilityLabel("Undo last calibration tap")
+                        .accessibilityIdentifier("ducking.undoCalibration")
+                        .disabled(calibrationUndo == nil)
+                    } else {
+                        deleteKey
+                    }
+                }.padding(.leading,TapGrid.controlSpacing*w).frame(width:1.5*w)
+            }.frame(height:h).disabled(trackpad)
         }
         #if os(iOS)
         .overlay {
@@ -884,7 +904,10 @@ struct Board: View {
         #endif
         .overlay { preview(w,h).allowsHitTesting(false).accessibilityHidden(true) }
         .frame(width:10*w+2*outerInset,height:3*h+topSlop,alignment:.bottom)
-        .contentShape(Rectangle())
+        // During calibration Delete is the grid's only accessible button.
+        // A grid-wide interaction shape would move its activation to G/H.
+        // Raw taps still go through the full-size contact surface below.
+        .contentShape(calibrating ? [] : .interaction,Rectangle())
         .overlay(alignment:.top) {
             if showMargins && !systemBackdrop { marginGuide(tapGrid(w,h)) }
         }
@@ -1406,6 +1429,8 @@ struct Board: View {
             .accessibilityLabel(action.label)
             .disabled(typing.returnDisabled)
         }.frame(height:h).disabled(calibrating)
+            .opacity(calibrating ? 0.55 : 1)
+            .accessibilityHidden(calibrating)
         // The grid uses zIndex 1 for letter previews. Lift the address row
         // above it so the domain picker can cover the bottom letter row.
         .zIndex(address ? 2 : 0)

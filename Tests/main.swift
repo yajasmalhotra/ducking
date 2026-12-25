@@ -2280,6 +2280,12 @@ do {
     let resumed = Calibration.resume(from:url,now:issued.addingTimeInterval(86399))
     expect(resumed?.target == "o" && resumed?.count == 7 && resumed?.currentPrompt.index == 1,
            "interrupted welcome resumes mid-word")
+    var resumedExercise = resumed!
+    resumedExercise.undo()
+    expect(!resumedExercise.canUndo && resumedExercise.count == 7,"undo history stays in memory")
+    resumedExercise.accept(Layout.centers["o"]!,now:5)
+    resumedExercise.undo()
+    expect(!resumedExercise.canUndo && resumedExercise.target == "o","resumed calibration can undo new taps")
     for c in "quickbr" {
         let old = exercise.profile.center(c,fast:true)!
         let new = resumed?.profile.center(c,fast:true)
@@ -2298,6 +2304,40 @@ do {
     expect(!FileManager.default.fileExists(atPath:url.path),"no incomplete profile after finishing")
 }
 do {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    func snapshot(_ session:Calibration) -> Data { try! encoder.encode(session.profile) }
+    var session = Calibration()
+    var snapshots = [Data]()
+    for letter in "quickbrownfoxjumpsoverthelazydo" {
+        snapshots.append(snapshot(session))
+        let point = Layout.centers[letter]!
+        session.accept(Point(point.x+0.2,point.y-0.1),now:Double(session.count)*0.11)
+    }
+    for previous in snapshots.reversed() {
+        session.undo()
+        expect(snapshot(session) == previous,"undo restores all touch aggregates across repeated letters")
+    }
+    session.undo()
+    expect(!session.canUndo && session.target == "q","delete at start is a no-op")
+    let q = Layout.centers["q"]!
+    let u = Layout.centers["u"]!
+    session.accept(q,now:1)
+    session.accept(u,now:1.05)
+    session.undo()
+    expect(session.target == "u" && session.canUndo,"undo only removes the last accepted letter")
+    session.accept(u,now:1.1)
+    var spaced = Calibration()
+    spaced.accept(q,now:1)
+    spaced.accept(u,now:2)
+    expect(snapshot(session) == snapshot(spaced),"retyping after undo starts a fresh motion")
+    var missed = Calibration()
+    missed.accept(q,now:1)
+    missed.accept(q,now:1.05)
+    missed.accept(u,now:1.1)
+    expect(missed.retries == 1 && snapshot(missed) == snapshot(spaced),"retry doesn't teach spurious speed or direction")
+}
+do {
     var lesson = Calibration()
     for word in Calibration.prompts {
         for (offset,letter) in word.enumerated() {
@@ -2306,7 +2346,8 @@ do {
             lesson.accept(Layout.centers[letter]!,now:Double(lesson.count))
         }
     }
-    expect(lesson.finished && lesson.currentPrompt.word.isEmpty,"calibration ends after the final tap")
+    lesson.undo()
+    expect(lesson.finished && !lesson.canUndo && lesson.currentPrompt.word.isEmpty,"calibration ends after the final tap")
 
     let code = VerificationCode(" 031459 ",now:issued)!
     let shared = "031 459"

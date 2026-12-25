@@ -997,7 +997,8 @@ final class KeyboardUITests: XCTestCase {
         guard action.waitForExistence(timeout:4) else {
             throw NSError(domain:"Ducking action missing",code:1)
         }
-        action.tap()
+        // Aim at the icon in the upper half of the Share Sheet cell.
+        action.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.35)).tap()
     }
 
     @MainActor func testDirectOffer() throws { try checkOffer(selection:false) }
@@ -2296,8 +2297,17 @@ final class KeyboardUITests: XCTestCase {
     // Exercise real touch locations, independent of any accessibility labels
     // or debug state. The compact phone has no globe/microphone footer.
     @MainActor func testCompactCalibration() throws {
+        try compactCalibration(large:false)
+    }
+
+    @MainActor func testCompactCalibrationLargeText() throws {
+        try compactCalibration(large:true)
+    }
+
+    @MainActor private func compactCalibration(large:Bool) throws {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         app.launchArguments = ["--ducking-first-launch"]
+        if large { app.launchArguments.append("--ducking-welcome-large-text") }
         app.launch()
         guard app.frame.size == CGSize(width:375,height:667) else { throw XCTSkip("Requires 375 × 667") }
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -2307,7 +2317,7 @@ final class KeyboardUITests: XCTestCase {
         let skip = app.buttons["ducking.skipCalibration"]
         func capture(_ name:String) {
             let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-            shot.name = name
+            shot.name = large ? name+"AX" : name
             shot.lifetime = .keepAlways
             add(shot)
         }
@@ -2343,9 +2353,26 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(skip.waitForExistence(timeout:5))
         capture("First")
         check("q")
+        let undo = app.buttons["ducking.undoCalibration"]
+        XCTAssertTrue(undo.exists && !undo.isEnabled)
         tap("p")
         XCTAssertTrue(progress.label.contains("again"))
         capture("Retry")
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:597/667.0)).tap()
+        check("q")
+        for key in "quickb" { tap(key) }
+        XCTAssertTrue(undo.isEnabled)
+        // A hold must never start normal editor repeat or undo a word.
+        let delete = app.coordinate(withNormalizedOffset:CGVector(dx:0.93,dy:597/667.0))
+        delete.press(forDuration:0.65)
+        XCTAssertEqual(prompt.label,"Tap B")
+        delete.tap()
+        XCTAssertEqual(prompt.label,"Tap K")
+        XCTAssertTrue(progress.label.hasPrefix("4 of 32"))
+        capture("BackOneWord")
+        for _ in 0..<4 { delete.tap() }
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertEqual(prompt.label,"Tap Q")
         for (i,key) in "quickbrownfoxjumpsoverthelazydog".enumerated() {
             if i == 5 || i == 10 {
                 XCUIDevice.shared.orientation = i == 5 ? .landscapeLeft : .portrait
@@ -2358,7 +2385,10 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(practice.waitForExistence(timeout:5))
         capture("Completed")
         XCTAssertTrue(app.staticTexts["Calibration saved"].exists)
+        let firstStep = app.staticTexts["In Settings, tap General → Keyboard → Keyboards."]
+        XCTAssertTrue(firstStep.exists)
         let settings = app.buttons["ducking.settings"]
+        XCTAssertLessThan(firstStep.frame.minY,settings.frame.minY-60)
         XCTAssertTrue(settings.isHittable)
         XCTAssertTrue(practice.isHittable)
         XCTAssertLessThanOrEqual(settings.frame.maxY,practice.frame.minY)
@@ -2407,8 +2437,18 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertTrue(progress.label.hasPrefix("7 of 32"))
         XCTAssertTrue(restart.isHittable && skip.isHittable)
         captureScreen("Resumed")
+        let undo = app.buttons["ducking.undoCalibration"]
+        XCTAssertTrue(undo.exists && !undo.isEnabled)
         tapCalibrationKey("o",in:app)
         XCTAssertEqual(prompt.label,"Tap W")
+        XCTAssertTrue(undo.isEnabled)
+        XCTAssertTrue(undo.frame.contains(CGPoint(x:408,y:797)),"Delete key bounds \(undo.frame)")
+        XCTAssertLessThanOrEqual(undo.frame.width,65)
+        XCTAssertLessThanOrEqual(undo.frame.height,56)
+        undo.tap()
+        if prompt.label != "Tap O" { captureScreen("UndoMiss") }
+        XCTAssertEqual(prompt.label,"Tap O")
+        XCTAssertFalse(undo.isEnabled)
         restart.tap()
         XCTAssertEqual(prompt.label,"Tap Q")
         XCTAssertFalse(restart.exists)
@@ -2564,9 +2604,22 @@ final class KeyboardUITests: XCTestCase {
         practice.tap()
         XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
         let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
-        guard ready.waitForExistence(timeout:12) else {
+        // iOS can keep the English keyboard selected in Practice even
+        // when the same simulator uses Ducking in the test host.
+        let apple = app.keys.matching(NSPredicate(format:"label ==[c] 'h'")).firstMatch
+        if !ready.waitForExistence(timeout:4), apple.exists {
+            let hint = app.descendants(matching:.any)["ducking.chooseKeyboard"].firstMatch
+            XCTAssertTrue(hint.isHittable)
+            capture("ChooseDucking")
+            for _ in 0..<3 {
+                app.coordinate(withNormalizedOffset:CGVector(dx:46.0/440,dy:912.0/956)).tap()
+                if ready.waitForExistence(timeout:4) { break }
+            }
+            XCTAssertFalse(hint.exists)
+        }
+        guard ready.waitForExistence(timeout:8) else {
             capture("Practice pending")
-            return XCTFail("Keyboard failed to appear")
+            return XCTFail("Missing Ducking prompt. Keyboard visible: \(app.keyboards.firstMatch.exists), English keyboard active: \(apple.exists)")
         }
         capture("Practice")
         for (x,y) in [(263.0,740.0),(111,684),(394,740),(394,740),(373,684)] {
