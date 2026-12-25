@@ -539,6 +539,7 @@ struct CalibrationExercise: View {
     let welcome: Bool
     let exit: () -> Void
     var complete: () -> Void = {}
+    var restart:(()->Void)? = nil
     @StateObject private var keyboard = Typing(url:nil,defaults:nil)
     @State private var retry = false
     @State private var showMark = false
@@ -558,6 +559,31 @@ struct CalibrationExercise: View {
             .accessibilityHidden(true)
     }
 
+    private var promptLine:some View {
+        // Adjacent words keep their identities as the next one moves to
+        // the center. Leave the full width to the target at larger sizes.
+        let current = session.currentPrompt.index
+        return HStack(spacing:10) {
+            ForEach((current-1)...(current+1),id:\.self) { index in
+                Group {
+                    if index == current {
+                        word
+                    } else {
+                        Text(Calibration.prompts.indices.contains(index) ? Calibration.prompts[index] : "")
+                            .font(.system(.title3,design:.rounded,weight:.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth:.infinity)
+                .transition(reduceMotion ? .identity : .opacity)
+            }
+        }
+        .frame(maxWidth:380)
+        .animation(reduceMotion ? nil : .smooth(duration:0.2),value:current)
+    }
+
     private var word:some View {
         let prompt = session.currentPrompt
         return HStack(spacing:2) {
@@ -567,7 +593,7 @@ struct CalibrationExercise: View {
                     .overlay(alignment:.bottom) {
                         if i == prompt.offset {
                             Capsule().fill(Color.accentColor).frame(height:3)
-                                .matchedGeometryEffect(id:"letter",in:cursor)
+                                .matchedGeometryEffect(id:prompt.index,in:cursor)
                         }
                     }
             }
@@ -608,10 +634,24 @@ struct CalibrationExercise: View {
         .accessibilityIdentifier(welcome ? "ducking.skipCalibration" : "ducking.cancelCalibration")
     }
 
+    @ViewBuilder private var restartButton:some View {
+        if let restart {
+            Button {
+                retry = false
+                restart()
+            } label: {
+                Label("Start over",systemImage:"arrow.counterclockwise")
+                    .labelStyle(.iconOnly).frame(width:44,height:44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("ducking.restartCalibration")
+        }
+    }
+
     private func portrait(compact:Bool) -> some View {
         VStack(spacing:0) {
             HStack {
-                if welcome && compact { mark(38) }
+                if welcome && compact && restart == nil { mark(38) }
+                restartButton
                 Spacer()
                 exitButton
             }
@@ -626,20 +666,25 @@ struct CalibrationExercise: View {
                             }
                             .padding(.bottom,12)
                     }
-                    Text(welcome ? "Welcome to Ducking" : "Calibrate touch")
+                    Text(restart != nil ? "Continue calibration" : welcome ? "Welcome to Ducking" : "Calibrate touch")
                         .font(compact ? .title.bold() : .largeTitle.bold())
                         .minimumScaleFactor(0.84).accessibilityAddTraits(.isHeader)
                     Text("Tap the highlighted keys at your usual pace. Ducking learns where your thumbs land.")
                         .font(.body).foregroundStyle(Color.duckingDetail)
                         .frame(maxWidth:338)
+                        .accessibilityIdentifier("ducking.calibrationHelp")
                 }.fixedSize(horizontal:false,vertical:true)
+                // Two lines fit between the toolbar and prompt on a
+                // home-button iPhone, including at the largest text size.
                 Text("Tap each highlighted key.")
-                    .font(.headline).fixedSize(horizontal:false,vertical:true)
+                    .font(.headline).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    .fixedSize(horizontal:false,vertical:true)
+                    .accessibilityIdentifier("ducking.calibrationHelp")
                 // The strip directly above the keys always names the next tap.
                 Color.clear.frame(height:0)
             }
             Spacer(minLength:12)
-            word
+            if typeSize > .large { word } else { promptLine }
             progress.padding(.top,compact ? 12 : 20)
             Spacer(minLength:16)
         }
@@ -656,7 +701,8 @@ struct CalibrationExercise: View {
             let footer = !landscape && bottom > 0 ? max(0,75-bottom) : 0
             VStack(spacing:0) {
                 if landscape {
-                    HStack(spacing:24) {
+                    HStack(spacing:restart == nil ? 24 : 12) {
+                        restartButton
                         word
                         progress
                         exitButton

@@ -267,13 +267,52 @@ struct Calibration {
     private var origin: Point?
     var target: Character? { Self.text.dropFirst(count).first }
     var finished: Bool { count == Self.text.count }
-    var currentPrompt:(word:String,offset:Int) {
+    var currentPrompt:(word:String,offset:Int,index:Int) {
         var offset = count
-        for word in Self.prompts {
-            if offset < word.count { return (word,offset) }
+        for (index,word) in Self.prompts.enumerated() {
+            if offset < word.count { return (word,offset,index) }
             offset -= word.count
         }
-        return ("",0)
+        return ("",0,Self.prompts.count)
+    }
+
+    // The welcome exercise can be interrupted before preferences exist.
+    // Only retain aggregate offsets and a position in the fixed exercise.
+    // Never carry a touch origin or timing across the interruption.
+    private struct Checkpoint:Codable {
+        let exercise:String
+        let date:Date
+        let count:Int
+        let profile:TouchProfile
+    }
+    static var checkpointURL:URL {
+        URL.cachesDirectory.appendingPathComponent("ducking-welcome.json")
+    }
+    static func discardCheckpoint(at url:URL = checkpointURL) {
+        try? FileManager.default.removeItem(at:url)
+    }
+    func pause(at url:URL = checkpointURL,now:Date = Date()) {
+        guard count > 0, !finished else { Self.discardCheckpoint(at:url); return }
+        let checkpoint = Checkpoint(exercise:Self.text,date:now,count:count,profile:profile)
+        do {
+            try JSONEncoder().encode(checkpoint).write(to:url,options:Preferences.fileOptions)
+        } catch {
+            // Never roll back to an older attempt if a new write fails.
+            Self.discardCheckpoint(at:url)
+        }
+    }
+    static func resume(from url:URL = checkpointURL,now:Date = Date()) -> Self? {
+        guard let data = try? Data(contentsOf:url) else { return nil }
+        guard let saved = try? JSONDecoder().decode(Checkpoint.self,from:data),
+              saved.exercise == text, (1..<text.count).contains(saved.count),
+              (0..<86400).contains(now.timeIntervalSince(saved.date)) else {
+            discardCheckpoint(at:url)
+            return nil
+        }
+        var session = Calibration()
+        session.count = saved.count
+        session.profile = saved.profile
+        return session
     }
     mutating func accept(_ point:Point, now:Double) {
         guard let letter = target, let center = Layout.centers[letter] else { return }

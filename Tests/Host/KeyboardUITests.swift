@@ -1719,6 +1719,12 @@ final class KeyboardUITests: XCTestCase {
             XCTAssertTrue(app.frame.contains(progress.frame))
             XCTAssertFalse(word.frame.intersects(progress.frame))
             XCTAssertFalse(skip.frame.intersects(word.frame))
+            if !landscape {
+                let help = app.staticTexts["ducking.calibrationHelp"]
+                guard help.exists else { return XCTFail("Missing portrait calibration instructions") }
+                XCTAssertGreaterThanOrEqual(help.frame.minY,skip.frame.maxY)
+                XCTAssertLessThanOrEqual(help.frame.maxY,word.frame.minY)
+            }
             XCTAssertTrue(skip.isHittable)
             XCTAssertLessThanOrEqual(max(word.frame.maxY,progress.frame.maxY),prompt.frame.minY)
             XCTAssertLessThanOrEqual(prompt.frame.maxY,landscape ? 209 : 462)
@@ -1769,6 +1775,77 @@ final class KeyboardUITests: XCTestCase {
             let point = CGVector(dx:(220+delta*43.3)/440,dy:(685+Double(index)*56)/956)
             app.coordinate(withNormalizedOffset:point).tap()
         }
+    }
+
+    @MainActor func testInterruptedCalibration() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        let prompt = app.staticTexts["ducking.tapPrompt"]
+        let restart = app.buttons["ducking.restartCalibration"]
+        let progress = app.staticTexts["ducking.progress"]
+        let skip = app.buttons["ducking.skipCalibration"]
+        func relaunch() {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for:.runningBackground,timeout:5) || app.state == .runningBackgroundSuspended)
+            app.terminate()
+            app.launchArguments = []
+            app.launch()
+        }
+        XCTAssertTrue(skip.waitForExistence(timeout:5))
+        XCTAssertFalse(restart.exists)
+        captureScreen("Welcome")
+        for c in "quickbr" { tapCalibrationKey(c,in:app) }
+        XCTAssertEqual(prompt.label,"Tap O")
+        captureScreen("Brown")
+        relaunch()
+        guard prompt.waitForExistence(timeout:5), prompt.label == "Tap O" else {
+            captureScreen("LostProgress")
+            return XCTFail("Expected to resume on letter 8, saw "+prompt.label)
+        }
+        XCTAssertTrue(progress.label.hasPrefix("7 of 32"))
+        XCTAssertTrue(restart.isHittable && skip.isHittable)
+        captureScreen("Resumed")
+        tapCalibrationKey("o",in:app)
+        XCTAssertEqual(prompt.label,"Tap W")
+        restart.tap()
+        XCTAssertEqual(prompt.label,"Tap Q")
+        XCTAssertFalse(restart.exists)
+        relaunch()
+        XCTAssertTrue(skip.waitForExistence(timeout:5))
+        XCTAssertEqual(prompt.label,"Tap Q")
+        for c in "qui" { tapCalibrationKey(c,in:app) }
+        relaunch()
+        XCTAssertTrue(restart.waitForExistence(timeout:5))
+        XCTAssertEqual(prompt.label,"Tap C")
+        skip.tap()
+        XCTAssertTrue(app.buttons["ducking.settings"].waitForExistence(timeout:4))
+        XCTAssertFalse(app.staticTexts["Calibration saved"].exists)
+        relaunch()
+        XCTAssertTrue(app.buttons["ducking.settings"].waitForExistence(timeout:4))
+        XCTAssertFalse(skip.exists)
+    }
+
+    @MainActor func testInterruptedSettings() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        app.buttons["ducking.skipCalibration"].tap()
+        app.buttons["ducking.settings"].tap()
+        let settings = XCUIApplication(bundleIdentifier:"com.apple.Preferences")
+        XCTAssertTrue(settings.wait(for:.runningForeground,timeout:8))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        captureScreen("AfterSettings")
+        guard app.staticTexts["Try Ducking"].waitForExistence(timeout:4) else {
+            return XCTFail("Expected the practice lesson after returning from Settings")
+        }
+        XCTAssertTrue(app.buttons["ducking.settings"].isHittable)
+        app.buttons["ducking.openPractice"].tap()
+        let tip = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        XCTAssertTrue(tip.waitForExistence(timeout:12))
     }
 
     @MainActor func testRecalibration() throws {

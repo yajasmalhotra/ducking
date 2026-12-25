@@ -2225,6 +2225,39 @@ expect(text == "teh ","do not autocorrect externally supplied text")
 let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let issued = Date()
 do {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { Calibration.discardCheckpoint(at:url) }
+    var exercise = Calibration()
+    exercise.pause(at:url,now:issued)
+    expect(!FileManager.default.fileExists(atPath:url.path),"no checkpoint for an empty exercise")
+    for letter in "quickbr" {
+        let center = Layout.centers[letter]!
+        exercise.accept(Point(center.x+0.18,center.y+0.02),now:0.12*Double(exercise.count))
+    }
+    exercise.pause(at:url,now:issued)
+    let json = try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any]
+    expect(Set(json.keys) == ["exercise","date","count","profile"],"persist only exercise position and aggregates")
+    let resumed = Calibration.resume(from:url,now:issued.addingTimeInterval(86399))
+    expect(resumed?.target == "o" && resumed?.count == 7 && resumed?.currentPrompt.index == 1,
+           "interrupted welcome resumes mid-word")
+    for c in "quickbr" {
+        let old = exercise.profile.center(c,fast:true)!
+        let new = resumed?.profile.center(c,fast:true)
+        expect(new?.distance(old) == 0,"resume keeps learned thumb offsets")
+    }
+    expect(Calibration.resume(from:url,now:issued.addingTimeInterval(86400)) == nil &&
+           !FileManager.default.fileExists(atPath:url.path),"discard stale calibration")
+    exercise.pause(at:url,now:issued)
+    expect(Calibration.resume(from:url,now:issued.addingTimeInterval(-1)) == nil,"reject future checkpoint")
+    try Data("invalid".utf8).write(to:url)
+    expect(Calibration.resume(from:url) == nil && !FileManager.default.fileExists(atPath:url.path),
+           "malformed progress never blocks setup")
+    exercise.pause(at:url,now:issued)
+    while let next = exercise.target { exercise.accept(Layout.centers[next]!,now:Double(exercise.count)) }
+    exercise.pause(at:url)
+    expect(!FileManager.default.fileExists(atPath:url.path),"no incomplete profile after finishing")
+}
+do {
     var lesson = Calibration()
     for word in Calibration.prompts {
         for (offset,letter) in word.enumerated() {

@@ -50,6 +50,8 @@ import AuthenticationServices
         // Seed the persisted value once. An NSArgumentDomain override
         // would pin the app to Welcome even after completing setup.
         if ProcessInfo.processInfo.arguments.contains("--ducking-first-launch") {
+            Calibration.discardCheckpoint()
+            UserDefaults.standard.removeObject(forKey:"ducking.openedSettings")
             UserDefaults.standard.set(SetupStep.welcome.rawValue,forKey:"ducking.setup")
         }
     }
@@ -447,22 +449,29 @@ private enum SetupStep: String {
 private struct Welcome: View {
     @Binding var step: SetupStep
     @State private var session = Calibration()
+    @State private var resumed = false
     @State private var saveFailed = false
+    @State private var settingsUnavailable = false
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.scenePhase) private var scene
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var didOpenSettings = false
+    @AppStorage("ducking.openedSettings") private var didOpenSettings = false
     @State private var returned = false
     @State private var swipeEnabled = true
+
+    private func finish(_ next:SetupStep) {
+        Calibration.discardCheckpoint()
+        step = next
+    }
 
     private func save() {
         var settings = Preferences.load()
         settings.calibrate(session.profile)
         do {
             try settings.save()
-            step = .calibrated
+            finish(.calibrated)
         } catch { saveFailed = true }
     }
 
@@ -475,21 +484,38 @@ private struct Welcome: View {
     var body:some View {
         Group {
             if step == .welcome {
-                CalibrationExercise(session:$session,welcome:true,exit:{ step = .instructions },complete:save)
+                CalibrationExercise(session:$session,welcome:true,exit:{ finish(.instructions) },
+                                    complete:save,restart:resumed ? startOver : nil)
                     .transition(reduceMotion ? .identity : .opacity)
             } else {
                 instructions.transition(reduceMotion ? .identity : .move(edge:.trailing).combined(with:.opacity))
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration:0.32),value:step)
-        .onAppear { swipeEnabled = Preferences.load().swipeSensitivity != .off }
+        .onAppear {
+            swipeEnabled = Preferences.load().swipeSensitivity != .off
+            if step == .welcome {
+                if session.count == 0, let saved = Calibration.resume() {
+                    session = saved
+                    resumed = true
+                }
+            } else {
+                returned = didOpenSettings
+            }
+        }
         .sensoryFeedback(.success,trigger:step) { _,new in new == .calibrated }
         .onChange(of:scene) { _,phase in
-            if phase == .active && didOpenSettings { returned = true }
+            if phase == .inactive && step == .welcome { session.pause() }
+            if phase == .active && step != .welcome && didOpenSettings { returned = true }
+        }
+        .alert("Open Settings to add Ducking",isPresented:$settingsUnavailable) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Go to General → Keyboard → Keyboards → Add New Keyboard and choose Ducking.")
         }
         .alert("Couldn’t save calibration",isPresented:$saveFailed) {
             Button("Try again",action:save)
-            Button("Continue without saving",role:.cancel) { step = .instructions }
+            Button("Continue without saving",role:.cancel) { finish(.instructions) }
         } message: {
             Text("Your existing settings are unchanged. You can calibrate again in Personalize keyboard.")
         }
@@ -544,13 +570,13 @@ private struct Welcome: View {
         .safeAreaInset(edge:.bottom) {
             VStack(spacing:8) {
                 Button {
-                    if returned { step = .practice } else { openSettings() }
+                    if returned { openPractice() } else { openSettings() }
                 } label: {
                     Text(returned ? "Open Practice" : "Open Settings").frame(maxWidth:.infinity)
                 }.buttonStyle(.glassProminent).controlSize(.large)
                     .accessibilityIdentifier(returned ? "ducking.openPractice" : "ducking.settings")
                 Button {
-                    if returned { openSettings() } else { step = .practice }
+                    if returned { openSettings() } else { openPractice() }
                 } label: {
                     Text(returned ? "Open Settings" : "Open Practice")
                         .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
@@ -564,9 +590,26 @@ private struct Welcome: View {
         }
     }
 
+    private func startOver() {
+        Calibration.discardCheckpoint()
+        session = Calibration()
+        resumed = false
+    }
+
+    private func openPractice() {
+        didOpenSettings = false
+        step = .practice
+    }
+
     private func openSettings() {
-        guard let url = URL(string:UIApplication.openSettingsURLString) else { return }
-        openURL(url) { opened in didOpenSettings = opened }
+        guard let url = URL(string:UIApplication.openSettingsURLString) else {
+            settingsUnavailable = true
+            return
+        }
+        openURL(url) { opened in
+            if opened { didOpenSettings = true }
+            else { settingsUnavailable = true }
+        }
     }
 
     private func instruction(_ symbol:String, _ text:LocalizedStringKey) -> some View {
