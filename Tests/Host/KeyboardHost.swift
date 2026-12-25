@@ -134,6 +134,11 @@ import WebKit
             text = ""
             focused = true
         }
+        #if targetEnvironment(simulator)
+        if scenario == "--field=textcode" && ProcessInfo.processInfo.arguments.contains("--share-sample") {
+            ShareLink("Share sample",item:"09rB3z").accessibilityIdentifier("shareSample")
+        }
+        #endif
         if scenario == "--field=code" {
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--share-sample") {

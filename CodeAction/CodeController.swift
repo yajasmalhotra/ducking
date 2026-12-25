@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Only the controller ever holds the digits. Nothing is written until the
+// Only the controller ever holds the code. Nothing is written until the
 // user explicitly confirms a masked preview in the system action sheet.
 final class CodeController:UIViewController {
     private enum Step:Equatable {
@@ -63,7 +63,7 @@ final class CodeController:UIViewController {
     private func accept() {
         guard !finished, let selected, selected.valid(at:Date()) else { expire(); return }
         do {
-            try CodeHandoff.offer(selected.digits)
+            try CodeHandoff.offer(selected.value)
             finish(true)
         } catch {
             expiry?.cancel()
@@ -111,7 +111,7 @@ final class CodeController:UIViewController {
                             Text("Only use this code on a site you trust. This replaces any previous offer.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         case .invalid:
-                            message("Select just the code","Share one 4–8 digit code. Leave out links and the rest of the message.")
+                            message("Select just the code","Share 4–8 digits or 6–8 letters and digits together. Leave out links and the rest of the message.")
                         case .expired:
                             message("Selection expired","Select the code again to start a new offer.")
                         case .unavailable:

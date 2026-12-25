@@ -122,6 +122,7 @@ final class Typing: ObservableObject {
     @Published private(set) var autoFillPurpose:AutoFillPurpose = .none
     var protectedInput:Bool { field == .credential || autoFillPurpose != .none }
     var oneTimeCode:Bool { autoFillPurpose == .code }
+    var acceptsCodeLetters:Bool { oneTimeCode && field == .credential }
     var emailKeys:Bool { field == .email || autoFillPurpose == .emailLogin }
     @Published private(set) var codeSession:UUID?
     var emptyCodeField:()->Bool = { false }
@@ -135,9 +136,10 @@ final class Typing: ObservableObject {
     func insertCode(session:UUID,read:()->String?) {
         // Check focus before consuming a one-use Keychain item or Paste result.
         guard codeSession == session, oneTimeCode, emptyCodeField(),
-              let digits = read(), let value = VerificationCode(digits) else { return }
+              let raw = read(), let code = VerificationCode(raw),
+              acceptsCodeLetters || !code.requiresLetters else { return }
         codeSession = nil
-        insert(value.digits)
+        insert(code.value)
         if requiresText { returnDisabled = !hostHasText() }
     }
 

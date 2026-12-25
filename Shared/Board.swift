@@ -258,25 +258,30 @@ struct CodeCountdown:View {
 private struct VerificationBar:View {
     let switcher:((Bool) -> AnyView)?
     let paste:Bool
+    let allowLetters:Bool
     let submit:(()->String?)->Void
     @State private var code:VerificationCode.Preview?
     @State private var invalid = false
+    private var compatible:VerificationCode.Preview? {
+        guard let code, allowLetters || !code.requiresLetters else { return nil }
+        return code
+    }
     var body:some View {
-        let compact = code != nil || invalid
+        let compact = compatible != nil || invalid
         HStack(spacing:0) {
             // Keep the same UIKit input-mode control mounted, even if an
             // offer arrives or expires during a press on the keyboard switch.
             switcher?(compact).frame(minWidth:44,maxWidth:compact ? 44 : .infinity,minHeight:44)
             if invalid {
-                Text("Copy 4–8 digits").font(.subheadline)
+                Text(allowLetters ? "Copy only the code" : "Copy 4–8 digits").font(.subheadline)
                     .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
                     .task {
                         try? await Task.sleep(for:.seconds(2))
                         if !Task.isCancelled { invalid = false }
                     }
-            } else if let code {
+            } else if let code = compatible {
                 Button {
-                    submit { CodeHandoff.redeem(code.id) }
+                    submit { CodeHandoff.redeem(code.id,allowLetters:allowLetters) }
                     self.code = CodeHandoff.preview()
                 } label: {
                     let title = Text("Code \(code.masked)").monospacedDigit().lineLimit(1)
@@ -291,22 +296,25 @@ private struct VerificationBar:View {
                     .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Insert code ending in \(code.ending)")
+                .id(code.id)
                 Button {
                     CodeHandoff.discard(code.id)
                     self.code = CodeHandoff.preview()
                 } label: {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Discard code")
+                .id("discard-"+code.id.uuidString)
             }
             if paste {
                 PasteButton(payloadType:String.self) { items in
-                    guard items.count == 1, let value = VerificationCode(items[0]) else { invalid = true; return }
+                    guard items.count == 1, let selected = VerificationCode(items[0]),
+                          allowLetters || !selected.requiresLetters else { invalid = true; return }
                     invalid = false
                     submit {
-                        // Pasting the offered digits also uses that offer.
+                        // Pasting the offered code also uses that offer.
                         // Leave any unrelated pending code alone.
-                        if let code { CodeHandoff.discardIfMatching(code.id,digits:value.digits) }
-                        return value.digits
+                        if let code { CodeHandoff.discardIfMatching(code.id,value:selected.value) }
+                        return selected.value
                     }
                 }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
                 .accessibilityLabel("Paste verification code")
@@ -1019,7 +1027,7 @@ struct Board: View {
     @ViewBuilder private var autoFillBar:some View {
         #if os(iOS)
         if let session = typing.codeSession {
-            VerificationBar(switcher:autoFillSwitch,paste:allowPaste) { read in
+            VerificationBar(switcher:autoFillSwitch,paste:allowPaste,allowLetters:typing.acceptsCodeLetters) { read in
                 typing.insertCode(session:session,read:read)
             }.id(session)
         } else {

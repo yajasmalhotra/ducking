@@ -2272,7 +2272,7 @@ do {
     let shared = "031 459"
     let archived = try! NSKeyedArchiver.archivedData(withRootObject:shared as NSString,requiringSecureCoding:true)
     for data in [Data(shared.utf8),archived] {
-        expect(VerificationCode.sharedText(data)?.digits == code.digits,"accept one shared plain text selection")
+        expect(VerificationCode.sharedText(data)?.value == code.value,"accept one shared plain text selection")
     }
     let whole = try! NSKeyedArchiver.archivedData(withRootObject:"Use 031459" as NSString,requiringSecureCoding:true)
     let list = try! NSKeyedArchiver.archivedData(withRootObject:[shared] as NSArray,requiringSecureCoding:true)
@@ -2284,16 +2284,29 @@ do {
            "masked preview belongs to the offered code")
     expect(preview.interval == issued...issued.addingTimeInterval(60),"preview uses original deadline")
     expect(VerificationCode("041459",now:issued)?.preview != preview,"equal endings are distinct offers")
-    expect(code.digits == "031459" && code.masked == "••59","preserve and mask verification code")
+    expect(code.value == "031459" && code.masked == "••59","preserve and mask verification code")
     expect(code.valid(at:issued) && !code.valid(at:issued.addingTimeInterval(-1)) &&
            !code.valid(at:issued.addingTimeInterval(60)),"short verification code lifetime")
     for split in [" ","-","\u{00a0}","\u{202f}","\u{2009}","\u{2011}"] {
         let selected = VerificationCode("  031"+split+"459\n",now:issued)
-        expect(selected?.digits == code.digits && selected?.masked == code.masked &&
+        expect(selected?.value == code.value && selected?.masked == code.masked &&
                selected?.valid(at:issued) == true,"normalize a selected code before masking and storage")
     }
     for raw in ["0000","00000","000000","0000000","00000000"] {
-        expect(VerificationCode(raw)?.digits == raw,"preserve every leading zero")
+        expect(VerificationCode(raw)?.value == raw,"preserve every leading zero")
+    }
+    for raw in ["0b4AQ7","7Jk9MaX","01xVr9Q7","X0ABCDE","321K00"] {
+        let mixed = VerificationCode(raw,now:issued)!
+        expect(mixed.value == raw && mixed.preview.requiresLetters && mixed.valid(at:issued) &&
+               mixed.preview.masked == "••"+String(raw.suffix(2)),"preserve case in a masked mixed code")
+        let data = try JSONEncoder().encode(mixed)
+        let decoded = try JSONDecoder().decode(VerificationCode.self,from:data)
+        expect(decoded == mixed && !decoded.valid(at:issued.addingTimeInterval(60)),"mixed code expiry")
+        expect(VerificationCode.sharedText(Data(raw.utf8))?.value == raw,"mixed code from Share")
+    }
+    expect(!preview.requiresLetters,"digits work with either layout")
+    for raw in ["abcdef","ABCDE","AB123","12abcdef0","Q12 3F5","Q12-3F5","a1b_23","Ａb23CD","ᏟD3456","123ÄBC","ab12\nCD","a1b2\u{200B}CD"] {
+        expect(VerificationCode(raw) == nil,"reject non-codes and ambiguous mixed selections")
     }
     for invalid in ["", "code 031459", "987", "012345678", "123  456", "👇1234", "1234\n5678",
                     "1234 5678","123-4567","12-3456","123\u{200b}456","123\n456","123\t456",
@@ -2336,6 +2349,20 @@ do {
     editor.configureField(.credential,capitalization:.none,autoFill:.none,predictions:true)
     editor.insertCode(session:second,read:redeem)
     expect(output.isEmpty && editor.codeSession == nil,"no code handoff to unrelated credentials")
+    for layout in [Field.number,.decimal,.numbersAndPunctuation] {
+        editor.configureField(layout,capitalization:.none,autoFill:.code,predictions:true)
+        editor.refresh(external:true)
+        let id = editor.codeSession!
+        editor.insertCode(session:id) { "0b4AQ7" }
+        expect(!editor.acceptsCodeLetters && output.isEmpty && editor.codeSession == id,
+               "incompatible code leaves numeric receiver available")
+    }
+    editor.configureField(.credential,capitalization:.allCharacters,autoFill:.code,predictions:true)
+    editor.refresh(external:true)
+    let id = editor.codeSession!
+    editor.insertCode(session:id) { "0b4AQ7" }
+    expect(editor.acceptsCodeLetters && output == "0b4AQ7" && !editor.canUndo &&
+           !editor.predictions && editor.codeSession == nil,"insert mixed code literally once")
 }
 let transfer = Transfer(id:UUID(),text:"Keep my API intact.",created:issued)
 try transfer.save(to:file)

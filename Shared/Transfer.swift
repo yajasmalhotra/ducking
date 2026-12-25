@@ -38,7 +38,8 @@ struct Transfer: Codable {
 // messages, links, or domain-bound SMS payloads. Preserve leading zeroes.
 struct VerificationCode:Codable, Equatable, Sendable {
     let id:UUID
-    let digits:String
+    let value:String
+    var requiresLetters:Bool { !Self.isNumeric(value) }
     let issued:Date
     static let lifetime:TimeInterval = 60
 
@@ -51,12 +52,13 @@ struct VerificationCode:Codable, Equatable, Sendable {
         let canonical:String
         if raw.count == 7, " -\u{00A0}\u{2009}\u{202F}\u{2011}".contains(raw[raw.index(raw.startIndex,offsetBy:3)]) {
             canonical = String(raw.prefix(3) + raw.suffix(3))
+            guard Self.isNumeric(canonical) else { return nil }
         } else {
             canonical = raw
         }
         guard Self.accepts(canonical) else { return nil }
         id = UUID()
-        digits = canonical
+        value = canonical
         issued = now
     }
 
@@ -73,17 +75,26 @@ struct VerificationCode:Codable, Equatable, Sendable {
         return VerificationCode(text as String)
     }
 
+    private static func isNumeric(_ raw:String) -> Bool {
+        raw.utf8.allSatisfy { (48...57).contains($0) }
+    }
     private static func accepts(_ raw:String) -> Bool {
-        (4...8).contains(raw.utf8.count) && raw.utf8.allSatisfy { (48...57).contains($0) }
+        guard (4...8).contains(raw.utf8.count) else { return false }
+        if isNumeric(raw) { return true }
+        // A mixed code must be one contiguous ASCII token. Don't fold
+        // case, combine groups, or accept a word consisting only of letters.
+        return raw.utf8.count >= 6 && raw.utf8.contains { (48...57).contains($0) } &&
+            raw.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
     }
     func valid(at now:Date) -> Bool {
-        (0..<Self.lifetime).contains(now.timeIntervalSince(issued)) && Self.accepts(digits)
+        (0..<Self.lifetime).contains(now.timeIntervalSince(issued)) && Self.accepts(value)
     }
     // Views and their sleeping expiry tasks need only a masked preview.
     // Copy the suffix into its own String so it doesn't retain the source.
     struct Preview:Identifiable,Equatable,Sendable {
         let id:UUID
         let ending:String
+        let requiresLetters:Bool
         let interval:ClosedRange<Date>
         var masked:String { "••" + ending }
 
@@ -97,7 +108,8 @@ struct VerificationCode:Codable, Equatable, Sendable {
         }
     }
     var preview:Preview {
-        Preview(id:id,ending:String(digits.suffix(2)),interval:issued...issued.addingTimeInterval(Self.lifetime))
+        Preview(id:id,ending:String(value.suffix(2)),requiresLetters:requiresLetters,
+                interval:issued...issued.addingTimeInterval(Self.lifetime))
     }
     var masked:String { preview.masked }
 }
@@ -161,7 +173,7 @@ enum CodeHandoff {
         case invalid, unavailable
         var errorDescription:String? {
             switch self {
-            case .invalid: "Select just one 4–8 digit code. Keep any leading zeros."
+            case .invalid: "Select 4–8 digits or 6–8 letters and digits together. Keep any leading zeros."
             case .unavailable: "Unlock your iPhone and try again."
             }
         }
@@ -179,30 +191,47 @@ enum CodeHandoff {
         }
     }
 
-    // A new account ID for every offer lets a late tap delete only the
-    // specific item that was displayed. A second reader cannot redeem it.
-    private static var query:[String:Any] {
-        [kSecClass as String:kSecClassGenericPassword,
-         kSecAttrAccessGroup as String:"group.com.yajasmalhotra.ducking",
-         kSecAttrService as String:"com.yajasmalhotra.ducking.shortcut-code"]
-    }
+    // One account enforces a single pending offer across the Share Sheet
+    // and Shortcuts. The random token changes with the value in the same
+    // update, so an old tap or expiry can only discard its own offer.
+    private static let query:[String:Any] = {
+        var q:[String:Any] = [
+            kSecClass as String:kSecClassGenericPassword,
+            kSecAttrAccessGroup as String:"group.com.yajasmalhotra.ducking",
+            kSecAttrService as String:"com.yajasmalhotra.ducking.shortcut-code"
+        ]
+        // Retire only the previous version's ephemeral UUID accounts.
+        SecItemDelete(q as CFDictionary)
+        q[kSecAttrService as String] = "com.yajasmalhotra.ducking.verification-code"
+        q[kSecAttrAccount as String] = "pending"
+        return q
+    }()
     @discardableResult static func discard(_ id:UUID) -> Bool {
         var q = query
-        q[kSecAttrAccount as String] = id.uuidString
+        q[kSecAttrGeneric as String] = Data(id.uuidString.utf8)
         guard SecItemDelete(q as CFDictionary) == errSecSuccess else { return false }
         notify_post(changed)
         return true
     }
     static func offer(_ input:String) throws {
         guard let code = VerificationCode(input) else { throw Failure.invalid }
-        var item = query
-        item[kSecAttrAccount as String] = code.id.uuidString
+        let attributes:[String:Any] = [
+            kSecAttrGeneric as String:Data(code.id.uuidString.utf8),
+            kSecValueData as String:try JSONEncoder().encode(code)
+        ]
+        var item = query.merging(attributes) { _,new in new }
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        item[kSecValueData as String] = try JSONEncoder().encode(code)
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound,
-              SecItemAdd(item as CFDictionary,nil) == errSecSuccess else { throw Failure.unavailable }
-        notify_post(changed)
+        for _ in 0..<3 {
+            var status = SecItemAdd(item as CFDictionary,nil)
+            if status == errSecDuplicateItem {
+                status = SecItemUpdate(query as CFDictionary,attributes as CFDictionary)
+                if status == errSecItemNotFound { continue } // Redeemed during replacement.
+            }
+            guard status == errSecSuccess else { throw Failure.unavailable }
+            notify_post(changed)
+            return
+        }
+        throw Failure.unavailable
     }
     private static func current() -> VerificationCode? {
         var q = query
@@ -216,14 +245,15 @@ enum CodeHandoff {
         return code
     }
     static func preview() -> VerificationCode.Preview? { current()?.preview }
-    static func discardIfMatching(_ id:UUID, digits:String) {
+    static func discardIfMatching(_ id:UUID, value:String) {
         // Paste is independent of the offer. An equal suffix is insufficient.
-        guard let code = current(), code.id == id, code.digits == digits else { return }
+        guard let code = current(), code.id == id, code.value == value else { return }
         discard(id)
     }
-    static func redeem(_ id:UUID) -> String? {
-        guard let code = current(), code.id == id, discard(id), code.valid(at:Date()) else { return nil }
-        return code.digits
+    static func redeem(_ id:UUID,allowLetters:Bool) -> String? {
+        guard let code = current(), code.id == id, allowLetters || !code.requiresLetters,
+              discard(id), code.valid(at:Date()) else { return nil }
+        return code.value
     }
 }
 #endif

@@ -409,6 +409,99 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"1")
     }
 
+    @MainActor func testMixedCodeFields() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=webcode"]
+        app.launch()
+        let fields = app.webViews.textFields
+        let text = fields["Text code"].firstMatch
+        let numeric = fields["Numeric code"].firstMatch
+        let firstBox = fields["Digit 1"].firstMatch
+        let offer = app.buttons["Insert code ending in Q7"]
+        let switcher = app.buttons["Switch for AutoFill"]
+        guard text.waitForExistence(timeout:6) else { return XCTFail("No web input") }
+        text.tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout:5))
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"0b4AQ7").run()
+        XCTAssertTrue(offer.waitForExistence(timeout:5))
+        captureScreen("MixedOffer")
+        for input in [numeric,firstBox] {
+            input.tap()
+            XCTAssertTrue(offer.waitForNonExistence(timeout:4))
+            XCTAssertTrue(switcher.waitForExistence(timeout:4))
+            XCTAssertFalse(app.buttons["Discard code"].exists)
+            text.tap()
+            XCTAssertTrue(offer.waitForExistence(timeout:5))
+        }
+        // The replacement looks identical when masked. The case and
+        // leading zero must survive the page's uppercase keyboard trait.
+        try await actions["OfferCodeIntent"].makeIntent(code:"01xVr9Q7").run()
+        try await Task.sleep(for:.milliseconds(500))
+        offer.tap()
+        expectText(text,"01xVr9Q7")
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        XCTAssertFalse(app.buttons["Keyboard tools"].exists)
+        captureScreen("MixedFilled")
+        numeric.tap()
+        XCTAssertFalse(offer.exists)
+        XCTAssertEqual(numeric.value as? String,"Numeric code")
+    }
+
+    @MainActor func testReplacingPressedOffer() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,_) = try typingFixture("code")
+        let sample = app.textFields["sample"]
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"001931").run()
+        let old = app.buttons["Insert code ending in 31"]
+        guard old.waitForExistence(timeout:5) else { return XCTFail("No initial offer") }
+        let latest = app.buttons["Insert code ending in 62"]
+        let change = Task.detached {
+            try await Task.sleep(for:.milliseconds(700))
+            let intents = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+            try await intents["OfferCodeIntent"].makeIntent(code:"006962").run()
+            return ContinuousClock.now
+        }
+        old.press(forDuration:2.5)
+        let released = ContinuousClock.now
+        let replaced = try await change.value
+        XCTAssertLessThan(replaced,released,"Replacement must finish before the press ends")
+        guard latest.waitForExistence(timeout:4) else { return XCTFail("New code consumed by a stale press") }
+        XCTAssertEqual(sample.value as? String,"Write here")
+        XCTAssertFalse(old.exists)
+        latest.tap()
+        expectText(sample,"006962")
+    }
+
+    @MainActor func testConcurrentCodeOffers() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,_) = try typingFixture("code")
+        let sample = app.textFields["sample"]
+        let anyOffer = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Insert code ending in'")).firstMatch
+        let inputs = ["003451","006942","017138","081371"]
+        for _ in 0..<3 {
+            try await withThrowingTaskGroup(of:Void.self) { group in
+                for value in inputs {
+                    group.addTask {
+                        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+                        try await actions["OfferCodeIntent"].makeIntent(code:value).run()
+                    }
+                }
+                try await group.waitForAll()
+            }
+            guard anyOffer.waitForExistence(timeout:5) else { return XCTFail("No surviving offer") }
+            let ending = String(anyOffer.label.suffix(2))
+            anyOffer.tap()
+            guard let expected = inputs.first(where:{ $0.hasSuffix(ending) }) else { return XCTFail("Unexpected code") }
+            expectText(sample,expected)
+            app.buttons["Clear"].tap()
+            XCTAssertTrue(app.buttons["Switch for AutoFill"].waitForExistence(timeout:5))
+            guard !anyOffer.waitForExistence(timeout:1.5) else { return XCTFail("A superseded offer reappeared") }
+        }
+    }
+
     @MainActor func testWebCode() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let app = XCUIApplication()
@@ -636,8 +729,8 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
-    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false) throws {
-        app.launchArguments = ["--field=code","--share-sample"] + (selection ? ["--select-digits"] : [])
+    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false,mixed:Bool = false) throws {
+        app.launchArguments = [mixed ? "--field=textcode" : "--field=code","--share-sample"] + (selection ? ["--select-digits"] : [])
         app.launch()
         if selection {
             let source = app.textViews["sampleMessage"]
@@ -669,6 +762,7 @@ final class KeyboardUITests: XCTestCase {
 
     @MainActor func testDirectOffer() throws { try checkOffer(selection:false) }
     @MainActor func testSelectedDigits() throws { try checkOffer(selection:true) }
+    @MainActor func testMixedSharedOffer() throws { try checkOffer(selection:false,mixed:true) }
 
     @MainActor func testUnconfirmedSelectionExpires() async throws {
         let app = XCUIApplication()
@@ -686,10 +780,11 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(host.buttons["Insert code ending in 41"].exists)
     }
 
-    @MainActor private func checkOffer(selection:Bool) throws {
+    @MainActor private func checkOffer(selection:Bool,mixed:Bool = false) throws {
         let app = XCUIApplication()
-        try openCodeAction(app,selection:selection)
-        let ending = selection ? "12" : "41"
+        try openCodeAction(app,selection:selection,mixed:mixed)
+        let expected = mixed ? "09rB3z" : selection ? "005612" : "007341"
+        let ending = String(expected.suffix(2))
         let confirm = app.buttons["ducking.confirmOffer"]
         let ready = confirm.waitForExistence(timeout:6)
         captureScreen("Confirm")
@@ -704,7 +799,7 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"Write here")
         captureScreen("DirectOffer")
         offer.tap()
-        expectText(field,selection ? "005612" : "007341")
+        expectText(field,expected)
         app.buttons["Clear"].tap()
         XCTAssertFalse(offer.waitForExistence(timeout:2))
     }

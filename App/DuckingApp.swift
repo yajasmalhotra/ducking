@@ -624,7 +624,7 @@ private struct Welcome: View {
 
 struct OfferCodeIntent:AppIntent {
     static let title:LocalizedStringResource = "Offer Verification Code"
-    static let description = IntentDescription("Offer a selected 4–8 digit code for one minute. Two groups of three digits are fine. Never pass a message.")
+    static let description = IntentDescription("Offer one code for a minute. Select 4–8 digits or 6–8 letters and digits together. Never pass a message.")
     static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static let isDiscoverable = true
     @Parameter(title:"Code") var code:String
@@ -688,6 +688,7 @@ private struct AutoFillGuide:View {
                         self.active = CodeHandoff.preview()
                     }
                     .accessibilityLabel("Discard code ending in \(active.ending)")
+                    .id(active.id)
                 } header: {
                     Text("Ready in Ducking")
                 }
@@ -702,7 +703,7 @@ private struct AutoFillGuide:View {
                     Text("Start in the first box. If the app only accepts one digit at a time, type the rest yourself. Ducking never sends a code across multiple fields.")
                 }
                 DisclosureGroup("Paste a copied code") {
-                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy only the 4–8 digit code. A space or hyphen between two groups of three digits is fine.")
+                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. Mixed codes need a letter keyboard. Six digits can have a space or hyphen in the middle.")
                 }
             } header: {
                 Text("Verification codes")
@@ -731,7 +732,7 @@ private struct AutoFillGuide:View {
             } header: {
                 Text("If AutoFill doesn’t appear")
             } footer: {
-                Text("Share just the digits. Ducking holds the code in this iPhone’s Keychain for one use. The offer expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
+                Text("Share just the code. Ducking holds the code in this iPhone’s Keychain for one use. The offer expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
             }
             if showTip {
                 SiriTipView(intent:OpenDuckingAutoFill(),isVisible:$showTip)
@@ -796,7 +797,7 @@ private struct CodeSharingGuide:View {
             Text("Sample code 031 459").font(.headline.monospacedDigit())
                 .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
             HStack(spacing:6) {
-                ForEach(Array(example.digits.enumerated()),id:\.offset) { i,digit in
+                ForEach(Array(example.value.enumerated()),id:\.offset) { i,digit in
                     ZStack {
                         RoundedRectangle(cornerRadius:10,style:.continuous).fill(.quaternary)
                         if filled {
@@ -823,7 +824,7 @@ private struct CodeSharingGuide:View {
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .accessibilityLabel(filled ? "Sample filled. Try again" : "Fill sample code ending in 59")
             .accessibilityIdentifier("ducking.codeDemo")
-            Text(filled ? "Ducking fills the code only when you tap." : "Check the last two digits, then tap the code.")
+            Text(filled ? "Ducking fills the code only when you tap." : "Check the last two characters, then tap the code.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).lineLimit(nil)
                 .fixedSize(horizontal:false,vertical:true)
@@ -837,7 +838,7 @@ private struct CodeSharingGuide:View {
             Section { sample }
             Section {
                 Label("Select just the code in your message or email and tap Share.",systemImage:"1.circle")
-                Label("Choose Offer Code in Ducking. Check the last two digits and tap Offer for 60 seconds.",systemImage:"2.circle")
+                Label("Choose Offer Code in Ducking. Check the last two characters and tap Offer for 60 seconds.",systemImage:"2.circle")
                 Label("Return to the app that requested the code. Tap the empty verification field, then tap the offer above Ducking.",systemImage:"3.circle")
             } header: {
                 Text("Share selected text")
