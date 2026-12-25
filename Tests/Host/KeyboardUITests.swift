@@ -2344,6 +2344,57 @@ final class KeyboardUITests: XCTestCase {
     }
     #endif
 
+    @MainActor func testPaletteAndHand() throws {
+        let (app,enter,_) = try typingFixture()
+        let restore = app.buttons["Full width keyboard"].firstMatch
+        if restore.exists { restore.tap(); XCTAssertTrue(restore.waitForNonExistence(timeout:3)) }
+        enter("hi")
+        func press(_ title:String) throws {
+            let button = app.buttons[title].firstMatch
+            guard button.waitForExistence(timeout:4) else {
+                captureScreen("MissingPalette")
+                throw NSError(domain:"Missing "+title,code:1)
+            }
+            button.tap()
+        }
+        try press("Keyboard tools")
+        try press("Search tools")
+        XCTAssertTrue(app.buttons["Left hand"].firstMatch.waitForExistence(timeout:4))
+        captureScreen("Palette")
+        try press("Search commands")
+        try press("Back to commands")
+        try press("Left hand")
+        let expand = app.buttons["Full width keyboard"].firstMatch
+        XCTAssertTrue(expand.waitForExistence(timeout:4))
+        XCTAssertGreaterThan(expand.frame.midX,350)
+        captureScreen("LeftHand")
+        try press("Full width keyboard")
+        XCTAssertTrue(expand.waitForNonExistence(timeout:3))
+        try press("Keyboard tools")
+        try press("Search tools")
+        try press("Right hand")
+        XCTAssertTrue(expand.waitForExistence(timeout:4))
+        XCTAssertLessThan(expand.frame.midX,90)
+        try press("Full width keyboard")
+        XCTAssertTrue(expand.waitForNonExistence(timeout:3))
+        enter("g")
+        expectText(app.textFields["sample"],"hig",ignoreCase:true)
+    }
+
+    @MainActor func testWritingPreferences() throws {
+        let app = try launchPractice()
+        let dismiss = app.buttons["Dismiss keyboard"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout:6))
+        dismiss.tap()
+        app.buttons["Personalize keyboard"].tap()
+        let link = app.buttons["Writing & shortcuts"]
+        try reveal(link,in:app)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Writing & shortcuts"].waitForExistence(timeout:5))
+        captureScreen("WritingPreferences")
+        XCTAssertTrue(app.buttons["Save"].firstMatch.isEnabled)
+    }
+
     @MainActor func testQuickFixPin() throws {
         let (app,enter,_) = try typingFixture()
         let field = app.textFields["sample"]

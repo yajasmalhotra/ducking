@@ -85,6 +85,17 @@ struct AppleEntry: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+enum ToolLink {
+    static func make(_ template:String,query:String) -> String? {
+        guard template.hasPrefix("https://"), template.count <= 256, query.count <= 150,
+              let encoded = query.addingPercentEncoding(withAllowedCharacters:.alphanumerics),
+              let url = URL(string:template.replacingOccurrences(of:"{query}",with:encoded),encodingInvalidCharacters:false),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              !template.dropFirst(8).prefix(while: { !"/?#".contains($0) }).contains("{query}") else { return nil }
+        return url.absoluteString
+    }
+}
+
 struct Preferences: Codable {
     private var appleSuggestions: Bool?
     var useAppleSuggestions: Bool {
@@ -106,6 +117,12 @@ struct Preferences: Codable {
             return item.text
         }
     }
+    var writingStyle:String?
+    var translateFrom:String?
+    var translateTo:String?
+    var writingCommands:[String]?
+    var customKeys:[String]?
+    var quicklinks:[String]?
     var giphyKey: String?
     private var palette: KeyboardColors?
     var colors: KeyboardColors {

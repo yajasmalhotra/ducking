@@ -108,6 +108,15 @@ The four-square button opens Keyboard tools. The plain keyboard icon returns to 
 
 Select text in an app and open **Keyboard tools → Change case**. Preview uppercase, lowercase, capitalized words or sentence case. Tap a preview to replace the selection or tap the keyboard icon to cancel. This runs on device without Full Access or an API key. For text longer than 8 KiB, select a shorter passage.
 
+### Search tools
+
+Open the four squares and tap **Tools**. The three layout buttons move the portrait keyboard left, restore full width or move it right. Tap the arrow beside a narrow keyboard to expand it.
+
+- In **Personalize keyboard → Writing & shortcuts**, save short keys and HTTPS links. Use `{query}` in a link path or query string. Reopen the keyboard, enter a value in Tools, then tap Search. Tapping a link inserts it without opening it.
+- Search matches tool names, saved snippets and custom keys locally. With Full Access, tap the paste icon to extract dates, addresses and labeled references on device. Tap a result to insert it.
+- Tap a named service to send a lookup. Apple Maps searches for places and businesses. Wikipedia finds articles. You can also insert a Google or Maps search link without making a request. [Open-Meteo](https://open-meteo.com/) receives the city name and the coordinates of its first match for current temperature. For `25 USD EUR`, [Frankfurter](https://frankfurter.dev/) receives only the currency codes. The estimate uses a dated reference rate.
+- In Apple Shortcuts, add Ducking’s **Create Calendar Event** or **Create Reminder** action. Review the confirmation before saving. Calendar uses write-only permission. Reminders requires full permission and the action saves to the default list.
+
 ### Ask your AI agent on iPhone
 
 Ducking is free and has no AI subscription. Bring an API key from one or more providers. Requests go directly to the provider, whose charges and data policies apply. A chat subscription is separate from API access.
@@ -121,9 +130,10 @@ Ducking is free and has no AI subscription. Bring an API key from one or more pr
 
 1. In **Ducking → Personalize keyboard → AI agent**, choose a provider. Check the model, enter a dedicated key with a spending limit, and tap **Save connection**. For Custom, enter the full HTTPS endpoint including its path. Saving makes no network request.
 2. Enable **Allow Full Access** for Ducking in iOS Keyboard settings to use Ask. Open **Keyboard tools → Ask**. Check the destination above the question. If you have several connections, use the arrows to switch for this session. Type a question and tap send. Review the answer before tapping **Insert**.
-3. To edit, select up to 400 characters in the host app before opening Ask. Check the preview. Tapping **Fix grammar**, **Shorten**, **Friendly**, **Professional**, **Summarize** or **To English** sends the selected text and the corresponding editing instructions. Review the result and tap **Replace selection**, or go back without changing the original. **Ask a question instead** sends only the question you type.
+3. Select up to 400 characters or use the paste button in Ask. Review the text and provider before choosing an action. You can fix grammar, change tone, shorten, summarize, translate, clean dictation or pick a suggested reply. Review the result before inserting it or replacing the selection. **Voice draft** also offers cleanup with the preferred provider.
+4. In **Writing & shortcuts**, save a language pair, custom instructions and optional style guidance. Tapping an action sends the displayed input and its instructions, including your style guidance except for translation. The combined request must fit 600 characters.
 
-Ducking sends no surrounding text, clipboard, contact list, location, typing history or previous questions. An agent may use its own tools or retain data once you submit a request, even if you cancel. Ducking never executes returned tools or opens links from answers. Requests are disabled in recognized credential, payment, verification-code and numeric fields. A model key alone gives no access to Gmail, Messages or other apps. To ask about your inbox, connect a trusted agent with its own authorized, preferably read-only integration. Use iOS AutoFill for sign-in codes.
+Ducking doesn’t automatically send the clipboard, surrounding text, contacts, location, typing history or previous questions. An agent may use its own tools or retain data once you submit a request, even if you cancel. Ducking never executes returned tools or opens links from answers. Requests are disabled in recognized credential, payment, verification-code and numeric fields. A model key alone gives no access to Gmail, Messages or other apps. To ask about your inbox, connect a trusted agent with its own authorized, preferably read-only integration. Use iOS AutoFill for sign-in codes.
 
 The app and extension share one connection per provider through the device’s [Keychain access group](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps). Existing single connections load automatically. Saving sets the default. Choose **Use for Ask** to change it. Replacing a model or endpoint requires the key again. Removing the default leaves the next choice to you. Removal deletes the local key. Revoke it at the provider to stop other copies from working. Redirects, partial responses, and replies over 64 KiB or 4,000 answer characters are rejected. Custom agents must return plain text in `choices[0].message.content` from a non-streaming JSON POST.
 

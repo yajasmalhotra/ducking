@@ -63,6 +63,10 @@ private final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
         else { return super.hitTest(point,with:event) }
 
         let local = surface.convert(point,from:self)
+        // Leave the expand handle to SwiftUI on the unused side only.
+        if (surface as? GridTouchFiltering)?.narrow == true && !surface.bounds.contains(local) {
+            return super.hitTest(point,with:event)
+        }
         if surface.bounds.minY <= local.y && local.y < surface.bounds.maxY {
             // Use the input view's full width even if the hosting view has
             // horizontal safe-area insets. Contacts applies the user's cutoff.

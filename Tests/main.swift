@@ -4477,6 +4477,10 @@ for (row,y) in [1794,1956,2118,2280].enumerated() {
     expect(Int((top*3).rounded()) == y,"match native keycap top in row "+String(row))
 }
 expect(abs(SuggestionBar.portraitReserve+TapGrid.vertical-52) < 0.2,"native top edge to first keycap")
+expect(ToolLink.make("https://example.org/?q={query}",query:"a&b #") == "https://example.org/?q=a%26b%20%23","escape quicklink parameters")
+expect(ToolLink.make("https://{query}/",query:"example.org") == nil &&
+       ToolLink.make("https://joe:abc@example.org/",query:"") == nil &&
+       ToolLink.make("javascript:{query}",query:"test") == nil,"quicklinks require fixed HTTPS hosts")
 func visibleShortcut(_ choice:SuggestionBar.Shortcut, paste:Bool = false, snippets:Bool = false,
                      undo:Bool = false) -> SuggestionBar.Action? {
     choice.visible(pasteEnabled:paste,hasSnippets:snippets,canUndo:undo)

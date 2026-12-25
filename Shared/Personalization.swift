@@ -98,6 +98,11 @@ struct Personalization: View {
                     }
                     #if os(iOS)
                     NavigationLink {
+                        WritingTools(settings:settings,save:{ next in update { $0 = next } })
+                    } label: {
+                        Label("Writing & shortcuts",systemImage:"textformat")
+                    }
+                    NavigationLink {
                         AgentSettings()
                     } label: {
                         Label("AI agent",systemImage:"bubble.left.and.text.bubble.right")
@@ -254,6 +259,68 @@ struct Personalization: View {
 }
 
 #if os(iOS)
+private struct WritingTools:View {
+    @State var settings:Preferences
+    let save:(Preferences)->Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var command = ""
+    @State private var key = ""
+    @State private var link = ""
+    private let languages = ["Arabic","Chinese","Dutch","English","French","German","Hindi","Italian","Japanese","Korean","Portuguese","Spanish","Turkish","Ukrainian"]
+    private func list(_ title:String,_ hint:String,_ draft:Binding<String>,
+                      _ path:WritableKeyPath<Preferences,[String]?>,_ limit:Int) -> some View {
+        let value = draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        let items = settings[keyPath:path] ?? []
+        return Section {
+            ForEach(items,id:\.self) { item in
+                HStack {
+                    Text(verbatim:item).frame(maxWidth:.infinity,alignment:.leading)
+                    Button(role:.destructive) {
+                        settings[keyPath:path] = items.filter { $0 != item }
+                    } label: { Image(systemName:"minus.circle").frame(width:44,height:44) }
+                        .buttonStyle(.borderless).accessibilityLabel("Remove "+item)
+                }
+            }
+            HStack {
+                TextField(hint,text:draft,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Add") {
+                    settings[keyPath:path] = items+[value]
+                    draft.wrappedValue = ""
+                }.disabled(value.isEmpty || value.count > limit || items.contains(value) || items.count >= 8 ||
+                    (path == \Preferences.quicklinks && ToolLink.make(value,query:"test") == nil))
+            }
+        } header: { Text(title) }
+    }
+    var body:some View {
+        Form {
+            Section {
+                TextField("Keep my lowercase, slang and acronyms",text:Binding(
+                    get:{settings.writingStyle ?? ""},set:{settings.writingStyle = String($0.prefix(80))}),axis:.vertical)
+                    .textInputAutocapitalization(.never)
+            } header: { Text("My writing style") } footer: {
+                Text("Up to 80 characters. Sent with writing actions except translation. Leave out private details.")
+            }
+            Section("Translation") {
+                Picker("From",selection:Binding(get:{settings.translateFrom ?? "Detect"},set:{ settings.translateFrom = $0 })) {
+                    ForEach(["Detect"]+languages,id:\.self) { Text($0) }
+                }
+                Picker("To",selection:Binding(get:{settings.translateTo ?? "English"},set:{ settings.translateTo = $0 })) {
+                    ForEach(languages,id:\.self) { Text($0) }
+                }
+            }
+            list("Writing commands","Make a short Slack update",$command,\.writingCommands,100)
+            list("Custom keys","Text or a symbol",$key,\.customKeys,24)
+            list("Quicklinks","https://example.org/search?q={query}",$link,\.quicklinks,256)
+            Text("Use HTTPS links. Add {query} to fill in a search term. Find links and keys in Search tools.").font(.footnote)
+        }
+        .navigationTitle("Writing & shortcuts").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Save") { if save(settings) { dismiss() } }
+                .disabled(!command.isEmpty || !key.isEmpty || !link.isEmpty || settings.translateFrom == (settings.translateTo ?? "English"))
+        }
+    }
+}
+
 private struct AgentSettings:View {
     @State private var provider = AgentProvider.openAI
     @State private var accounts = AgentAccounts()

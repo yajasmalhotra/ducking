@@ -525,6 +525,8 @@ struct Board: View {
     var systemBackdrop = false
     var allowPaste = false
     var autoFillSwitch: ((Bool) -> AnyView)? = nil
+    @AppStorage("ducking.hand") private var hand = 0
+    @State private var palette = false
     @State private var toolsOpen = false
     @State private var selectionActive = false
     @State private var showingGIFs = false
@@ -853,7 +855,7 @@ struct Board: View {
         .accessibilityHidden(true)
     }
 
-    private func grid(_ w:CGFloat, _ h:CGFloat) -> some View {
+    private func grid(_ w:CGFloat, _ h:CGFloat,narrow:Bool) -> some View {
         ZStack(alignment:.topLeading) {
             let pressed = bubble == nil || !typing.preferences.previews
                 ? trail.last.map { letter(at:$0,width:w,height:h) } : nil
@@ -918,7 +920,7 @@ struct Board: View {
         }
         #if os(iOS)
         .overlay {
-            ContactSurface(isCalibration:calibrating,calibrationFeedback:calibrating ? typing.preferences.keyImpact : nil,
+            ContactSurface(narrow:narrow,isCalibration:calibrating,calibrationFeedback:calibrating ? typing.preferences.keyImpact : nil,
                            swipeImpact:systemBackdrop && !calibrating && !showingSymbols && !typing.field.literal &&
                                !typing.protectedInput && choices.isEmpty && !trackpad ? typing.preferences.swipeImpact : nil,
                            origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
@@ -1350,10 +1352,18 @@ struct Board: View {
                         .accessibilityLabel("Ask your agent")
                 }
                 #endif
-                Text(choosingShortcut ? "Pin a shortcut" : "Keyboard tools")
-                    .font(.system(size:16,weight:.medium))
-                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-                    .frame(maxWidth:.infinity)
+                if choosingShortcut {
+                    Text("Pin a shortcut").frame(maxWidth:.infinity)
+                } else {
+                    #if os(iOS)
+                    Button { palette = true } label: {
+                        Label("Tools",systemImage:"magnifyingglass")
+                            .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                    }.accessibilityLabel("Search tools")
+                    #else
+                    Text("Keyboard tools").frame(maxWidth:.infinity)
+                    #endif
+                }
                 #if os(iOS)
                 if !choosingShortcut && !typing.field.literal {
                     Button { showingGIFs = true } label: {
@@ -1570,7 +1580,10 @@ struct Board: View {
     }
     var body: some View {
         GeometryReader { bounds in
-            let w = max(1,(bounds.size.width-2*outerInset)/10)
+            let narrow = hand != 0 && portraitExtension && !typing.field.numeric && !toolsOpen &&
+                !calibrating && searchHeader == nil && !emoji && bounds.size.width >= 360
+            let gap = narrow ? min(68,bounds.size.width-312) : 0
+            let w = max(1,(bounds.size.width-gap-2*outerInset)/10)
             let reserve = portraitExtension ? SuggestionBar.portraitReserve : stripHeight
             // Emoji replaces only the three letter rows. Preserve the
             // bottom-row height and inset on 253 pt keyboards.
@@ -1623,6 +1636,22 @@ struct Board: View {
                             toolsOpen = false
                             typing.insertAnswer(answer,session:session,replacing:selection)
                         }.id(session)
+                    } else if palette {
+                        CommandPalette(settings:typing.preferences,fullAccess:allowPaste,hand:$hand,
+                                       close:{ palette = false },keyboard:{ resetPanels() },
+                                       insert:{ value in
+                            guard toolsOpen, palette, typing.permitsTextTools else { return }
+                            resetPanels()
+                            typing.insertVerbatim(value)
+                        },action:{ name in
+                            palette = false
+                            switch name {
+                            case "Writing actions": typing.openAgent()
+                            case "Quick Fix": toolsOpen = false; typing.proofread()
+                            case "GIFs": showingGIFs = true
+                            default: break
+                            }
+                        },canReview:typing.canReview,canGIF:!typing.field.literal)
                     } else if showingGIFs && !typing.field.literal {
                         GIFPanel(key:typing.preferences.giphyKey,fullAccess:allowPaste,
                                  settings:typing.preferences) { showingGIFs = false }
@@ -1654,11 +1683,21 @@ struct Board: View {
                         .scrollTargetBehavior(.viewAligned)
                         .scrollEdgeEffectHidden()
                         .modifier(PanelEntrance())
-                    } else { grid(w,h) }
+                    } else { grid(w,h,narrow:narrow) }
                     // Reclaim the unused padding beneath the spacebar.
                     // The host owns everything below the extension edge.
                     bottom(w,regular ? h-4 : h,pitch:h)
                         .padding(.bottom,regular ? -7 : 0)
+                }
+            }
+            .frame(width:max(1,bounds.size.width-gap))
+            .frame(maxWidth:.infinity,alignment:hand < 0 ? .leading : .trailing)
+            .overlay(alignment:hand < 0 ? .trailing : .leading) {
+                if narrow {
+                    Button { hand = 0 } label: {
+                        Image(systemName:hand < 0 ? "chevron.right" : "chevron.left")
+                            .frame(width:gap,height:100).contentShape(Rectangle())
+                    }.accessibilityLabel("Full width keyboard")
                 }
             }
         }
@@ -1705,6 +1744,7 @@ struct Board: View {
         typing.closeAgent()
         toolsOpen = false
         showingGIFs = false
+        palette = false
         emoji = false
         showSnippets = false
         stopGestures()
@@ -1759,11 +1799,13 @@ private struct SpaceContact: UIViewRepresentable {
 // A second thumb often lands before the first lifts. Commit the older
 // contact first, then start a new path instead of merging the two strokes.
 @MainActor protocol GridTouchFiltering {
+    var narrow:Bool { get }
     func accepts(_ touch:UITouch) -> Bool
     func finish(at end:Double, rollover:Bool)
 }
 
 private struct ContactSurface: UIViewRepresentable {
+    let narrow:Bool
     let isCalibration: Bool
     let calibrationFeedback: CGFloat?
     let swipeImpact:CGFloat?
@@ -1787,6 +1829,7 @@ private struct ContactSurface: UIViewRepresentable {
         v.grid = grid
         v.updateTargets(highlight:highlightMargins)
         v.configureTrail(ink,width:width,reduce:reduceMotion)
+        v.narrow = narrow
         v.isCalibration = isCalibration
         v.calibrationFeedback = calibrationFeedback
         v.swipeImpact = swipeImpact
@@ -1924,6 +1967,7 @@ private struct ContactSurface: UIViewRepresentable {
             let p = touch.location(in:self)
             return CGPoint(x:p.x-origin.x,y:p.y-origin.y)
         }
+        var narrow = false
         var isCalibration = false
         var calibrationFeedback: CGFloat?
         var swipeImpact:CGFloat?
@@ -2089,3 +2133,229 @@ private struct KeyboardMaterial: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+import MapKit
+
+private struct CommandPalette:View {
+    let settings:Preferences
+    let fullAccess:Bool
+    @Binding var hand:Int
+    let close:()->Void
+    let keyboard:()->Void
+    let insert:(String)->Void
+    let action:(String)->Void
+    let canReview,canGIF:Bool
+    @State private var query = ""
+    @State private var searching = false
+    @State private var results:[String]?
+    @State private var lookup:String?
+    @State private var message:String?
+    private func matches(_ name:String) -> Bool {
+        query.isEmpty || name.localizedCaseInsensitiveContains(query)
+    }
+    private func row(_ name:String,_ icon:String,_ tap:@escaping ()->Void) -> some View {
+        Button(action:tap) {
+            HStack {
+                Image(systemName:icon).frame(width:26).foregroundStyle(.tint).accessibilityHidden(true)
+                Text(verbatim:name).multilineTextAlignment(.leading).lineLimit(3)
+                Spacer()
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }
+    }
+    private func back() {
+        if results != nil || lookup != nil || message != nil {
+            results = nil
+            lookup = nil
+            message = nil
+        } else { close() }
+    }
+    var body:some View {
+        if searching {
+            PanelQuery(text:query,settings:settings,toolSearch:true,cancel:{ searching = false }) {
+                query = $0.trimmingCharacters(in:.whitespacesAndNewlines)
+                searching = false
+            }
+        } else {
+            VStack(spacing:0) {
+                HStack {
+                    HeaderIcon(symbol:"chevron.left",label:"Back") { back() }
+                    if results != nil || lookup != nil || message != nil {
+                        Text("Tap to insert").frame(maxWidth:.infinity)
+                    } else {
+                        Button { searching = true } label: {
+                            Label(query.isEmpty ? "Search or enter a value" : query,systemImage:"magnifyingglass")
+                                .lineLimit(1).frame(maxWidth:.infinity,minHeight:44)
+                        }.accessibilityLabel("Search commands")
+                        if !query.isEmpty { HeaderIcon(symbol:"xmark",label:"Clear search") { query = "" } }
+                    }
+                    HeaderIcon(symbol:"keyboard",label:"Back to keyboard",action:keyboard)
+                }
+                ScrollView {
+                    LazyVStack(spacing:2) {
+                        if lookup != nil { ProgressView().padding() }
+                        if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                        if let results {
+                            ForEach(Array(results.enumerated()),id:\.offset) { _,value in
+                                row(value,"text.insert") { insert(value) }.privacySensitive()
+                            }
+                        } else if lookup == nil && message == nil {
+                            commands
+                        }
+                    }.padding(.horizontal,12)
+                }.scrollEdgeEffectHidden()
+            }.padding(.horizontal,8).modifier(PanelEntrance())
+            .task(id:lookup) {
+                guard let name = lookup, fullAccess else { return }
+                do {
+                    let output = try await ToolLookup.fetch(name,query)
+                    guard !Task.isCancelled, lookup == name else { return }
+                    results = output
+                    message = output.isEmpty ? "No matches. Try a different search." : nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    message = "Couldn’t complete this lookup. Check the value and your connection."
+                }
+                lookup = nil
+            }
+        }
+    }
+
+    @ViewBuilder private var commands:some View {
+        if matches("One-handed keyboard") {
+            HStack {
+                ForEach([-1,0,1],id:\.self) { side in
+                    Button {
+                        hand = side
+                        keyboard()
+                    } label: {
+                        Image(systemName:side == 0 ? "keyboard" : side < 0 ? "align.horizontal.left" : "align.horizontal.right")
+                            .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                    }.accessibilityLabel(side == 0 ? "Full width" : side < 0 ? "Left hand" : "Right hand")
+                        .accessibilityAddTraits(hand == side ? .isSelected : [])
+                }
+            }
+        }
+        if let keys = settings.customKeys, !keys.isEmpty {
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack {
+                    ForEach(keys.filter(matches),id:\.self) { value in
+                        Button(value) { insert(value) }.frame(minWidth:44,minHeight:44)
+                    }
+                }
+            }
+        }
+        if matches("Smart Paste") {
+            if fullAccess {
+                HStack {
+                    PasteButton(payloadType:String.self) { values in
+                        guard let text = values.first else { return }
+                        let fields = SmartPaste.fields(text)
+                        results = fields
+                        if fields.isEmpty { message = "No address, date or reference found." }
+                    }.labelStyle(.iconOnly).accessibilityLabel("Smart Paste")
+                    Text("Extract dates, addresses and references").font(.footnote)
+                    Spacer()
+                }.frame(minHeight:44)
+            } else {
+                Text("Smart Paste needs Full Access.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        ForEach(["Writing actions","Quick Fix","GIFs"].filter(matches),id:\.self) { name in
+            if (name != "Quick Fix" || canReview) && (name != "GIFs" || canGIF) {
+                row(name,name == "GIFs" ? "photo" : "textformat") { action(name) }
+            }
+        }
+        ForEach(settings.snippets.filter(matches),id:\.self) { text in
+            row(text,"text.badge.plus") { insert(text) }.privacySensitive()
+        }
+        ForEach(settings.quicklinks ?? [],id:\.self) { template in
+            if !template.contains("{query}") || !query.isEmpty,
+               let url = ToolLink.make(template,query:query) {
+                row(url,"link") { insert(url) }
+            }
+        }
+        if query.isEmpty {
+            Text("Enter a place, a web search or an amount like 25 USD EUR. Choose a service to look it up.")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else {
+            if let url = ToolLink.make("https://www.google.com/search?q={query}",query:query) {
+                row("Insert web search link","link") { insert(url) }
+            }
+            if let url = ToolLink.make("https://maps.apple.com/?q={query}",query:query) {
+                row("Insert Maps link","map") { insert(url) }
+            }
+            if fullAccess {
+                ForEach(ToolLookup.services,id:\.self) { name in
+                    row(name,"magnifyingglass") { lookup = name }
+                }
+            } else { Text("Online lookups need Full Access.").font(.footnote) }
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+private enum ToolLookup {
+    static let services = ["Places · Apple Maps","Weather · Open-Meteo","Exchange · Frankfurter","Articles · Wikipedia"]
+    private struct Rate:Decodable { let rate:Decimal; let date:String }
+    private struct City:Decodable { let name:String; let latitude,longitude:Double; let country:String? }
+    private struct Places:Decodable { let results:[City]? }
+    private struct Weather:Decodable {
+        struct Current:Decodable { let temperature_2m:Double }
+        let current:Current
+    }
+    private struct Articles:Decodable {
+        struct Entry:Decodable { let title:String; let pageid:Int }
+        struct Results:Decodable { let search:[Entry] }
+        let query:Results
+    }
+    private static func get<T:Decodable>(_ path:String) async throws -> T {
+        guard let url = URL(string:path) else { throw URLError(.badURL) }
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
+        request.setValue("DuckingKeyboard/1.0 (https://github.com/yajasmalhotra/ducking)",forHTTPHeaderField:"User-Agent")
+        let session = URLSession(configuration:.ephemeral)
+        defer { session.invalidateAndCancel() }
+        let (bytes,response) = try await session.bytes(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 128_000 else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        return try JSONDecoder().decode(T.self,from:data)
+    }
+    static func fetch(_ service:String,_ query:String) async throws -> [String] {
+        guard !query.isEmpty, let q = query.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else { return [] }
+        switch service {
+        case services[0]:
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = query
+            let response = try await MKLocalSearch(request:request).start()
+            return response.mapItems.prefix(5).map { item in
+                let point = item.location.coordinate
+                return (item.name ?? query)+" https://maps.apple.com/?ll=\(point.latitude),\(point.longitude)&q="+((item.name ?? query).addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? q)
+            }
+        case services[1]:
+            let cities:Places = try await get("https://geocoding-api.open-meteo.com/v1/search?name="+q+"&count=1")
+            guard let city = cities.results?.first else { return [] }
+            try Task.checkCancellation()
+            let weather:Weather = try await get("https://api.open-meteo.com/v1/forecast?latitude=\(city.latitude)&longitude=\(city.longitude)&current=temperature_2m")
+            return ["\(city.name), \(city.country ?? "") · \(weather.current.temperature_2m) °C (Open-Meteo)"]
+        case services[2]:
+            let parts = query.uppercased().split(separator:" ").filter { $0 != "TO" }
+            guard parts.count == 3, parts[0].wholeMatch(of:#/[0-9]{1,10}(\.[0-9]{1,4})?/#) != nil,
+                  let value = Decimal(string:String(parts[0]),locale:Locale(identifier:"en_US_POSIX")),
+                  parts.dropFirst().allSatisfy({ $0.count == 3 && $0.allSatisfy { $0.isASCII && $0.isLetter } }) else { return [] }
+            let rates:[Rate] = try await get("https://api.frankfurter.dev/v2/rates?base=\(parts[1])&quotes=\(parts[2])")
+            guard let rate = rates.first else { return [] }
+            let converted = (value * rate.rate).formatted(.currency(code:String(parts[2])))
+            return ["\(parts[0]) \(parts[1]) ≈ \(converted) \(parts[2]) · \(rate.date)"]
+        case services[3]:
+            let articles:Articles = try await get("https://en.wikipedia.org/w/api.php?action=query&format=json&list=search&srlimit=5&srprop=&srsearch="+q)
+            return articles.query.search.map { "\($0.title) https://en.wikipedia.org/?curid=\($0.pageid)" }
+        default: return []
+        }
+    }
+}
+#endif

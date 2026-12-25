@@ -1,5 +1,6 @@
 import SwiftUI
 import AppIntents
+import EventKit
 import AuthenticationServices
 
 // A foreground shortcut is a navigation request for this launch only.
@@ -452,6 +453,9 @@ private struct PracticeLetters:View {
                     }.buttonStyle(.glass).disabled(speech.phase != .idle)
                 }
                 if !speech.message.isEmpty { Text(speech.message).font(.callout) }
+                if speech.phase == .idle, !speech.text.isEmpty {
+                    DraftCleanup(text:$speech.text)
+                }
                 Button {
                     do {
                         try Transfer(id:UUID(),text:speech.text,created:Date()).save()
@@ -494,7 +498,7 @@ private struct PracticeLetters:View {
                 Text("Tap the four squares to the right of suggestions for Review, Paste, snippets and cursor controls. Pin Quick Fix to preview sentence edits in one tap. Type / and the first letters of a saved snippet to find it. Finish a calculation on its own line with = and tap the result.")
             }
             Section("Privacy") {
-                Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. The GIF picker sends searches and media requests to GIPHY. Ask sends submitted questions to your chosen AI provider. Tapping a writing action sends the selected text and its instructions. Ducking never automatically sends the surrounding message. Ducking never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
+                Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. The GIF picker sends searches and media requests to GIPHY. Search tools sends a query only when you choose an online service. Smart Paste extracts fields on device. Ask sends submitted questions to your provider. Writing actions send your selected or pasted text, instructions and applicable style preferences. Voice cleanup sends the draft when you request a preview. Ducking never automatically sends the surrounding message. Ducking never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
                 Text("Ducking uses the vocabulary iOS makes available while the keyboard is open. In Personalize → Import from Apple, you can turn this off or choose names and text replacements to keep on this device. Only the entries you approve are copied. Removing them leaves the originals on your Apple devices.")
                 Text("With Full Access, tap Paste on the keyboard to insert text. Otherwise, use the app’s Paste menu. Ducking keeps only snippets you save in Personalize keyboard.")
                 Text("Choose Apple Passwords or another provider in Settings → General → AutoFill & Passwords. iOS uses its own keyboard in secure fields. If AutoFill isn’t visible, hold the globe or Switch for AutoFill and choose Apple’s keyboard.")
@@ -744,6 +748,107 @@ private struct Welcome: View {
             }
             Text(text).font(.body)
         }
+    }
+}
+
+private struct DraftCleanup:View {
+    @Binding var text:String
+    @State private var account:AgentConnection?
+    @State private var source:String?
+    @State private var result:String?
+    @State private var failed = false
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
+            if let account {
+                if let result {
+                    Text(verbatim:result).privacySensitive()
+                    Button("Use cleaned draft") {
+                        if source == text { text = result }
+                        reset()
+                    }
+                    Button("Keep original",action:reset)
+                } else if source != nil {
+                    Button("Cancel cleanup",action:reset)
+                } else {
+                    Button("Clean dictation with "+(account.endpoint.host ?? account.provider.name)) {
+                        failed = false
+                        source = text
+                    }.disabled(!AgentCommand.accepts(text))
+                    if failed { Text("Couldn’t clean this draft. Your original is unchanged.") }
+                    Text("Sends up to 400 characters and your style preference for a preview.").font(.footnote)
+                }
+            }
+        }
+        .onAppear {
+            if let accounts = try? AgentVault.load(), let provider = accounts.preferred { account = accounts[provider] }
+        }
+        .onChange(of:text) { _,_ in reset() }
+        .task(id:source) {
+            guard let source, let account else { return }
+            do {
+                guard try AgentVault.load()[account.provider] == account,
+                      let prompt = AgentCommand.cleanup.prompt(source,style:Preferences.load().writingStyle) else {
+                    throw AgentConnection.Failure.changed
+                }
+                let output = try await account.answer(prompt)
+                guard !Task.isCancelled, source == text else { return }
+                guard try AgentVault.load()[account.provider] == account else { throw AgentConnection.Failure.changed }
+                result = output
+            } catch {
+                if !Task.isCancelled { reset(); failed = true }
+            }
+        }
+    }
+    private func reset() { source = nil; result = nil }
+}
+
+struct DuckingCalendarEvent:AppIntent {
+    static let title:LocalizedStringResource = "Create Calendar Event"
+    static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @Parameter(title:"Title") var name:String
+    @Parameter(title:"Start") var start:Date
+    @Parameter(title:"End") var end:Date
+    @MainActor func perform() async throws -> some IntentResult {
+        guard end > start, !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw PlanError.invalid
+        }
+        try await requestConfirmation(result:.result(dialog:"Create \(name) from \(start.formatted()) to \(end.formatted())?"))
+        let store = EKEventStore()
+        guard try await store.requestWriteOnlyAccessToEvents(), let calendar = store.defaultCalendarForNewEvents else { throw PlanError.access }
+        let event = EKEvent(eventStore:store)
+        event.calendar = calendar
+        event.title = name
+        event.startDate = start
+        event.endDate = end
+        try store.save(event,span:.thisEvent)
+        return .result()
+    }
+}
+
+private enum PlanError:LocalizedError {
+    case invalid,access
+    var errorDescription:String? {
+        self == .access ? "Check Ducking’s permissions and your default calendar or reminders list." : "Enter a title and valid dates."
+    }
+}
+
+struct DuckingReminder:AppIntent {
+    static let title:LocalizedStringResource = "Create Reminder"
+    static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @Parameter(title:"Title") var name:String
+    @Parameter(title:"Due") var due:Date
+    @MainActor func perform() async throws -> some IntentResult {
+        guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw PlanError.invalid }
+        try await requestConfirmation(result:.result(dialog:"Remind you about \(name) on \(due.formatted())?"))
+        let store = EKEventStore()
+        guard try await store.requestFullAccessToReminders(), let calendar = store.defaultCalendarForNewReminders() else { throw PlanError.access }
+        let reminder = EKReminder(eventStore:store)
+        reminder.calendar = calendar
+        reminder.title = name
+        reminder.dueDateComponents = Calendar.current.dateComponents([.year,.month,.day,.hour,.minute],from:due)
+        reminder.addAlarm(EKAlarm(absoluteDate:due))
+        try store.save(reminder,commit:true)
+        return .result()
     }
 }
 

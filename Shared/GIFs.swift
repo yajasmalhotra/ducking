@@ -158,6 +158,7 @@ private struct GIFPreview:View {
 struct PanelQuery:View {
     @State var text:String
     let settings:Preferences
+    var toolSearch = false
     var agentHost:String? = nil
     var agentPicker:AnyView? = nil
     let cancel:()->Void
@@ -171,20 +172,20 @@ struct PanelQuery:View {
         let header = HStack {
             Button(action:cancel) {
                 Image(systemName:"chevron.left").frame(width:44,height:44).contentShape(Rectangle())
-            }.accessibilityLabel(asking ? "Cancel question" : "Cancel GIF search")
+            }.accessibilityLabel(toolSearch ? "Back to commands" : asking ? "Cancel question" : "Cancel GIF search")
             VStack(alignment:.leading,spacing:1) {
                 if let agentHost {
                     Text(agentHost).font(.caption2).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
-                Text(verbatim:text.isEmpty ? (asking ? "Ask a question" : "Search GIFs") : text)
+                Text(verbatim:text.isEmpty ? (toolSearch ? "Search tools or enter a value" : asking ? "Ask a question" : "Search GIFs") : text)
                     .lineLimit(1).truncationMode(.head)
                     .foregroundStyle(text.isEmpty ? .secondary : .primary)
             }.frame(maxWidth:.infinity,alignment:.leading)
             agentPicker
             Button { text = ""; input.refresh() } label: {
                 Image(systemName:"xmark.circle.fill").frame(width:44,height:44).contentShape(Rectangle())
-            }.accessibilityLabel(asking ? "Clear question" : "Clear GIF search")
+            }.accessibilityLabel(toolSearch ? "Clear tool search" : asking ? "Clear question" : "Clear GIF search")
         }
         Board(typing:input,systemBackdrop:true,searchHeader:AnyView(header))
             .onAppear {

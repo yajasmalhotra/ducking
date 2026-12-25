@@ -115,6 +115,12 @@ private final class Stub:URLProtocol {
     }
 
     static func main() async throws {
+        let fields = SmartPaste.fields("Booking ID: ABC1234 on January 14, 2027. Tracking number 1Z1234567890123456")
+        precondition(fields.contains("ABC1234") && fields.contains("1Z1234567890123456") && fields.count >= 3)
+        precondition(SmartPaste.fields("Your verification code is 123456").isEmpty)
+        precondition(AgentCommand.english.prompt("hello",from:"English",to:"French")!.contains("English to French"))
+        precondition(AgentCommand.cleanup.prompt("um hello",style:"lowercase")!.contains("lowercase"))
+        precondition(AgentCommand.fix.prompt("text",custom:"Short update")!.hasPrefix("Short update"))
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Stub.self]
         let client = URLSession(configuration:config,delegate:AgentTransport(),delegateQueue:nil)
