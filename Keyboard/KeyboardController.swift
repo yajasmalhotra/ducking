@@ -204,6 +204,14 @@ final class KeyboardController: UIInputViewController {
             return proxy.documentContextBeforeInput.map { String($0.suffix(96)) } ?? ""
         }
         typing.hostHasText = { [weak self] in self?.textDocumentProxy.hasText ?? false }
+        typing.startsNamePart = { [weak self] in
+            guard let proxy = self?.textDocumentProxy, proxy.isSecureTextEntry != true,
+                  proxy.selectedText?.isEmpty != false else { return false }
+            // The engine only needs a boundary, never the name on the card.
+            return Capitalization.words.shifts(after:proxy.documentContextBeforeInput.map {
+                String($0.suffix(1))
+            } ?? "")
+        }
         typing.emptyCodeField = { [weak self] in
             guard let self, let document = self.document else { return false }
             let proxy = self.textDocumentProxy
@@ -308,9 +316,11 @@ final class KeyboardController: UIInputViewController {
     }
     override func textDidChange(_ textInput: UITextInput?) { update() }
     override func selectionDidChange(_ textInput: UITextInput?) { update() }
+    private static let cardNames:Set<UITextContentType> = [
+        .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName
+    ]
     private static let nameTypes:Set<UITextContentType> = [
-        .name, .namePrefix, .givenName, .middleName, .familyName, .nameSuffix, .nickname,
-        .organizationName, .creditCardName, .creditCardGivenName, .creditCardMiddleName, .creditCardFamilyName
+        .name, .namePrefix, .givenName, .middleName, .familyName, .nameSuffix, .nickname, .organizationName
     ]
 
     private func update(starting:Bool = false) {
@@ -325,8 +335,10 @@ final class KeyboardController: UIInputViewController {
             case .oneTimeCode: purpose = .code
             case .username: purpose = proxy.keyboardType == .emailAddress ? .emailLogin : .login
             case .password, .newPassword: purpose = .login
+            case .telephoneNumber: purpose = .phone
+            case _ where kind.map(Self.cardNames.contains) == true: purpose = .payment
             case .creditCardNumber, .creditCardSecurityCode, .creditCardExpiration,
-                 .creditCardExpirationMonth, .creditCardExpirationYear: purpose = .payment
+                 .creditCardExpirationMonth, .creditCardExpirationYear, .creditCardType: purpose = .payment
             default: purpose = .none
             }
         }
@@ -336,6 +348,17 @@ final class KeyboardController: UIInputViewController {
         case .numberPad, .asciiCapableNumberPad: field = .number
         case .decimalPad: field = .decimal
         case .numbersAndPunctuation: field = .numbersAndPunctuation
+        // Many forms supply only a content type. Keep separators and ABC
+        // available for formatted phone numbers and combined expiry dates.
+        case _ where purpose == .phone: field = .numbersAndPunctuation
+        case _ where purpose == .payment:
+            switch kind {
+            case .creditCardNumber, .creditCardSecurityCode,
+                 .creditCardExpirationMonth, .creditCardExpirationYear: field = .number
+            case .creditCardExpiration: field = .numbersAndPunctuation
+            case .creditCardType: field = .credential
+            default: field = .name
+            }
         case _ where purpose != .none: field = .credential
         case .emailAddress: field = .email
         case _ where kind == .emailAddress: field = .email

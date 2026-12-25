@@ -91,6 +91,7 @@ final class Typing: ObservableObject {
     @Published private(set) var returnDisabled = false
     var requiresText = false
     var hostHasText: () -> Bool = { true }
+    var startsNamePart: () -> Bool = { false }
     @Published private(set) var review: String?
     @Published private(set) var reviewing = false
     @Published private(set) var reviewError = false
@@ -118,7 +119,7 @@ final class Typing: ObservableObject {
     }
     // Keep the security policy separate from the requested key layout.
     // A login can be an email address or a number, even in the same form.
-    enum AutoFillPurpose { case none, login, emailLogin, payment, code }
+    enum AutoFillPurpose { case none, login, emailLogin, payment, phone, code }
     @Published private(set) var autoFillPurpose:AutoFillPurpose = .none
     var protectedInput:Bool { field == .credential || autoFillPurpose != .none }
     var oneTimeCode:Bool { autoFillPurpose == .code }
@@ -606,7 +607,8 @@ final class Typing: ObservableObject {
             // The host supplies emptiness and Return-key state separately.
             if external { endDelete() }
             if !shiftTime.isFinite {
-                let upper = capsLock || capitalization == .allCharacters
+                let upper = capsLock || capitalization == .allCharacters ||
+                    (field == .name && capitalization == .words && startsNamePart())
                 if shift != upper { shift = upper }
             }
             return

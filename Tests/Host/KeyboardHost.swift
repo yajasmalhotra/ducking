@@ -37,6 +37,7 @@ import WebKit
     private var layout:UIKeyboardType {
         switch scenario {
         case "--field=code", "--field=digits": return .numberPad
+        case "--field=decimal": return .decimalPad
         case "--field=punctuation", "--field=punctuationcode": return .numbersAndPunctuation
         case "--field=email": return .emailAddress
         case "--field=url": return .URL
@@ -68,6 +69,8 @@ import WebKit
                 Text("Keyboard test").font(.title.bold())
                 if scenario == "--field=signin" || scenario == "--field=account" {
                     SignInFields(hasPassword:scenario == "--field=signin")
+                } else if scenario == "--field=checkout" {
+                    CheckoutFields()
                 } else if scenario == "--field=split" {
                     CodeBoxes()
                 } else if scenario == "--field=webcode" {
@@ -219,6 +222,36 @@ private struct CodeBoxes:View {
             }
         }
         .onAppear { focused = 0 }
+    }
+}
+
+// Content types alone, without an explicit keyboardType, are common in forms.
+private struct CheckoutFields:View {
+    private enum Step:String,CaseIterable {
+        case phone, holder, number, expiration, security, notes, verification
+        var content:UITextContentType? {
+            switch self {
+            case .phone: .telephoneNumber
+            case .holder: .creditCardName
+            case .number: .creditCardNumber
+            case .expiration: .creditCardExpiration
+            case .security: .creditCardSecurityCode
+            case .notes: nil
+            case .verification: .oneTimeCode
+            }
+        }
+    }
+    @State private var values = [Step:String]()
+    @FocusState private var focus:Step?
+    var body:some View {
+        ForEach(Step.allCases,id:\.self) { step in
+            TextField(step.rawValue.capitalized,text:Binding(get:{ values[step] ?? "" },set:{ values[step] = $0 }))
+                .textContentType(step.content)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier(step.rawValue)
+                .focused($focus,equals:step)
+        }
+        .onAppear { focus = .phone }
     }
 }
 

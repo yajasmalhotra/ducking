@@ -694,8 +694,30 @@ private struct AutoFillGuide:View {
                 }
             }
             Section {
-                Label("Messages and Mail",systemImage:"message")
-                Text("Tap the code above Apple’s keyboard. If you see Ducking, hold the key icon or the globe and choose Apple’s keyboard.")
+                Text("Hold \(Image(systemName:"key.fill")) or \(Image(systemName:"globe")) to choose Apple’s keyboard. Tap a suggested password or a code from Messages or Mail.")
+                    .accessibilityLabel("Hold the key icon or globe to choose Apple’s keyboard. Tap a suggested password or a code from Messages or Mail.")
+                    .fixedSize(horizontal:false,vertical:true).padding(.vertical,6)
+                Button {
+                    Task {
+                        do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
+                        catch { settingsFailed = true }
+                    }
+                } label: {
+                    Label("AutoFill & Passwords",systemImage:"key")
+                }.accessibilityIdentifier("ducking.providers")
+                NavigationLink {
+                    CodeSharingGuide()
+                } label: {
+                    Label("Share a code with Ducking",systemImage:"square.and.arrow.up")
+                }
+                .accessibilityIdentifier("ducking.codeGuide")
+            } footer: {
+                Text("Share only the code. Ducking can’t read your inbox or password vault.")
+            }
+            Section("Help") {
+                DisclosureGroup("Choose a password manager") {
+                    Text("Tap AutoFill & Passwords above. Turn on AutoFill Passwords and Passkeys and choose Passwords, 1Password, Bitwarden or another installed provider. iOS switches keyboards for secure fields.")
+                }
                 DisclosureGroup("Use Gmail with Apple Mail") {
                     Text("Open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
                 }
@@ -705,34 +727,6 @@ private struct AutoFillGuide:View {
                 DisclosureGroup("Paste a copied code") {
                     Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. Mixed codes need a letter keyboard. Six digits can have a space or hyphen in the middle.")
                 }
-            } header: {
-                Text("Verification codes")
-            }
-            Section {
-                Button {
-                    Task {
-                        do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
-                        catch { settingsFailed = true }
-                    }
-                } label: {
-                    Label("AutoFill & Passwords",systemImage:"key")
-                }.accessibilityIdentifier("ducking.providers")
-            } header: {
-                Text("iOS Settings")
-            } footer: {
-                Text("Choose a password manager or change how iOS handles used codes. Ducking can’t read your inbox or password vault.")
-            }
-            Section {
-                NavigationLink {
-                    CodeSharingGuide()
-                } label: {
-                    Label("Share a code with Ducking",systemImage:"square.and.arrow.up")
-                }
-                .accessibilityIdentifier("ducking.codeGuide")
-            } header: {
-                Text("If AutoFill doesn’t appear")
-            } footer: {
-                Text("Share just the code. Ducking holds the code in this iPhone’s Keychain for one use. The offer expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
             }
             if showTip {
                 SiriTipView(intent:OpenDuckingAutoFill(),isVisible:$showTip)
@@ -843,7 +837,7 @@ private struct CodeSharingGuide:View {
             } header: {
                 Text("Share selected text")
             } footer: {
-                Text("If the app doesn’t let you share selected text, copy only the code and use Paste. Prefer Apple AutoFill when available. Ducking can’t verify the site for you.")
+                Text("Ducking keeps one code in this iPhone’s Keychain for one use. It expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask. Check the site before filling. If Share is unavailable, copy only the code and use Paste.")
             }
             Section("Optional shortcut") {
                 Label("Tap Edit if it appears. Search for Ducking and add Offer Verification Code.",systemImage:"1.circle")

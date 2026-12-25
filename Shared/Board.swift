@@ -878,7 +878,9 @@ struct Board: View {
     }
 
     private var deleteKey: some View {
-        tile(deleteDown || gridControl == .delete ? "delete.left.fill" : "delete.left",icon:true,fill:deleteDown || gridControl == .delete ? Color.secondary.opacity(0.5) : control)
+        let down = deleteDown || gridControl == .delete
+        return tile(down ? "delete.left.fill" : "delete.left",icon:true,
+                    fill:down ? Color.secondary.opacity(0.5) : typing.field.numeric ? .clear : control)
             .accessibilityLabel("Delete").accessibilityAddTraits(.isButton)
             .accessibilityAction { typing.deleteFeedback(); typing.backspace() }
             .accessibilityAction(named:"Delete word") { typing.deleteWord() }
@@ -1373,26 +1375,48 @@ struct Board: View {
         // above it so the domain picker can cover the bottom letter row.
         .zIndex(address ? 2 : 0)
     }
+    private static let dialLetters = ["","","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"]
+    private func digitKey(_ digit:Int, height:CGFloat) -> some View {
+        let value = String(digit)
+        // Keep the full cell tappable. Only the key face is inset. Match
+        // the system's shared baseline even for 0 and 1 without letters.
+        let dial = height >= 48 && typing.field == .number
+        return Button { typing.tap(value) } label: {
+            ZStack {
+                Text(value).font(.system(size:22)).offset(y:dial ? -5 : 0)
+                if dial && digit >= 2 {
+                    Text(Self.dialLetters[digit]).font(.system(size:9,weight:.bold))
+                        .tracking(2).offset(y:14)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(keyFill,in:RoundedRectangle(cornerRadius:7.5,style:.continuous))
+            .padding(.horizontal,3).padding(.top,2).padding(.bottom,4)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(value))
+    }
     private func numbers(_ h:CGFloat) -> some View {
         VStack(spacing:0) {
             ForEach(0..<3,id:\.self) { y in
                 HStack(spacing:0) {
                     ForEach(1..<4,id:\.self) { x in
-                        let digit = String(y*3+x)
-                        Button { typing.tap(digit) } label: { tile(digit) }
+                        digitKey(y*3+x,height:h)
                     }
                 }.frame(height:h)
             }
             HStack(spacing:0) {
                 if typing.field == .decimal {
                     let decimal = Locale.current.decimalSeparator ?? "."
-                    Button { typing.tap(decimal) } label: { tile(decimal,fill:control) }
+                    Button { typing.tap(decimal) } label: { tile(decimal,fill:.clear) }
                 } else if let switcher { switcher.frame(maxWidth:.infinity) }
                 else { Color.clear }
-                Button { typing.tap("0") } label: { tile("0") }
+                digitKey(0,height:h)
                 deleteKey
             }.frame(height:h)
         }
+        .padding(.horizontal,2)
     }
     var body: some View {
         GeometryReader { bounds in

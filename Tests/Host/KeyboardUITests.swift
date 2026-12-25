@@ -556,6 +556,53 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(offer.exists)
     }
 
+    @MainActor func testCheckoutFields() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,enter,tap) = try typingFixture("checkout")
+        let switcher = app.buttons["Switch for AutoFill"]
+        let tools = app.buttons["Keyboard tools"]
+        let offer = app.buttons["Insert code ending in 62"]
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"005162").run()
+        func checkField(_ name:String) {
+            if name != "phone" { app.textFields[name].tap() }
+            // iOS 27 can reserve the card number for its own keypad.
+            let native = name == "number" && app.keys["1"].waitForExistence(timeout:2)
+            let ready = native || switcher.waitForExistence(timeout:3)
+            captureScreen("Checkout" + name.capitalized)
+            XCTAssertTrue(ready,name)
+            XCTAssertFalse(tools.exists,name)
+            XCTAssertFalse(offer.exists,name)
+            XCTAssertFalse(app.buttons["Paste verification code"].exists,name)
+        }
+        checkField("phone")
+        tap(25,684); tap(68,684); tap(222,852); tap(111,684)
+        expectText(app.textFields["phone"],"12 3")
+        checkField("holder")
+        enter("teh lee")
+        expectText(app.textFields["holder"],"Teh Lee")
+        checkField("number")
+        tap(74,684); tap(220,684)
+        expectText(app.textFields["number"],"12")
+        checkField("expiration")
+        tap(25,684); tap(68,684); tap(68,740); tap(111,684)
+        expectText(app.textFields["expiration"],"12/3")
+        checkField("security")
+        tap(364,684)
+        expectText(app.textFields["security"],"3")
+        app.textFields["notes"].tap()
+        XCTAssertTrue(tools.waitForExistence(timeout:4))
+        XCTAssertFalse(switcher.exists)
+        enter("teh ")
+        expectText(app.textFields["notes"],"The ")
+        XCTAssertFalse(offer.exists)
+        app.textFields["verification"].tap()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("Offer lost during checkout") }
+        offer.tap()
+        expectText(app.textFields["verification"],"005162")
+        XCTAssertFalse(offer.exists)
+    }
+
     @MainActor func testSignInForm() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         try await exerciseSignIn(hasPassword:true)
@@ -1124,12 +1171,25 @@ final class KeyboardUITests: XCTestCase {
     }
 
     func testNumericInputs() throws {
-        for scenario in ["digits","code"] {
+        for scenario in ["digits","code","decimal"] {
             let (app,_,tap) = try typingFixture(scenario)
+            captureScreen("Pad" + scenario.capitalized)
+            let field = app.textFields["sample"]
+            for digit in 0...9 {
+                let button = app.buttons[String(digit)].firstMatch
+                XCTAssertTrue(button.exists,"Missing digit \(digit)")
+                if button.exists { XCTAssertGreaterThanOrEqual(button.frame.height,44) }
+            }
             tap(74,684)
             tap(220,684)
             tap(364,684)
-            expectText(app.textFields["sample"],"123")
+            expectText(field,"123")
+            if scenario == "decimal" { tap(74,852) }
+            tap(220,852)
+            let prefix = scenario == "decimal" ? "123." : "123"
+            expectText(field,prefix+"0")
+            tap(364,852)
+            expectText(field,prefix)
             app.terminate()
         }
     }

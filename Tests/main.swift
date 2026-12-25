@@ -392,6 +392,46 @@ do {
     expect(host == "AB23CD" && !editor.midWord && reads == 0 && editor.codeSession == nil,
            "respect uppercase codes without passing them into prediction")
 }
+// A form may specify only the semantic field type. Keep even free-form
+// contact and card entries out of snapshots, tools and the code handoff.
+do {
+    let editor = Typing(url:nil,defaults:nil)
+    var host = ""
+    var boundaries = 0
+    editor.context = { fatalError("read checkout contents") }
+    editor.startsNamePart = {
+        boundaries += 1
+        return Capitalization.words.shifts(after:String(host.suffix(1)))
+    }
+    editor.insert = { host += $0 }
+    editor.emptyCodeField = { fatalError("requested a code for checkout") }
+    func check(_ field:Field, _ purpose:Typing.AutoFillPurpose, _ mode:Capitalization,
+               _ keys:String, _ output:String) {
+        host = ""
+        editor.configureField(field,capitalization:mode,autoFill:purpose,predictions:true,starting:true)
+        editor.refresh(external:true)
+        editor.openAgent()
+        for key in keys { editor.tap(String(key)) }
+        expect(host == output && editor.protectedInput && !editor.predictions &&
+               !editor.permitsTextTools && !editor.midWord && !editor.canUndo &&
+               editor.agentSession == nil && editor.displayedOptions.isEmpty &&
+               editor.codeSession == nil,"protected checkout entry " + output)
+    }
+    check(.numbersAndPunctuation,.phone,.sentences,"+1 123 45","+1 123 45")
+    expect(editor.symbols,"formatted phone number stays on 123")
+    check(.number,.payment,.sentences,"04","04")
+    check(.numbersAndPunctuation,.payment,.sentences,"12/3","12/3")
+    check(.name,.payment,.none,"teh lee","teh lee")
+    check(.name,.payment,.allCharacters,"teh lee","TEH LEE")
+    expect(boundaries == 0,"no name boundary checks for other fields or fixed case")
+    check(.name,.payment,.sentences,"teh o’neal","Teh O’Neal")
+    check(.name,.payment,.words,"a-b c","A-B C")
+    editor.toggleShift()
+    editor.refresh(external:true)
+    editor.tap("d")
+    editor.tap("e")
+    expect(host == "A-B CDe","keep manual shift for one letter in a name")
+}
 typing.capitalize = false
 func typeLine(_ raw: String, prefix: String = "") -> String {
     typing.endSession()
