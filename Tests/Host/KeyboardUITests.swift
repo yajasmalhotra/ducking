@@ -994,6 +994,126 @@ final class KeyboardUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    // Exercise real touch locations, independent of any accessibility labels
+    // or debug state. The compact phone has no globe/microphone footer.
+    @MainActor func testCompactCalibration() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        guard app.frame.size == CGSize(width:375,height:667) else { throw XCTSkip("Requires 375 × 667") }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let progress = app.staticTexts["ducking.progress"]
+        let word = app.descendants(matching:.any)["ducking.word"].firstMatch
+        let prompt = app.staticTexts["ducking.tapPrompt"]
+        let skip = app.buttons["ducking.skipCalibration"]
+        func capture(_ name:String) {
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func check(_ letter:Character, landscape:Bool = false) {
+            guard progress.waitForExistence(timeout:4), word.exists, prompt.exists else {
+                return XCTFail("Missing calibration prompt")
+            }
+            XCTAssertTrue(app.frame.contains(word.frame))
+            XCTAssertTrue(app.frame.contains(progress.frame))
+            XCTAssertFalse(word.frame.intersects(progress.frame))
+            XCTAssertFalse(skip.frame.intersects(word.frame))
+            XCTAssertTrue(skip.isHittable)
+            XCTAssertLessThanOrEqual(max(word.frame.maxY,progress.frame.maxY),prompt.frame.minY)
+            XCTAssertLessThanOrEqual(prompt.frame.maxY,landscape ? 209 : 462)
+            XCTAssertEqual(prompt.label,"Tap " + String(letter).uppercased())
+        }
+        func tap(_ key:Character,landscape:Bool = false) {
+            let width = landscape ? 667.0 : 375.0
+            let height = landscape ? 375.0 : 667.0
+            for (row,letters) in ["qwertyuiop","asdfghjkl","zxcvbnm"].enumerated() {
+                guard let index = Array(letters).firstIndex(of:key) else { continue }
+                let dx = (Double(index)-Double(letters.count-1)/2) * (width-7)/10
+                let y = landscape ? 229.75+Double(row)*41.5 : 489+Double(row)*54
+                app.coordinate(withNormalizedOffset:CGVector(dx:0.5+dx/width,dy:y/height)).tap()
+            }
+        }
+        XCTAssertTrue(skip.waitForExistence(timeout:5))
+        capture("First")
+        check("q")
+        tap("p")
+        XCTAssertTrue(progress.label.contains("again"))
+        capture("Retry")
+        for (i,key) in "quickbrownfoxjumpsoverthelazydog".enumerated() {
+            if i == 5 || i == 10 {
+                XCUIDevice.shared.orientation = i == 5 ? .landscapeLeft : .portrait
+                check(key,landscape:i == 5)
+                capture(i == 5 ? "Side" : "Upright")
+            }
+            tap(key,landscape:(5..<10).contains(i))
+        }
+        let practice = app.buttons["ducking.openPractice"]
+        XCTAssertTrue(practice.waitForExistence(timeout:5))
+        capture("Completed")
+        XCTAssertTrue(app.staticTexts["Calibration saved"].exists)
+        let settings = app.buttons["ducking.settings"]
+        XCTAssertTrue(settings.isHittable)
+        XCTAssertTrue(practice.isHittable)
+        XCTAssertLessThanOrEqual(settings.frame.maxY,practice.frame.minY)
+        XCTAssertGreaterThan(settings.frame.minY,app.frame.height * 0.65)
+        practice.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["ducking.practice"].firstMatch.waitForExistence(timeout:5))
+    }
+
+    // Use the same 440 × 956 extension coordinates for both entry points.
+    @MainActor private func tapCalibrationKey(_ key:Character,in app:XCUIApplication) {
+        for (index,row) in ["qwertyuiop","asdfghjkl","zxcvbnm"].enumerated() {
+            guard let x = Array(row).firstIndex(of:key) else { continue }
+            let delta = Double(x) - Double(row.count-1)/2
+            let point = CGVector(dx:(220+delta*43.3)/440,dy:(685+Double(index)*56)/956)
+            app.coordinate(withNormalizedOffset:point).tap()
+        }
+    }
+
+    @MainActor func testRecalibration() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        let personalize = app.buttons["Personalize keyboard"]
+        guard personalize.waitForExistence(timeout:5) else { return XCTFail("Finish or skip first launch first") }
+        personalize.tap()
+        let calibrate = app.buttons["ducking.calibrate"]
+        for _ in 0..<6 {
+            if calibrate.exists && calibrate.isHittable { break }
+            app.swipeUp()
+        }
+        guard calibrate.isHittable else { return XCTFail("Cannot open touch calibration") }
+        let before = calibrate.label
+        let cancel = app.buttons["ducking.cancelCalibration"]
+        let prompt = app.staticTexts["ducking.tapPrompt"]
+        calibrate.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout:4))
+        tapCalibrationKey("q",in:app)
+        XCTAssertEqual(prompt.label,"Tap U")
+        cancel.tap()
+        XCTAssertTrue(calibrate.waitForExistence(timeout:4))
+        XCTAssertEqual(calibrate.label,before)
+        calibrate.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout:4))
+        XCTAssertEqual(prompt.label,"Tap Q")
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Recalibrate"
+        shot.lifetime = .keepAlways
+        add(shot)
+        for key in "quickbrownfoxjumpsoverthelazydog" {
+            tapCalibrationKey(key,in:app)
+        }
+        let apply = app.buttons["Apply calibration"]
+        XCTAssertTrue(apply.waitForExistence(timeout:4))
+        XCTAssertTrue(app.buttons["Start over"].isHittable)
+        apply.tap()
+        XCTAssertTrue(calibrate.waitForExistence(timeout:4))
+        XCTAssertEqual(calibrate.label,"Recalibrate touch")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     // Run on a disposable phone. A complete calibration replaces its tap profile.
     @MainActor func testGuidedSetup() throws {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
@@ -1008,20 +1128,11 @@ final class KeyboardUITests: XCTestCase {
             image.lifetime = .keepAlways
             add(image)
         }
-        func tap(_ key:Character) {
-            let rows = ["qwertyuiop","asdfghjkl","zxcvbnm"]
-            for (index,row) in rows.enumerated() {
-                guard let x = Array(row).firstIndex(of:key) else { continue }
-                let delta = Double(x) - Double(row.count-1)/2
-                let point = CGVector(dx:(220+delta*43.3)/440,dy:(734+Double(index)*55)/956)
-                app.coordinate(withNormalizedOffset:point).tap()
-            }
-        }
         capture("Welcome")
-        tap("p")
+        tapCalibrationKey("p",in:app)
         XCTAssertTrue(app.staticTexts["ducking.progress"].label.contains("again"))
         for (i,key) in "quickbrownfoxjumpsoverthelazydog".enumerated() {
-            tap(key)
+            tapCalibrationKey(key,in:app)
             if i == 8 { capture("Calibration") }
         }
         let practice = app.buttons["ducking.openPractice"]

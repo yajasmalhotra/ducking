@@ -320,6 +320,7 @@ struct Board: View {
     }
     var target: Character?
     var calibrationTap: ((Point,Double)->Void)?
+    var calibrationFooter:CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var pending: Transfer?
@@ -359,7 +360,7 @@ struct Board: View {
     private let stripHeight = SuggestionBar.height
     private var portraitExtension: Bool {
         #if os(iOS)
-        systemBackdrop && verticalSizeClass != .compact
+        (systemBackdrop || calibrating) && verticalSizeClass != .compact
         #else
         false
         #endif
@@ -772,7 +773,11 @@ struct Board: View {
     private var strip: some View {
         HStack(spacing:0) {
             if calibrating {
-                if let target { Text("Tap "+String(target).uppercased()).font(.headline) }
+                if let target {
+                    Text("Tap "+String(target).uppercased()).font(.headline)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .accessibilityIdentifier("ducking.tapPrompt")
+                }
             } else if trackpad {
                 Image(systemName:"arrow.left.and.right").foregroundStyle(.secondary)
             } else if typing.reviewing || typing.review != nil || typing.reviewError {
@@ -1174,7 +1179,7 @@ struct Board: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(ink)
-        .padding(.bottom,systemBackdrop || calibrating ? 0 : 3)
+        .padding(.bottom,calibrating ? calibrationFooter : systemBackdrop ? 0 : 3)
         // The light calibration screen has a white background behind white keycaps.
         .modifier(KeyboardMaterial(opaque:reduceTransparency || (calibrating && !dark),
                                    dark:dark,systemBackdrop:systemBackdrop))

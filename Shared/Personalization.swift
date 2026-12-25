@@ -32,6 +32,12 @@ struct Personalization: View {
         guard Preferences.clean(entry) != nil else { return }
         if update({ $0.add(entry) }) { entry = "" }
     }
+    private var calibration:some View {
+        CalibrationView { profile in
+            calibrating = false
+            update { $0.calibrate(profile) }
+        }
+    }
     private var delayControls: some View {
         HStack(spacing:8) {
             Text("\(settings.deleteDelay) ms").monospacedDigit().foregroundStyle(Color.duckingDetail)
@@ -176,7 +182,7 @@ struct Personalization: View {
                 Section {
                     Button { calibrating = true } label: {
                         Label(settings.calibration == nil ? "Calibrate touch" : "Recalibrate touch",systemImage:"hand.tap")
-                    }
+                    }.accessibilityIdentifier("ducking.calibrate")
                     if settings.calibration != nil {
                         Button("Clear calibration",role:.destructive) { update { $0.calibrate(nil) } }
                     }
@@ -220,12 +226,11 @@ struct Personalization: View {
             }
             .navigationTitle("Personalize")
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button { dismiss() } label: { Text("Done").frame(minWidth:44,minHeight:44) } } }
-            .sheet(isPresented:$calibrating) {
-                CalibrationView(settings:settings) { profile in
-                    calibrating = false
-                    update { $0.calibrate(profile) }
-                }
-            }
+            #if os(iOS)
+            .fullScreenCover(isPresented:$calibrating) { calibration }
+            #else
+            .sheet(isPresented:$calibrating) { calibration }
+            #endif
             .alert("Couldn’t save settings",isPresented:$failed) {
                 Button("OK",role:.cancel) {}
             } message: { Text("Check that Ducking and the keyboard share the same App Group.") }
@@ -527,74 +532,190 @@ private struct AreaSlider: View {
     }
 }
 
-extension Calibration {
-    var prompt: Text {
-        var text = AttributedString()
-        var index = 0
-        for letter in Calibration.prompts.joined(separator:" ") {
-            var part = AttributedString(String(letter))
-            if letter != " " {
-                if index < count { part.foregroundColor = .primary.opacity(0.6) }
-                if index == count {
-                    part.foregroundColor = .blue
-                    part.underlineStyle = .single
-                }
-                index += 1
+// First launch and recalibration use the same prompt and key geometry.
+// Keep the target pinned above the keys even at maximum Dynamic Type.
+struct CalibrationExercise: View {
+    @Binding var session: Calibration
+    let welcome: Bool
+    let exit: () -> Void
+    var complete: () -> Void = {}
+    @StateObject private var keyboard = Typing(url:nil,defaults:nil)
+    @State private var retry = false
+    @State private var showMark = false
+    @Namespace private var cursor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSize
+    private var landscape:Bool { verticalSize == .compact }
+    #else
+    private var landscape:Bool { false }
+    #endif
+
+    private func mark(_ size:CGFloat) -> some View {
+        Image("WelcomeMark").resizable().frame(width:size,height:size)
+            .clipShape(RoundedRectangle(cornerRadius:size*0.225,style:.continuous))
+            .accessibilityHidden(true)
+    }
+
+    private var word:some View {
+        let prompt = session.currentPrompt
+        return HStack(spacing:2) {
+            ForEach(Array(prompt.word.enumerated()),id:\.offset) { i,letter in
+                Text(String(letter))
+                    .foregroundStyle(i == prompt.offset ? Color.accentColor : i < prompt.offset ? Color.secondary : Color.primary)
+                    .overlay(alignment:.bottom) {
+                        if i == prompt.offset {
+                            Capsule().fill(Color.accentColor).frame(height:3)
+                                .matchedGeometryEffect(id:"letter",in:cursor)
+                        }
+                    }
             }
-            text.append(part)
         }
-        return Text(text)
+        .font(.system(.largeTitle,design:.rounded,weight:.semibold))
+        .lineLimit(1).minimumScaleFactor(0.55)
+        .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
+        .accessibilityElement(children:.ignore)
+        .accessibilityIdentifier("ducking.word")
+        .accessibilityLabel("\(prompt.word), next letter \(String(session.target ?? " "))")
+    }
+
+    private var progress:some View {
+        VStack(spacing:10) {
+            ProgressView(value:Double(session.count),total:Double(Calibration.text.count))
+                .animation(reduceMotion ? nil : .smooth(duration:0.16),value:session.count)
+                .accessibilityHidden(true)
+            let count = "\(session.count) of \(Calibration.text.count)"
+            let again = "Try \(String(session.target ?? " ").uppercased()) again"
+            Text(retry ? again : typeSize.isAccessibilitySize ? count : count + " letters")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(retry ? Color.primary : Color.duckingDetail)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(reduceMotion ? .identity : .numericText(countsDown:false))
+                .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
+                .accessibilityLabel(retry ? again : count + " letters")
+                .accessibilityIdentifier("ducking.progress")
+        }.frame(maxWidth:264)
+    }
+
+    private var exitButton:some View {
+        Button(action:exit) {
+            Text(welcome ? (typeSize.isAccessibilitySize || landscape ? "Skip" : "Skip calibration") : "Cancel")
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(welcome ? "Skip calibration" : "Cancel")
+        .accessibilityIdentifier(welcome ? "ducking.skipCalibration" : "ducking.cancelCalibration")
+    }
+
+    private func portrait(compact:Bool) -> some View {
+        VStack(spacing:0) {
+            HStack {
+                if welcome && compact { mark(38) }
+                Spacer()
+                exitButton
+            }
+            Spacer(minLength:8)
+            ViewThatFits(in:.vertical) {
+                VStack(spacing:10) {
+                    if welcome && !compact {
+                        mark(82)
+                            .scaleEffect(showMark || reduceMotion ? 1 : 0.9)
+                            .onAppear {
+                                withAnimation(reduceMotion ? nil : .spring(duration:0.46,bounce:0.22)) { showMark = true }
+                            }
+                            .padding(.bottom,12)
+                    }
+                    Text(welcome ? "Welcome to Ducking" : "Calibrate touch")
+                        .font(compact ? .title.bold() : .largeTitle.bold())
+                        .minimumScaleFactor(0.84).accessibilityAddTraits(.isHeader)
+                    Text("Tap the highlighted keys at your usual pace. Ducking learns where your thumbs land.")
+                        .font(.body).foregroundStyle(Color.duckingDetail)
+                        .frame(maxWidth:338)
+                }.fixedSize(horizontal:false,vertical:true)
+                Text("Tap each highlighted key.")
+                    .font(.headline).fixedSize(horizontal:false,vertical:true)
+                // The strip directly above the keys always names the next tap.
+                Color.clear.frame(height:0)
+            }
+            Spacer(minLength:12)
+            word
+            progress.padding(.top,compact ? 12 : 20)
+            Spacer(minLength:16)
+        }
+        .multilineTextAlignment(.center).padding(.horizontal,22)
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+
+    var body:some View {
+        GeometryReader { bounds in
+            let height = SuggestionBar.keyboardHeight(compact:landscape,width:bounds.size.width)
+            // iOS reserves space below the extension for its globe and microphone.
+            // Home-button phones have no such row. The app already respects safe areas.
+            let bottom = bounds.safeAreaInsets.bottom
+            let footer = !landscape && bottom > 0 ? max(0,75-bottom) : 0
+            VStack(spacing:0) {
+                if landscape {
+                    HStack(spacing:24) {
+                        word
+                        progress
+                        exitButton
+                    }.padding(.horizontal,24).frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    portrait(compact:bounds.size.height < 720 || typeSize.isAccessibilitySize)
+                }
+                Board(typing:keyboard,target:session.target,calibrationTap:{ point,time in
+                    let before = session.count
+                    session.accept(point,now:time)
+                    retry = before == session.count
+                    if session.finished { complete() }
+                },calibrationFooter:footer)
+                .frame(height:height+footer)
+            }
+        }
+        .onAppear {
+            keyboard.capitalize = false
+            keyboard.apply(.load())
+        }
     }
 }
 
 private struct CalibrationView: View {
-    let settings: Preferences
     let apply: (TouchProfile)->Void
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var keyboard = Typing(url:nil,defaults:nil)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var session = Calibration()
-    @State private var retry = false
 
-    var body: some View {
-        NavigationStack {
-            VStack(spacing:12) {
-                ScrollView {
-                    VStack(spacing:16) {
-                        ProgressView(value:Double(session.count),total:Double(Calibration.text.count))
-                        session.prompt.font(.system(.title2,design:.rounded,weight:.medium)).multilineTextAlignment(.center)
-                        if session.finished {
-                            Label("Calibration complete",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+    var body:some View {
+        Group {
+            if session.finished {
+                NavigationStack {
+                    ScrollView {
+                        VStack(spacing:18) {
+                            Image(systemName:"checkmark.circle.fill")
+                                .font(.system(size:56)).foregroundStyle(.green)
+                                .accessibilityHidden(true)
+                            Text("Calibration complete").font(.title.bold())
                             Text("Save these touch offsets and keep adapting as you type.")
-                            Button("Apply calibration") { apply(session.profile) }.buttonStyle(.glassProminent)
+                                .foregroundStyle(Color.duckingDetail)
+                            Button("Apply calibration") { apply(session.profile) }
+                                .buttonStyle(.glassProminent).controlSize(.large)
                             Button("Start over") { session = Calibration() }
-                        } else {
-                            Text(retry ? "Try the highlighted key again." : "Tap the highlighted letters at your usual pace. Skip spaces.")
-                                .foregroundStyle(Color.duckingDetail).multilineTextAlignment(.center)
-                            Text("\(session.count) of \(Calibration.text.count)").font(.caption.monospacedDigit())
-                        }
-                    }.padding()
+                                .frame(minHeight:44)
+                        }.multilineTextAlignment(.center).padding(24)
+                    }
+                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
                 }
-                if !session.finished {
-                    Board(typing:keyboard,target:session.target,calibrationTap:{ point,time in
-                        let before = session.count
-                        session.accept(point,now:time)
-                        retry = before == session.count
-                    }).frame(height:251)
-                }
-            }
-            .navigationTitle("Calibrate touch")
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear {
-                keyboard.capitalize = false
-                keyboard.apply(settings)
+            } else {
+                CalibrationExercise(session:$session,welcome:false,exit:{ dismiss() })
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration:0.28),value:session.finished)
         #if os(macOS)
         .frame(width:418,height:552)
         #endif
     }
 }
-
 
 private struct SnippetList: View {
     @State var settings: Preferences

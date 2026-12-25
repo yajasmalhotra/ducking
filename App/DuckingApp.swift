@@ -321,12 +321,9 @@ private enum SetupStep: String {
 
 private struct Welcome: View {
     @Binding var step: SetupStep
-    @StateObject private var keyboard = Typing(url:nil,defaults:nil)
     @State private var session = Calibration()
-    @State private var retry = false
     @State private var saveFailed = false
     @Environment(\.openURL) private var openURL
-    @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.scenePhase) private var scene
@@ -334,8 +331,6 @@ private struct Welcome: View {
     @State private var didOpenSettings = false
     @State private var returned = false
     @State private var swipeEnabled = true
-    @State private var showMark = false
-    @Namespace private var cursor
 
     private func save() {
         var settings = Preferences.load()
@@ -355,7 +350,8 @@ private struct Welcome: View {
     var body:some View {
         Group {
             if step == .welcome {
-                exercise.transition(reduceMotion ? .identity : .opacity)
+                CalibrationExercise(session:$session,welcome:true,exit:{ step = .instructions },complete:save)
+                    .transition(reduceMotion ? .identity : .opacity)
             } else {
                 instructions.transition(reduceMotion ? .identity : .move(edge:.trailing).combined(with:.opacity))
             }
@@ -374,111 +370,12 @@ private struct Welcome: View {
         }
     }
 
-    private var word:some View {
-        let prompt = session.currentPrompt
-        return HStack(spacing:2) {
-            ForEach(Array(prompt.word.enumerated()),id:\.offset) { i,letter in
-                Text(String(letter))
-                    .foregroundStyle(i == prompt.offset ? Color.accentColor : i < prompt.offset ? Color.secondary : Color.primary)
-                    .overlay(alignment:.bottom) {
-                        if i == prompt.offset {
-                            Capsule().fill(Color.accentColor).frame(height:3)
-                                .matchedGeometryEffect(id:"letter",in:cursor)
-                        }
-                    }
-            }
-        }
-        .font(.system(.largeTitle,design:.rounded,weight:.semibold))
-        .lineLimit(1).minimumScaleFactor(0.55)
-        .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
-        .accessibilityElement(children:.ignore)
-        .accessibilityLabel("\(prompt.word), next letter \(String(session.target ?? " "))")
-    }
-
-    private var progress:some View {
-        VStack(spacing:10) {
-            ProgressView(value:Double(session.count),total:Double(Calibration.text.count))
-                .animation(reduceMotion ? nil : .smooth(duration:0.16),value:session.count)
-                .accessibilityHidden(true)
-            Text(retry ? "Try \(String(session.target ?? " ").uppercased()) again" : "\(session.count) of \(Calibration.text.count) letters")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(retry ? Color.primary : Color.duckingDetail)
-                .contentTransition(reduceMotion ? .identity : .numericText(countsDown:false))
-                .animation(reduceMotion ? nil : .snappy(duration:0.16),value:session.count)
-                .accessibilityIdentifier("ducking.progress")
-        }.frame(maxWidth:264)
-    }
-
-    private var skip:some View {
-        Button("Skip calibration") { step = .instructions }
-            .frame(minHeight:44).accessibilityIdentifier("ducking.skipCalibration")
-    }
-
-    private var exercise:some View {
-        GeometryReader { bounds in
-            let landscape = verticalSize == .compact
-            let compact = bounds.size.height < 720 || typeSize.isAccessibilitySize
-            let height:CGFloat = landscape ? 198 : 264
-            VStack(spacing:0) {
-                if landscape {
-                    HStack(spacing:24) {
-                        word
-                        progress
-                        skip
-                    }.padding(.horizontal,24).frame(maxWidth:.infinity,maxHeight:.infinity)
-                } else {
-                    HStack {
-                        if compact { mark(38) }
-                        Spacer()
-                        skip
-                    }.padding(.horizontal,22)
-                    ScrollView {
-                        VStack(spacing:0) {
-                            Spacer(minLength:compact ? 6 : 16)
-                            if !compact {
-                                mark(82)
-                                    .scaleEffect(showMark || reduceMotion ? 1 : 0.9)
-                                    .onAppear {
-                                        withAnimation(reduceMotion ? nil : .spring(duration:0.46,bounce:0.22)) { showMark = true }
-                                    }
-                                    .padding(.bottom,22)
-                            }
-                            Text("Welcome to Ducking")
-                                .font(compact ? .title.bold() : .largeTitle.bold())
-                                .minimumScaleFactor(0.84).accessibilityAddTraits(.isHeader)
-                            Text("Tap the highlighted keys at your usual pace. Ducking learns where your thumbs land.")
-                                .font(.body).foregroundStyle(Color.duckingDetail)
-                                .frame(maxWidth:338).padding(.top,10)
-                            Spacer(minLength:compact ? 14 : 24)
-                            word
-                            progress.padding(.top,compact ? 12 : 20)
-                            Spacer(minLength:compact ? 12 : 26)
-                        }
-                        .multilineTextAlignment(.center).padding(.horizontal,22)
-                        .frame(maxWidth:.infinity,minHeight:max(0,bounds.size.height-height-44))
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                }
-                Board(typing:keyboard,target:session.target,calibrationTap:{ point,time in
-                    let before = session.count
-                    session.accept(point,now:time)
-                    retry = before == session.count
-                    if session.finished { save() }
-                })
-                .frame(height:height)
-            }
-        }
-        .onAppear {
-            keyboard.capitalize = false
-            keyboard.apply(.load())
-        }
-    }
-
     private var instructions:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:24) {
                 if step == .calibrated {
-                    Label("Calibration saved",systemImage:"checkmark.circle.fill")
+                    Label(typeSize.isAccessibilitySize ? "Saved" : "Calibration saved",systemImage:"checkmark.circle.fill")
+                        .accessibilityLabel("Calibration saved")
                         .foregroundStyle(.green).font(.headline)
                 } else {
                     mark(62)
@@ -528,6 +425,9 @@ private struct Welcome: View {
                         .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
                 }.accessibilityIdentifier(returned ? "ducking.settings" : "ducking.openPractice")
             }
+            // Leave room for the instructions on short screens, even at AX5.
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .frame(maxWidth:440).padding(.horizontal,24).padding(.vertical,10)
             .background(.bar)
         }
@@ -540,7 +440,8 @@ private struct Welcome: View {
 
     private func instruction(_ symbol:String, _ text:LocalizedStringKey) -> some View {
         HStack(alignment:.firstTextBaseline,spacing:14) {
-            Image(systemName:symbol).font(.title2).foregroundStyle(.tint).frame(width:30)
+            Image(systemName:symbol).font(.title2).foregroundStyle(.tint)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(minWidth:30)
                 .accessibilityHidden(true)
             Text(text).font(.body)
         }
