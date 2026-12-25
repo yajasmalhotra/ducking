@@ -157,6 +157,7 @@ final class KeyboardController: UIInputViewController {
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
+    private var codeBoxes = CodeBoxSequence()
     private var playback:PracticePlayback?
     private var replayObservation:PracticeField.Observation?
     private var practice:PracticeField? {
@@ -214,7 +215,7 @@ final class KeyboardController: UIInputViewController {
             } ?? "")
         }
         typing.emptyCodeField = { [weak self] in
-            guard let self, let document = self.document else { return false }
+            guard let self, let document = self.document, !self.codeBoxes.isContinuation else { return false }
             let proxy = self.textDocumentProxy
             let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
             return (proxy.textContentType ?? nil) == .oneTimeCode && proxy.isSecureTextEntry != true &&
@@ -236,7 +237,15 @@ final class KeyboardController: UIInputViewController {
             UITextChecker.hasLearnedWord(word) || checker.rangeOfMisspelledWord(in:word,range:NSRange(location:0,length:word.utf16.count),
                 startingAt:0,wrap:false,language:"en_US").location == NSNotFound
         }
-        typing.insert = { [weak self] in self?.textDocumentProxy.insertText($0) }
+        typing.insert = { [weak self] text in
+            guard let self else { return }
+            let proxy = textDocumentProxy
+            if typing.oneTimeCode, let document, text.utf8.count == 1,
+               let key = text.first, key.isLetter || key.isNumber, !proxy.hasText {
+                codeBoxes.typedOne(in:document,now:ProcessInfo.processInfo.systemUptime)
+            }
+            proxy.insertText(text)
+        }
         typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
         typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         // UIKit checks visibility and the system Keyboard Feedback setting.
@@ -303,6 +312,7 @@ final class KeyboardController: UIInputViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         active = false
+        codeBoxes = .init()
         practice = nil
         updateVocabulary()
         typing.endSession()
@@ -381,6 +391,17 @@ final class KeyboardController: UIInputViewController {
             if raw != practice?.identifier { practice = PracticeField(raw) }
         }
         let documentChanged = document != current
+        // UIKit briefly detaches the old proxy between adjacent boxes.
+        // A missing document cannot fill a code, but isn't a new form.
+        if let current {
+            if purpose != .code {
+                codeBoxes = .init()
+            } else if documentChanged {
+                codeBoxes.entered(current,now:ProcessInfo.processInfo.systemUptime)
+            } else {
+                codeBoxes.updated(hasText:proxy.hasText,now:ProcessInfo.processInfo.systemUptime)
+            }
+        }
         if current == nil || documentChanged {
             document = current
             if !starting { typing.endSession() }

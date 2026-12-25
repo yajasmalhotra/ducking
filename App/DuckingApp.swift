@@ -842,7 +842,7 @@ private struct AutoFillGuide:View {
                     Text("Open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
                 }
                 DisclosureGroup("Codes in separate boxes") {
-                    Text("Start in the first box. If the app only accepts one digit at a time, type the rest yourself. Ducking never sends a code across multiple fields.")
+                    Text("Tap the first empty box, then tap the code. If the app accepts only one digit, type the rest. To see a pending offer again after typing, clear all the boxes and tap the first one.")
                 }
                 DisclosureGroup("Paste a copied code") {
                     Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. For codes with letters, switch to ABC before pasting. Six digits can have a space or hyphen in the middle.")

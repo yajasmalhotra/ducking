@@ -1,6 +1,41 @@
 import Foundation
 import Combine
 
+// Some forms mark every single-character box as a fresh OTP field.
+// Recognize the immediate focus hop after a manual key without storing
+// the key, reading a text context or attempting to fill the other boxes.
+struct CodeBoxSequence {
+    private var first:UUID?
+    private var deadline:TimeInterval?
+    private(set) var isContinuation = false
+
+    mutating func typedOne(in document:UUID, now:TimeInterval) {
+        if !isContinuation { first = document }
+        deadline = now + 0.35
+    }
+
+    // WebKit can reuse a document when script advances focus. The first
+    // update is already empty. Seeing actual text instead means a later
+    // empty update is a clear, so the offer should come back.
+    mutating func updated(hasText:Bool, now:TimeInterval) {
+        if hasText {
+            self = .init()
+        } else if let deadline, now <= deadline {
+            isContinuation = true
+        }
+    }
+
+    // Called once per change of document, not on selection notifications.
+    mutating func entered(_ document:UUID, now:TimeInterval) {
+        guard let deadline, now <= deadline, first != document else {
+            self = .init()
+            return
+        }
+        self.deadline = nil
+        isContinuation = true
+    }
+}
+
 // UIKit supplies both spellings and substitutions, without origin labels.
 // Keep these out of the swipe dictionary, frequency index and shared defaults.
 struct SystemVocabulary: Sendable {

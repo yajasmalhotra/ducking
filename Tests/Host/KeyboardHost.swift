@@ -72,11 +72,11 @@ import WebKit
                     SignInFields(hasPassword:scenario == "--field=signin")
                 } else if scenario == "--field=checkout" {
                     CheckoutFields()
-                } else if scenario == "--field=split" {
-                    CodeBoxes()
-                } else if scenario == "--field=webcode" {
+                } else if scenario == "--field=split" || scenario == "--field=markedBoxes" {
+                    CodeBoxes(markAll:scenario == "--field=markedBoxes")
+                } else if scenario == "--field=webcode" || scenario == "--field=webBoxes" {
                     #if targetEnvironment(simulator)
-                    WebCodeForm()
+                    WebCodeForm(markAll:scenario == "--field=webBoxes")
                     #endif
                 } else {
                     sample
@@ -203,10 +203,11 @@ private struct SampleMessage:UIViewRepresentable {
 }
 #endif
 
-// A host with six separate fields. Only the first is a code receiver.
+// Some forms mark just the first field, others mark every digit as a code.
 // Like a paste-aware sign-in screen, the host distributes one whole insertion
 // or advances focus after a single manual digit. No access to Ducking.
 private struct CodeBoxes:View {
+    let markAll:Bool
     @State private var boxes = Array(repeating:"",count:6)
     @FocusState private var focused:Int?
 
@@ -228,13 +229,19 @@ private struct CodeBoxes:View {
                 TextField("",text:value(index))
                     .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.center)
-                    .textContentType(index == 0 ? .oneTimeCode : nil)
+                    .textContentType(markAll || index == 0 ? .oneTimeCode : nil)
                     .keyboardType(.numberPad)
                     .focused($focused,equals:index)
                     .accessibilityIdentifier("box-\(index)")
             }
         }
         .onAppear { focused = 0 }
+        if markAll {
+            Button("Clear boxes") {
+                boxes = Array(repeating:"",count:6)
+                focused = 0
+            }
+        }
     }
 }
 
@@ -366,6 +373,7 @@ private struct SignInFields:View {
 // A local page using real WebKit input traits. Only the page knows how
 // to distribute a single insertion across its six visual boxes.
 private struct WebCodeForm:UIViewRepresentable {
+    let markAll:Bool
     func makeUIView(context:Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -392,6 +400,14 @@ private struct WebCodeForm:UIViewRepresentable {
         </div>
         <script>
           const digits = document.querySelectorAll('div input');
+          if (\(markAll)) {
+            digits.forEach((box, index) => {
+              box.autocomplete = 'one-time-code';
+              box.addEventListener('input', () => {
+                if (box.value.length === 1 && digits[index+1]) digits[index+1].focus();
+              });
+            });
+          }
           digits[0].addEventListener('input', event => {
             const value = event.target.value;
             if (value.length !== digits.length) return;

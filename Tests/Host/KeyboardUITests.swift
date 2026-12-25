@@ -590,6 +590,36 @@ final class KeyboardUITests: XCTestCase {
         }
     }
 
+    @MainActor func testWebMarkedCodeBoxes() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=webBoxes"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        let fields = app.webViews.textFields
+        let first = fields["Digit 1"].firstMatch
+        guard first.waitForExistence(timeout:6) else { return XCTFail("No web input") }
+        first.tap()
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"005843").run()
+        let offer = app.buttons["Insert code ending in 43"]
+        guard offer.waitForExistence(timeout:5) else { return XCTFail("No first box offer") }
+        for (index,x) in [74.0,220].enumerated() {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:684.0/956)).tap()
+            expectText(fields["Digit \(index+1)"].firstMatch,String(index+1))
+            captureScreen("WebBox\(index+2)")
+            XCTAssertFalse(offer.exists)
+            XCTAssertTrue(app.buttons["Switch for AutoFill"].isHittable)
+        }
+        fields["Note"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Keyboard tools"].waitForExistence(timeout:4))
+        let numeric = fields["Numeric code"].firstMatch
+        numeric.tap()
+        guard offer.waitForExistence(timeout:5) else { return XCTFail("Offer missing in new form") }
+        offer.tap()
+        expectText(numeric,"005843")
+    }
+
     @MainActor func testWebCode() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let app = XCUIApplication()
@@ -1332,6 +1362,33 @@ final class KeyboardUITests: XCTestCase {
         }
         XCTAssertFalse(offer.exists)
         XCTAssertFalse(switcher.exists)
+    }
+
+    @MainActor func testMarkedCodeBoxes() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("markedBoxes")
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let switcher = app.buttons["Switch for AutoFill"]
+        let offer = app.buttons["Insert code ending in 51"]
+        XCTAssertTrue(switcher.waitForExistence(timeout:5))
+        try await actions["OfferCodeIntent"].makeIntent(code:"003851").run()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("No first box offer") }
+        for (index,x) in [74.0,220,366].enumerated() {
+            tap(x,684)
+            XCTAssertEqual(app.textFields["box-\(index)"].value as? String,String(index+1))
+            XCTAssertTrue(switcher.isHittable)
+            if index == 0 { captureScreen("SecondBox") }
+            XCTAssertFalse(offer.exists,"Whole code offered again in box \(index+2)")
+            XCTAssertFalse(app.buttons["Paste verification code"].exists)
+        }
+        app.buttons["Clear boxes"].tap()
+        guard offer.waitForExistence(timeout:4) else { return XCTFail("Lost original offer on reset") }
+        captureScreen("FirstBoxAgain")
+        offer.tap()
+        for (index,digit) in "003851".enumerated() {
+            XCTAssertEqual(app.textFields["box-\(index)"].value as? String,String(digit))
+        }
+        XCTAssertFalse(offer.exists)
     }
 
     @MainActor func testManualCodeBoxes() async throws {
