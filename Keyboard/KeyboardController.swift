@@ -4,15 +4,17 @@ import SwiftUI
 private struct Globe: UIViewRepresentable {
     weak var controller: UIInputViewController?
     var autoFill = false
+    var compact = false
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type:.system)
         if autoFill {
             var style = UIButton.Configuration.plain()
-            style.title = "Switch for AutoFill"
             style.image = UIImage(systemName:"key.fill")
             style.imagePadding = 8
             style.titleLineBreakMode = .byTruncatingTail
             button.configuration = style
+            button.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+            button.accessibilityLabel = "Switch for AutoFill"
             button.titleLabel?.adjustsFontSizeToFitWidth = true
             button.accessibilityHint = "Tap for the next keyboard or hold to choose Apple’s keyboard."
         } else {
@@ -23,7 +25,15 @@ private struct Globe: UIViewRepresentable {
         button.addTarget(controller,action:#selector(UIInputViewController.handleInputModeList(from:with:)),for:.allTouchEvents)
         return button
     }
-    func updateUIView(_ uiView: UIButton, context: Context) {}
+    func updateUIView(_ uiView: UIButton, context: Context) {
+        guard autoFill, var style = uiView.configuration else { return }
+        let title = compact ? nil : "Switch for AutoFill"
+        if style.title != title || (compact && style.contentInsets.leading != 0) {
+            style.title = title
+            style.contentInsets = .init(top:0,leading:compact ? 0 : 8,bottom:0,trailing:compact ? 0 : 8)
+            uiView.configuration = style
+        }
+    }
 }
 
 // Give the entire grid one UIKit target, including the blank margins.
@@ -199,7 +209,9 @@ final class KeyboardController: UIInputViewController {
         let board = Board(typing:typing,
             switcher:switchKey ? AnyView(Globe(controller:self)) : nil,
             selectionFeedback:{ [weak self] in self?.presses.select() },systemBackdrop:true,
-            allowPaste:paste,autoFillSwitch:AnyView(Globe(controller:self,autoFill:true)),
+            allowPaste:paste,autoFillSwitch:{ [weak self] compact in
+                AnyView(Globe(controller:self,autoFill:true,compact:compact))
+            },
             registerGrid:{ [weak self] surface in
                 (self?.inputView as? KeyboardInputView)?.gridSurface = surface
             })

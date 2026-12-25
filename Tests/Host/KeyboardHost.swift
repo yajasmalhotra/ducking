@@ -64,6 +64,8 @@ import SwiftUI
                 Text("Keyboard test").font(.title.bold())
                 if scenario == "--field=signin" || scenario == "--field=account" {
                     SignInFields(hasPassword:scenario == "--field=signin")
+                } else if scenario == "--field=split" {
+                    CodeBoxes()
                 } else {
                     sample
                 }
@@ -141,6 +143,41 @@ import SwiftUI
                 Text("Cursor at first space").accessibilityIdentifier("insertionBoundary")
             }
         }
+    }
+}
+
+// A host with six separate fields. Only the first is a code receiver.
+// Like a paste-aware sign-in screen, the host distributes one whole insertion
+// or advances focus after a single manual digit. No access to Ducking.
+private struct CodeBoxes:View {
+    @State private var boxes = Array(repeating:"",count:6)
+    @FocusState private var focused:Int?
+
+    private func value(_ index:Int) -> Binding<String> {
+        Binding(get:{ boxes[index] },set:{ input in
+            if index == 0 && input.count == boxes.count && boxes.allSatisfy({ $0.isEmpty }) {
+                boxes = input.map { String($0) }
+                focused = boxes.count - 1
+            } else {
+                boxes[index] = String(input.prefix(1))
+                if input.count == 1 && index+1 < boxes.count { focused = index+1 }
+            }
+        })
+    }
+
+    var body:some View {
+        HStack {
+            ForEach(boxes.indices,id:\.self) { index in
+                TextField("",text:value(index))
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.center)
+                    .textContentType(index == 0 ? .oneTimeCode : nil)
+                    .keyboardType(.numberPad)
+                    .focused($focused,equals:index)
+                    .accessibilityIdentifier("box-\(index)")
+            }
+        }
+        .onAppear { focused = 0 }
     }
 }
 

@@ -40,16 +40,7 @@ import AuthenticationServices
                     Welcome(step:$setup)
                 }
             }
-            .sheet(isPresented:$autoFill.presented) {
-                NavigationStack {
-                    AutoFillGuide()
-                        .toolbar {
-                            ToolbarItem(placement:.confirmationAction) {
-                                Button("Done") { autoFill.presented = false }
-                            }
-                        }
-                }
-            }
+            .sheet(isPresented:guideBinding(inSettings:false)) { guide }
             .onChange(of:setup) { _, stage in
                 if stage == .done {
                     keyboardShown = false
@@ -57,6 +48,24 @@ import AuthenticationServices
                     practicing = true
                 }
             }
+        }
+    }
+
+    // Present on the visible sheet so an App Intent can open help without
+    // dismissing Personalize or losing its navigation stack and drafts.
+    private func guideBinding(inSettings:Bool) -> Binding<Bool> {
+        Binding(get:{ showingSettings == inSettings && autoFill.presented },
+                set:{ if showingSettings == inSettings { autoFill.presented = $0 } })
+    }
+
+    private var guide:some View {
+        NavigationStack {
+            AutoFillGuide()
+                .toolbar {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("Done") { autoFill.presented = false }
+                    }
+                }
         }
     }
 
@@ -146,7 +155,9 @@ import AuthenticationServices
                 practiceTip = nil
             }
         }
-        .sheet(isPresented:$showingSettings) { Personalization() }
+        .sheet(isPresented:$showingSettings) {
+            Personalization().sheet(isPresented:guideBinding(inSettings:true)) { guide }
+        }
         .onChange(of:scene,initial:true) { _, phase in
             if phase == .background { speech.cancel() }
             if phase == .active {
@@ -403,6 +414,12 @@ private struct Welcome: View {
                 }.font(.callout)
                 Label("Your touch profile stays on this iPhone. Full Access is optional.",systemImage:"lock.fill")
                     .font(.subheadline).foregroundStyle(.secondary)
+                if returned {
+                    Button { AutoFillRoute.shared.presented = true } label: {
+                        Label("AutoFill & codes",systemImage:"key").frame(minHeight:44)
+                    }
+                    .accessibilityIdentifier("ducking.setupAutoFill")
+                }
             }
             .frame(maxWidth:440,alignment:.leading)
             .padding(.horizontal,28).padding(.vertical,28)
@@ -482,14 +499,18 @@ struct DuckingShortcuts:AppShortcutsProvider {
 private struct AutoFillGuide:View {
     @State private var active:VerificationCode?
     @State private var settingsFailed = false
+    @AppStorage("ducking.showAutoFillTip") private var showTip = true
     @Environment(\.scenePhase) private var scene
     var body:some View {
         List {
             Section {
                 Label("Messages and Mail",systemImage:"message")
-                Text("Tap the code above the keys. iOS may switch to Apple’s keyboard during sign-in. If Ducking is still visible, hold Switch for AutoFill or the globe and choose Apple’s keyboard.")
+                Text("Tap the code above Apple’s keyboard. If you see Ducking, hold the key icon or the globe and choose Apple’s keyboard.")
                 DisclosureGroup("Use Gmail with Apple Mail") {
                     Text("Open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
+                }
+                DisclosureGroup("Codes in separate boxes") {
+                    Text("Start in the first box. If the app only accepts one digit at a time, type the rest yourself. Ducking never sends a code across multiple fields.")
                 }
                 DisclosureGroup("Paste a copied code") {
                     Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy just the 4–8 digits.")
@@ -527,6 +548,10 @@ private struct AutoFillGuide:View {
                 Text("Optional shortcut")
             } footer: {
                 Text("A shortcut code stays in this iPhone’s Keychain for one use. It expires in 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
+            }
+            if showTip {
+                SiriTipView(intent:OpenDuckingAutoFill(),isVisible:$showTip)
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
         }
         .navigationTitle("AutoFill")

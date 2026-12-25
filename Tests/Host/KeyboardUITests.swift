@@ -410,6 +410,30 @@ final class KeyboardUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    @MainActor func testShortcutFromSettings() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        app.launch()
+        let settings = app.buttons["Personalize keyboard"]
+        XCTAssertTrue(settings.waitForExistence(timeout:5))
+        settings.tap()
+        let personalize = app.navigationBars["Personalize"]
+        XCTAssertTrue(personalize.waitForExistence(timeout:4))
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        let guide = app.navigationBars["AutoFill"]
+        guard guide.waitForExistence(timeout:5) else { return XCTFail("AutoFill guide hidden by Personalize") }
+        app.swipeUp()
+        let tip = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        tip.name = "PersonalizeGuide"
+        tip.lifetime = .keepAlways
+        add(tip)
+        guide.buttons["Done"].tap()
+        XCTAssertTrue(personalize.waitForExistence(timeout:5))
+        XCTAssertFalse(guide.exists)
+    }
+
     @MainActor func testProviderLinks() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let bundle = "com.yajasmalhotra.ducking"
@@ -475,6 +499,49 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"Write here")
         tap(125,634)
         expectText(field,"005921")
+    }
+
+    @MainActor func testCodeBoxes() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,_) = try typingFixture("split")
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let first = app.textFields["box-0"]
+        let offer = app.buttons["Insert code ending in 51"]
+        let switcher = app.buttons["Switch for AutoFill"]
+        XCTAssertTrue(switcher.waitForExistence(timeout:4))
+        try await actions["OfferCodeIntent"].makeIntent(code:"003851").run()
+        guard offer.waitForExistence(timeout:5) else { return XCTFail("No code on first box") }
+        XCTAssertTrue(switcher.exists && switcher.isHittable)
+        if switcher.exists { XCTAssertFalse(switcher.frame.intersects(offer.frame)) }
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Split"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue((first.value as? String ?? "").isEmpty)
+        offer.tap()
+        for (i,digit) in "003851".enumerated() {
+            XCTAssertEqual(app.textFields["box-\(i)"].value as? String,String(digit))
+        }
+        XCTAssertFalse(offer.exists)
+        XCTAssertFalse(switcher.exists)
+    }
+
+    @MainActor func testManualCodeBoxes() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("split")
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"003851").run()
+        let offer = app.buttons["Insert code ending in 51"]
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        tap(74,684)
+        XCTAssertEqual(app.textFields["box-0"].value as? String,"1")
+        XCTAssertTrue(offer.waitForNonExistence(timeout:3))
+        XCTAssertFalse(app.buttons["Switch for AutoFill"].exists)
+        tap(220,684)
+        XCTAssertEqual(app.textFields["box-1"].value as? String,"2")
+        XCTAssertTrue((app.textFields["box-2"].value as? String ?? "").isEmpty)
+        app.textFields["box-0"].tap()
+        XCTAssertFalse(offer.exists)
     }
 
     @MainActor func testShortcutCode() async throws {
@@ -1177,6 +1244,14 @@ final class KeyboardUITests: XCTestCase {
         replay.tap()
         Thread.sleep(forTimeInterval:2.1)
         capture("Returned")
+        let help = app.buttons["ducking.setupAutoFill"]
+        if !help.isHittable { app.swipeUp() }
+        help.tap()
+        XCTAssertTrue(app.navigationBars["AutoFill"].waitForExistence(timeout:4))
+        XCTAssertTrue(app.buttons["ducking.providers"].exists)
+        capture("SetupGuide")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["Try Ducking"].waitForExistence(timeout:4))
         practice.tap()
         XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
         let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
@@ -1571,25 +1646,43 @@ final class VerificationSwitchTests: XCTestCase {
         let field = app.textFields["sample"]
         let before = field.value as? String
         #if canImport(AppIntentsTesting) && targetEnvironment(simulator)
-        // Keep the keyboard visible across the full lifetime and verify that
-        // tapping the previous offer now switches to the system keyboard.
+        // Verify both expiry and switching with a fresh offer still pending.
         if #available(iOS 27.0, *) {
             let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
             try await actions["OfferCodeIntent"].makeIntent(code:"007782").run()
             for (delay,name) in [(1,"Pending"),(61,"Expired")] {
                 try await Task.sleep(for:.seconds(delay),tolerance:.zero)
                 XCTAssertEqual(field.value as? String,before)
-                XCTAssertEqual(app.buttons["Switch for AutoFill"].exists,name == "Expired")
+                let switcher = app.buttons["Switch for AutoFill"]
+                XCTAssertTrue(switcher.isHittable)
+                XCTAssertGreaterThanOrEqual(switcher.frame.width,44)
                 XCTAssertEqual(app.buttons["Insert code ending in 82"].exists,name == "Pending")
+                if name == "Expired" { XCTAssertGreaterThan(switcher.frame.width,150) }
                 let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
                 image.name = name
                 image.lifetime = .keepAlways
                 add(image)
             }
+            try await actions["OfferCodeIntent"].makeIntent(code:"002563").run()
+            XCTAssertTrue(app.buttons["Insert code ending in 63"].waitForExistence(timeout:4))
         }
         #endif
-        app.coordinate(withNormalizedOffset:CGVector(dx:180.0/440,dy:634.0/956)).tap()
+        app.buttons["Switch for AutoFill"].tap()
         XCTAssertTrue(digit.waitForExistence(timeout:5))
         XCTAssertEqual(field.value as? String,before)
+        #if canImport(AppIntentsTesting) && targetEnvironment(simulator)
+        if #available(iOS 27.0, *) {
+            // Switching keyboard must not redeem or copy the pending code.
+            let bundle = "com.yajasmalhotra.ducking"
+            let guide = XCUIApplication(bundleIdentifier:bundle)
+            let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+            try await actions["OpenDuckingAutoFill"].makeIntent().run()
+            let discard = guide.buttons["Discard code ending in 63"]
+            XCTAssertTrue(discard.waitForExistence(timeout:6))
+            if !discard.isHittable { guide.swipeUp() }
+            discard.tap()
+            XCTAssertTrue(discard.waitForNonExistence(timeout:3))
+        }
+        #endif
     }
 }

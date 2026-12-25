@@ -239,19 +239,24 @@ private struct LetterFaces: View, Equatable {
 // Mounted only in a oneTimeCode field. The host provides the document
 // identity so a pending Paste callback cannot follow focus to a new field.
 private struct VerificationBar:View {
-    let switcher:AnyView?
+    let switcher:((Bool) -> AnyView)?
     let paste:Bool
     let submit:(()->String?)->Void
     @State private var code:VerificationCode?
     @State private var invalid = false
     var body:some View {
+        let compact = code != nil || invalid
         HStack(spacing:0) {
+            // Keep the same UIKit input-mode control mounted, even if an
+            // offer arrives or expires during a press on the keyboard switch.
+            switcher?(compact).frame(minWidth:44,maxWidth:compact ? 44 : .infinity,minHeight:44)
             if let code {
                 Button {
                     submit { CodeHandoff.redeem(code.id) }
                     self.code = CodeHandoff.current()
                 } label: {
-                    Label(code.masked,systemImage:"key.fill").monospacedDigit()
+                    Text("Code \(code.masked)").monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Insert code ending in \(code.digits.suffix(2))")
@@ -262,13 +267,12 @@ private struct VerificationBar:View {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Discard code")
             } else if invalid {
-                Text("Copy just the 4–8 digits").font(.subheadline).frame(maxWidth:.infinity)
+                Text("Copy 4–8 digits").font(.subheadline)
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
                     .task {
                         try? await Task.sleep(for:.seconds(2))
                         if !Task.isCancelled { invalid = false }
                     }
-            } else {
-                switcher?.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             if paste {
                 PasteButton(payloadType:String.self) { items in
@@ -301,7 +305,7 @@ struct Board: View {
     var selectionFeedback: () -> Void = {}
     var systemBackdrop = false
     var allowPaste = false
-    var autoFillSwitch: AnyView? = nil
+    var autoFillSwitch: ((Bool) -> AnyView)? = nil
     @State private var toolsOpen = false
     @State private var showingGIFs = false
     var searchHeader: AnyView? = nil
@@ -763,7 +767,7 @@ struct Board: View {
                 typing.insertCode(session:session,read:read)
             }.id(session)
         } else {
-            autoFillSwitch?.frame(maxWidth:.infinity,maxHeight:.infinity)
+            autoFillSwitch?(false).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
         #else
         EmptyView()
