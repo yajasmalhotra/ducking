@@ -137,7 +137,12 @@ import WebKit
         if scenario == "--field=code" {
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--share-sample") {
-                ShareLink("Share sample",item:"007 341").accessibilityIdentifier("shareSample")
+                if ProcessInfo.processInfo.arguments.contains("--select-digits") {
+                    SampleMessage().frame(height:100)
+                } else {
+                    ShareLink("Share sample",item:"007 341").accessibilityIdentifier("shareSample")
+                    ShareLink("Share message",item:"Your code is 903814").accessibilityIdentifier("shareMessage")
+                }
             }
             #endif
             Button("Move to start") { selection = TextSelection(insertionPoint:text.startIndex) }
@@ -158,6 +163,24 @@ import WebKit
         }
     }
 }
+
+#if targetEnvironment(simulator)
+// Exercise UIKit's real Select → Share workflow on a single word inside
+// a message. The app has no access to Ducking's internal code storage.
+private struct SampleMessage:UIViewRepresentable {
+    func makeUIView(context:Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isScrollEnabled = false
+        view.text = "Your sign-in code is\n005612\nDo not forward this message."
+        view.font = .systemFont(ofSize:18)
+        view.textAlignment = .center
+        view.accessibilityIdentifier = "sampleMessage"
+        return view
+    }
+    func updateUIView(_ view:UITextView,context:Context) {}
+}
+#endif
 
 // A host with six separate fields. Only the first is a code receiver.
 // Like a paste-aware sign-in screen, the host distributes one whole insertion

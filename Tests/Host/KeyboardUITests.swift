@@ -635,6 +635,105 @@ final class KeyboardUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    #if targetEnvironment(simulator)
+    @MainActor private func openCodeAction(_ app:XCUIApplication, message:Bool = false,selection:Bool = false) throws {
+        app.launchArguments = ["--field=code","--share-sample"] + (selection ? ["--select-digits"] : [])
+        app.launch()
+        if selection {
+            let source = app.textViews["sampleMessage"]
+            source.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.40)).doubleTap()
+            let share = app.descendants(matching:.any).matching(NSPredicate(format:"label BEGINSWITH 'Share'")).firstMatch
+            for page in 0..<3 {
+                if share.waitForExistence(timeout:1) && share.isHittable { break }
+                captureScreen("Selection"+String(page))
+                let next = app.buttons["Next Page"]
+                if next.exists { next.tap() } else { break }
+            }
+            guard share.waitForExistence(timeout:3) else {
+                captureScreen("NoMenu")
+                throw NSError(domain:"Share menu missing",code:1)
+            }
+            captureScreen("ShareText")
+            share.tap()
+        } else {
+            app.buttons[message ? "shareMessage" : "shareSample"].tap()
+        }
+        let action = app.descendants(matching:.any)["Offer Code in Ducking"].firstMatch
+        if !action.waitForExistence(timeout:3) || !action.isHittable { app.swipeUp() }
+        captureScreen("Actions")
+        guard action.waitForExistence(timeout:4) else {
+            throw NSError(domain:"Ducking action missing",code:1)
+        }
+        action.tap()
+    }
+
+    @MainActor func testDirectOffer() throws { try checkOffer(selection:false) }
+    @MainActor func testSelectedDigits() throws { try checkOffer(selection:true) }
+
+    @MainActor func testUnconfirmedSelectionExpires() async throws {
+        let app = XCUIApplication()
+        try openCodeAction(app)
+        let confirm = app.buttons["ducking.confirmOffer"]
+        guard confirm.waitForExistence(timeout:5) else { return XCTFail("No shared selection") }
+        try await Task.sleep(for:.seconds(57))
+        XCTAssertTrue(app.staticTexts["Selection expired"].waitForExistence(timeout:10))
+        XCTAssertFalse(confirm.exists)
+        captureScreen("ExpiredSelection")
+        app.buttons["ducking.cancelOffer"].tap()
+        app.terminate()
+        let (host,_,_) = try typingFixture("code")
+        XCTAssertTrue(host.buttons["Switch for AutoFill"].waitForExistence(timeout:5))
+        XCTAssertFalse(host.buttons["Insert code ending in 41"].exists)
+    }
+
+    @MainActor private func checkOffer(selection:Bool) throws {
+        let app = XCUIApplication()
+        try openCodeAction(app,selection:selection)
+        let ending = selection ? "12" : "41"
+        let confirm = app.buttons["ducking.confirmOffer"]
+        let ready = confirm.waitForExistence(timeout:6)
+        captureScreen("Confirm")
+        guard ready else { return XCTFail("Missing confirmation") }
+        XCTAssertTrue(app.staticTexts["Code ending in "+ending].exists)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout:5))
+        let field = app.textFields["sample"]
+        field.tap()
+        let offer = app.buttons["Insert code ending in "+ending]
+        guard offer.waitForExistence(timeout:6) else { return XCTFail("No offer in keyboard") }
+        XCTAssertEqual(field.value as? String,"Write here")
+        captureScreen("DirectOffer")
+        offer.tap()
+        expectText(field,selection ? "005612" : "007341")
+        app.buttons["Clear"].tap()
+        XCTAssertFalse(offer.waitForExistence(timeout:2))
+    }
+
+    @MainActor func testDeclineOffer() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"001234").run()
+        let app = XCUIApplication()
+        for message in [false,true] {
+            try openCodeAction(app,message:message)
+            if message {
+                XCTAssertTrue(app.staticTexts["Select just the code"].waitForExistence(timeout:5))
+                XCTAssertFalse(app.buttons["ducking.confirmOffer"].exists)
+                captureScreen("Invalid")
+            } else {
+                XCTAssertTrue(app.buttons["ducking.confirmOffer"].waitForExistence(timeout:5))
+            }
+            app.buttons["ducking.cancelOffer"].tap()
+            app.terminate()
+        }
+        let (host,_,_) = try typingFixture("code")
+        let previous = host.buttons["Insert code ending in 34"]
+        guard previous.waitForExistence(timeout:5) else { return XCTFail("Previous offer lost") }
+        previous.tap()
+        expectText(host.textFields["sample"],"001234")
+    }
+    #endif
+
     // Opt in only on a disposable fixture whose sole shortcut is the
     // text-only Offer Verification Code action from the setup guide.
     @MainActor func testShareSheetCode() throws { try shareSheetCode(focused:false) }

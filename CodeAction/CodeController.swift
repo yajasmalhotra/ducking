@@ -1,0 +1,141 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Only the controller ever holds the digits. Nothing is written until the
+// user explicitly confirms a masked preview in the system action sheet.
+final class CodeController:UIViewController {
+    private enum Step:Equatable {
+        case loading, confirm(String), invalid, expired, unavailable
+    }
+    private final class Model:ObservableObject {
+        @Published var step = Step.loading
+    }
+    private let model = Model()
+    private var selected:VerificationCode?
+    private var load:Progress?
+    private var expiry:Task<Void,Never>?
+    private var finished = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let host = UIHostingController(rootView:Confirmation(model:model,accept:{ [weak self] in
+            self?.accept()
+        },cancel:{ [weak self] in self?.finish(false) }))
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent:self)
+        preferredContentSize = CGSize(width:420,height:420)
+
+        guard let items = extensionContext?.inputItems, items.count == 1,
+              let item = items.first as? NSExtensionItem,
+              let attachments = item.attachments, attachments.count == 1,
+              let provider = attachments.first,
+              !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+              provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+        else { model.step = .invalid; return }
+        load = provider.loadDataRepresentation(forTypeIdentifier:UTType.plainText.identifier) { [weak self] data,_ in
+            let code = data.flatMap(VerificationCode.sharedText)
+            Task { @MainActor in self?.present(code) }
+        }
+    }
+
+    private func present(_ code:VerificationCode?) {
+        guard !finished else { return }
+        load = nil
+        guard let code else { model.step = .invalid; return }
+        selected = code
+        let preview = code.preview
+        model.step = .confirm(preview.ending)
+        expiry = Task { [weak self] in
+            await preview.waitForExpiry()
+            guard !Task.isCancelled else { return }
+            self?.expire()
+        }
+    }
+
+    private func expire() {
+        selected = nil
+        model.step = .expired
+    }
+
+    private func accept() {
+        guard !finished, let selected, selected.valid(at:Date()) else { expire(); return }
+        do {
+            try CodeHandoff.offer(selected.digits)
+            finish(true)
+        } catch {
+            expiry?.cancel()
+            self.selected = nil
+            model.step = .unavailable
+        }
+    }
+
+    private func finish(_ confirmed:Bool) {
+        guard !finished else { return }
+        finished = true
+        expiry?.cancel()
+        load?.cancel()
+        selected = nil
+        if confirmed {
+            extensionContext?.completeRequest(returningItems:nil)
+        } else {
+            extensionContext?.cancelRequest(withError:CocoaError(.userCancelled))
+        }
+    }
+
+    private struct Confirmation:View {
+        @ObservedObject var model:Model
+        let accept:()->Void
+        let cancel:()->Void
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        var body:some View {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing:16) {
+                        switch model.step {
+                        case .loading: ProgressView("Checking selection…")
+                        case .confirm(let ending):
+                            Image(systemName:"key.fill").font(.system(size:44)).foregroundStyle(.tint)
+                                .transition(.symbolEffect(.appear))
+                                .accessibilityHidden(true)
+                            Text("Code ••"+ending).font(.largeTitle.bold().monospacedDigit())
+                                .accessibilityLabel("Code ending in "+ending)
+                            Text("Return to the app that requested this code. Tap the empty code field, then tap the offer above Ducking.")
+                            Button(action:accept) {
+                                Text("Offer for 60 seconds").frame(maxWidth:.infinity,minHeight:32)
+                            }
+                            .accessibilityIdentifier("ducking.confirmOffer")
+                            .buttonStyle(.glassProminent).controlSize(.large)
+                            Text("Only use this code on a site you trust. This replaces any previous offer.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        case .invalid:
+                            message("Select just the code","Share one 4–8 digit code. Leave out links and the rest of the message.")
+                        case .expired:
+                            message("Selection expired","Select the code again to start a new offer.")
+                        case .unavailable:
+                            message("Couldn’t offer this code","Unlock your iPhone and try again.")
+                        }
+                    }
+                    .multilineTextAlignment(.center).padding(24).frame(maxWidth:460)
+                    .frame(maxWidth:.infinity)
+                    .animation(reduceMotion ? nil : .smooth(duration:0.24),value:model.step)
+                }
+                .defaultScrollAnchor(UnitPoint(x:0.5,y:0.35),for:.alignment)
+                .navigationTitle("Ducking").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement:.cancellationAction) {
+                        Button("Cancel",systemImage:"xmark",action:cancel)
+                            .accessibilityIdentifier("ducking.cancelOffer")
+                    }
+                }
+            }
+        }
+        private func message(_ title:String,_ detail:String) -> some View {
+            ContentUnavailableView {
+                Label(title,systemImage:"text.viewfinder")
+            } description: { Text(detail) }
+        }
+    }
+}

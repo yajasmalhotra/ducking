@@ -1,5 +1,6 @@
 import Foundation
 
+#if !DUCKING_CODE_ACTION
 struct Transfer: Codable {
     let id: UUID
     let text: String
@@ -31,8 +32,9 @@ struct Transfer: Codable {
         if let file = location { try? FileManager.default.removeItem(at:file) }
     }
 }
+#endif
 
-// Paste and Shortcuts supply a single value selected by the user. Do not parse
+// Paste, the Share Sheet and Shortcuts supply a single value selected by the user. Do not parse
 // messages, links, or domain-bound SMS payloads. Preserve leading zeroes.
 struct VerificationCode:Codable, Equatable, Sendable {
     let id:UUID
@@ -56,6 +58,19 @@ struct VerificationCode:Codable, Equatable, Sendable {
         id = UUID()
         digits = canonical
         issued = now
+    }
+
+    // SwiftUI ShareLink can vend public.plain-text as an archived NSString.
+    // Limit the envelope and permitted root class before decoding. Both
+    // paths apply the same strict validation as Paste and Shortcuts.
+    static func sharedText(_ data:Data) -> VerificationCode? {
+        if data.count <= 32, let input = String(data:data,encoding:.utf8) {
+            return VerificationCode(input)
+        }
+        guard data.count <= 1024, data.starts(with:"bplist00".utf8),
+              let text = try? NSKeyedUnarchiver.unarchivedObject(ofClass:NSString.self,from:data)
+        else { return nil }
+        return VerificationCode(text as String)
     }
 
     private static func accepts(_ raw:String) -> Bool {
@@ -91,6 +106,7 @@ struct VerificationCode:Codable, Equatable, Sendable {
 import Security
 import notify
 
+#if !DUCKING_CODE_ACTION
 // Only the containing app's guided Practice field supplies this semantic
 // type. A new UUID isolates each lesson. The notifications carry no
 // payload and are never triggered by a key press or a draft change.
@@ -138,6 +154,7 @@ struct PracticeField:Equatable {
         }
     }
 }
+#endif
 
 enum CodeHandoff {
     enum Failure:LocalizedError {

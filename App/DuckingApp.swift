@@ -646,7 +646,7 @@ private struct AutoFillGuide:View {
                     }
                     .accessibilityLabel("Discard code ending in \(active.ending)")
                 } header: {
-                    Text("From Shortcuts")
+                    Text("Ready in Ducking")
                 }
             }
             Section {
@@ -680,15 +680,15 @@ private struct AutoFillGuide:View {
             }
             Section {
                 NavigationLink {
-                    CodeShortcutGuide()
+                    CodeSharingGuide()
                 } label: {
-                    Label("Offer a code with Shortcuts",systemImage:"square.and.arrow.up")
+                    Label("Share a code with Ducking",systemImage:"square.and.arrow.up")
                 }
                 .accessibilityIdentifier("ducking.codeGuide")
             } header: {
-                Text("Optional shortcut")
+                Text("If AutoFill doesn’t appear")
             } footer: {
-                Text("A shortcut code stays in this iPhone’s Keychain for one use. It expires in 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
+                Text("Share just the digits. Ducking holds the code in this iPhone’s Keychain for one use. The offer expires after 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
             }
             if showTip {
                 SiriTipView(intent:OpenDuckingAutoFill(),isVisible:$showTip)
@@ -741,7 +741,7 @@ private struct AutoFillGuide:View {
 
 // The example is deliberately independent of the pasteboard, text fields,
 // intent and handoff store. Trying it cannot consume a pending offer.
-private struct CodeShortcutGuide:View {
+private struct CodeSharingGuide:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @State private var editorUnavailable = false
@@ -792,7 +792,16 @@ private struct CodeShortcutGuide:View {
     var body:some View {
         List {
             Section { sample }
-            Section("Set up once") {
+            Section {
+                Label("Select just the code in your message or email and tap Share.",systemImage:"1.circle")
+                Label("Choose Offer Code in Ducking. Check the last two digits and tap Offer for 60 seconds.",systemImage:"2.circle")
+                Label("Return to the app that requested the code. Tap the empty verification field, then tap the offer above Ducking.",systemImage:"3.circle")
+            } header: {
+                Text("Share selected text")
+            } footer: {
+                Text("If the app doesn’t let you share selected text, copy only the code and use Paste. Prefer Apple AutoFill when available. Ducking can’t verify the site for you.")
+            }
+            Section("Optional shortcut") {
                 Label("Tap Edit if it appears. Search for Ducking and add Offer Verification Code.",systemImage:"1.circle")
                 Label("Tap the info button at the bottom. Turn on Show in Share Sheet and tap the checkmark.",systemImage:"2.circle")
                 Label("Tap the input types after Receive. Tap Clear, turn on Text and confirm.",systemImage:"3.circle")
@@ -805,14 +814,6 @@ private struct CodeShortcutGuide:View {
                         .frame(maxWidth:.infinity,minHeight:44)
                 }
                 .accessibilityIdentifier("ducking.createCodeShortcut")
-            }
-            Section {
-                Text("In apps that support sharing text, select just the code and tap Share. Choose your shortcut.")
-                Text("Return to the trusted app within a minute. Tap the empty code field, check the last two digits and tap the offer above Ducking.")
-            } header: {
-                Text("Use your shortcut")
-            } footer: {
-                Text("Use Apple AutoFill when available. Shortcuts can’t check the site for you. Never share a whole message or speak a code to Siri.")
             }
         }
         .navigationTitle("Share a code")

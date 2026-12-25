@@ -2236,6 +2236,16 @@ do {
     expect(lesson.finished && lesson.currentPrompt.word.isEmpty,"calibration ends after the final tap")
 
     let code = VerificationCode(" 031459 ",now:issued)!
+    let shared = "031 459"
+    let archived = try! NSKeyedArchiver.archivedData(withRootObject:shared as NSString,requiringSecureCoding:true)
+    for data in [Data(shared.utf8),archived] {
+        expect(VerificationCode.sharedText(data)?.digits == code.digits,"accept one shared plain text selection")
+    }
+    let whole = try! NSKeyedArchiver.archivedData(withRootObject:"Use 031459" as NSString,requiringSecureCoding:true)
+    let list = try! NSKeyedArchiver.archivedData(withRootObject:[shared] as NSArray,requiringSecureCoding:true)
+    for data in [whole,list,Data("bplist00".utf8)+Data(repeating:0,count:80),archived+Data(repeating:0,count:1024)] {
+        expect(VerificationCode.sharedText(data) == nil,"reject shared messages, collections and invalid envelopes")
+    }
     let preview = code.preview
     expect(preview.id == code.id && preview.ending == "59" && preview.masked == "••59",
            "masked preview belongs to the offered code")
