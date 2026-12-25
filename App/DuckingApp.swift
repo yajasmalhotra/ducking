@@ -95,8 +95,9 @@ private struct PracticeLetters:View {
     @FocusState private var practicing: Bool
     @AppStorage("ducking.setup") private var setup: SetupStep =
         Preferences.load().calibrationID == nil ? .welcome : .done
-    #if targetEnvironment(simulator)
     init() {
+        DuckingShortcuts.updateAppShortcutParameters()
+        #if targetEnvironment(simulator)
         // Seed the persisted value once. An NSArgumentDomain override
         // would pin the app to Welcome even after completing setup.
         if ProcessInfo.processInfo.arguments.contains("--ducking-first-launch") {
@@ -104,8 +105,8 @@ private struct PracticeLetters:View {
             UserDefaults.standard.removeObject(forKey:"ducking.openedSettings")
             UserDefaults.standard.set(SetupStep.welcome.rawValue,forKey:"ducking.setup")
         }
+        #endif
     }
-    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -145,8 +146,8 @@ private struct PracticeLetters:View {
                 set:{ if showingSettings == inSettings { autoFill.presented = $0 } })
     }
 
-    private var guide:some View {
-        NavigationStack {
+    @ViewBuilder private var guide:some View {
+        let content = NavigationStack {
             AutoFillGuide()
                 .toolbar {
                     ToolbarItem(placement:.confirmationAction) {
@@ -154,6 +155,13 @@ private struct PracticeLetters:View {
                     }
                 }
         }
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ducking-guide-large-text") {
+            content.dynamicTypeSize(.accessibility5)
+        } else { content }
+        #else
+        content
+        #endif
     }
 
     private func practiceHint(_ lesson:PracticeLesson, inline:Bool = false) -> some View {
@@ -715,8 +723,19 @@ struct OfferCodeIntent:AppIntent {
     }
 }
 
-// Only the help page has a spoken invocation. Keep the secret out of
+// Only help has spoken invocations. Keep the secret out of
 // suggested phrases, Siri responses, notifications and intent results.
+struct ExplainDuckingCodes:AppIntent {
+    static let title:LocalizedStringResource = "Explain Verification Codes"
+    static let description = IntentDescription("Get instructions without leaving the sign-in screen.")
+    static let supportedModes:IntentModes = .background
+
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
+        let steps = String(localized:"Tap the empty code field. Hold the globe or the key icon and choose Apple’s keyboard. Tap the code suggested from Messages or Mail. If you don’t see it, copy just the code and paste it into the field.")
+        return .result(value:steps,dialog:IntentDialog(full:"\(steps)",systemImageName:"key.fill"))
+    }
+}
+
 struct OpenDuckingAutoFill:AppIntent {
     static let title:LocalizedStringResource = "Open AutoFill Guide"
     static let supportedModes:IntentModes = .foreground
@@ -730,6 +749,10 @@ struct DuckingShortcuts:AppShortcutsProvider {
         AppShortcut(intent:OpenDuckingAutoFill(),
                     phrases:["Show \(.applicationName) AutoFill help","Open the \(.applicationName) AutoFill guide"],
                     shortTitle:"AutoFill guide",systemImageName:"key.fill")
+        AppShortcut(intent:ExplainDuckingCodes(),
+                    phrases:["How do I fill a code with \(.applicationName)",
+                             "Explain verification codes in \(.applicationName)"],
+                    shortTitle:"Verification code help",systemImageName:"message")
     }
 }
 
@@ -737,7 +760,6 @@ private struct AutoFillGuide:View {
     @State private var active:VerificationCode.Preview?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settingsFailed = false
-    @AppStorage("ducking.showAutoFillTip") private var showTip = true
     @Environment(\.scenePhase) private var scene
     var body:some View {
         List {
@@ -771,8 +793,8 @@ private struct AutoFillGuide:View {
                 }
             }
             Section {
-                Text("Hold \(Image(systemName:"key.fill")) or \(Image(systemName:"globe")) to choose Apple’s keyboard. Tap a suggested password or a code from Messages or Mail.")
-                    .accessibilityLabel("Hold the key icon or globe to choose Apple’s keyboard. Tap a suggested password or a code from Messages or Mail.")
+                Text("Hold \(Image(systemName:"key.fill")) **Switch for AutoFill** or the globe \(Image(systemName:"globe")) and choose Apple’s keyboard. Tap the suggested password or code from Messages or Mail.")
+                    .accessibilityLabel("Hold Switch for AutoFill or the globe and choose Apple’s keyboard. Tap the suggested password or code from Messages or Mail.")
                     .fixedSize(horizontal:false,vertical:true).padding(.vertical,6)
                 Button {
                     Task {
@@ -789,7 +811,7 @@ private struct AutoFillGuide:View {
                 }
                 .accessibilityIdentifier("ducking.codeGuide")
             } footer: {
-                Text("Share only the code. Ducking can’t read your inbox or password vault.")
+                Text("Full Access is optional. Ducking can’t read your inbox or password vault.")
             }
             Section("Help") {
                 DisclosureGroup("Choose a password manager") {
@@ -804,10 +826,12 @@ private struct AutoFillGuide:View {
                 DisclosureGroup("Paste a copied code") {
                     Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy 4–8 digits, or 6–8 letters and digits together. Mixed codes need a letter keyboard. Six digits can have a space or hyphen in the middle.")
                 }
-            }
-            if showTip {
-                SiriTipView(intent:OpenDuckingAutoFill(),isVisible:$showTip)
-                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                DisclosureGroup("Siri & Shortcuts") {
+                    siriExample("“Siri, how do I fill a code with Ducking?”",
+                                "Hear the steps without leaving the sign-in screen. Keep the code to yourself.")
+                    siriExample("“Siri, show Ducking AutoFill help.”",
+                                "Open this guide to set up passwords or share a code.")
+                }
             }
         }
         .navigationTitle("AutoFill")
@@ -831,6 +855,16 @@ private struct AutoFillGuide:View {
             await active.waitForExpiry()
             if !Task.isCancelled { self.active = CodeHandoff.preview() }
         }
+    }
+
+    private func siriExample(_ phrase:LocalizedStringKey,_ detail:LocalizedStringKey) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text(phrase).font(.headline)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal:false,vertical:true)
+        .padding(.vertical,6)
+        .accessibilityElement(children:.combine)
     }
 
     private func offerTitle(_ offer:VerificationCode.Preview) -> some View {

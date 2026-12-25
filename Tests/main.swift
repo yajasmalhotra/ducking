@@ -4087,14 +4087,16 @@ expect(!typing.undoLast() && text == "we other","ignore stale restore")
 do {
     let editor = Typing(url:nil,defaults:nil)
     let original = "one two three four five six seven eight nine ten eleven twelve abcdefghijklm"
-    var contents = original, pulses = 0
+    var contents = original, pulses = 0, clicks = 0
     editor.context = { String(contents.suffix(96)) }
     editor.insert = { contents += $0 }
     editor.erase = { if !contents.isEmpty { contents.removeLast() } }
     editor.deleteFeedback = { pulses += 1 }
+    editor.inputClick = { clicks += 1 }
     editor.refresh()
     editor.beginDelete()
     expect(contents == original.dropLast() && pulses == 0,"immediate Delete with no duplicate touch pulse")
+    expect(clicks == 1,"immediate Delete gets one system click request")
     var elapsed = editor.preferences.deleteDelay
     for i in 0..<12 {
         elapsed += editor.repeatDelete() ?? 0
@@ -4106,7 +4108,9 @@ do {
     expect(editor.repeatDelete() == 360 && contents == "one two three " && pulses == 20,"two words per tick")
     editor.endDelete()
     expect(editor.repeatDelete() == nil && pulses == 20,"lift stops repeat")
+    expect(clicks == 21,"one click per delete step, including two-word batches")
     expect(editor.undoLast() && contents == original,"one undo restores entire hold")
+    expect(clicks == 21,"restoring a long selection does not simulate key clicks")
     contents = "keep a"
     editor.beginDelete()
     editor.dragDelete(steps:1)
@@ -4128,10 +4132,22 @@ do {
     settings.haptics = false
     editor.apply(settings)
     let prior = pulses
+    let priorClicks = clicks
     contents = "ab"
     editor.beginDelete()
     _ = editor.repeatDelete()
     expect(editor.repeatDelete() == nil && pulses == prior && contents.isEmpty,"silent and stop at start")
+    expect(clicks == priorClicks+2,"haptic preference does not mute system click requests")
+    editor.tap("a")
+    editor.tap(" ",now:4)
+    editor.tap(" ",now:4.2)
+    expect(clicks == priorClicks+5,"double-space punctuation gets just one click per tap")
+    editor.configureField(.email,capitalization:.none,autoFill:.emailLogin,predictions:false)
+    let session = editor.addressSession
+    editor.addressKey(.com,session:session)
+    expect(clicks == priorClicks+6 && contents.hasSuffix(".com"),"one click for the entire domain suffix")
+    editor.addressKey(.com,session:session &+ 1)
+    expect(clicks == priorClicks+6,"a stale key does not click")
     expect(Editing.repeatCount("word\nnext ",words:2) == 5,"do not skip paragraph breaks")
     expect(Editing.repeatCount(String(repeating:"a",count:80),words:2) == 24,"bound a batch")
     expect(Editing.deleteRepeat(50,literal:true).words == 0,"numeric fields stay precise")

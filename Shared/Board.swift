@@ -630,6 +630,7 @@ struct Board: View {
         }
     }
     private func shiftKey() {
+        typing.inputClick()
         if typing.symbols { typing.alternate.toggle() } else { typing.toggleShift() }
     }
     private func contact(_ path:[CGPoint], _ w:CGFloat, _ h:CGFloat) {
@@ -1286,11 +1287,13 @@ struct Board: View {
     }
 
     private func openEmoji() {
+        typing.inputClick()
         stopGestures()
         emoji = true
     }
 
     private func changeLayout() {
+        typing.inputClick()
         if emoji {
             // A second thumb can press ABC while Delete is still held.
             // The disappearing button may never deliver its touch-up.

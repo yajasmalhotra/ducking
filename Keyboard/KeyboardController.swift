@@ -52,7 +52,8 @@ private struct Globe: UIViewRepresentable {
 
 // Give the entire grid one UIKit target, including the blank margins.
 // Never take a touch from the suggestions, bottom row or system controls.
-private final class KeyboardInputView: UIInputView {
+private final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
+    var enableInputClicksWhenVisible:Bool { true }
     weak var gridSurface: UIView?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -238,6 +239,8 @@ final class KeyboardController: UIInputViewController {
         typing.insert = { [weak self] in self?.textDocumentProxy.insertText($0) }
         typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
         typing.erase = { [weak self] in self?.textDocumentProxy.deleteBackward() }
+        // UIKit checks visibility and the system Keyboard Feedback setting.
+        typing.inputClick = { UIDevice.current.playInputClick() }
         typing.deleteFeedback = { [weak self] in self?.presses.pulse() }
         presses.attach(to:view)
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()

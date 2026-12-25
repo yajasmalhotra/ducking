@@ -760,6 +760,80 @@ final class KeyboardUITests: XCTestCase {
         try reveal(app.buttons["ducking.providers"],in:app)
     }
 
+    // Run on the default install with Full Access off. The background
+    // action must not bring Ducking forward or consult a pending offer.
+    @MainActor func testInPlaceCodeHelp() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (host,_,_) = try typingFixture("textcode")
+        let field = host.textFields["sample"]
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        let switcher = host.buttons["Switch for AutoFill"]
+        XCTAssertTrue(switcher.waitForExistence(timeout:5))
+        XCTAssertFalse(host.buttons["Paste verification code"].exists,"Disable Full Access on the test copy")
+        func help() async throws -> String {
+            let result = try await actions["ExplainDuckingCodes"].makeIntent().run()
+            let value:String = try result.value
+            XCTAssertEqual(host.state,.runningForeground)
+            XCTAssertTrue(switcher.exists)
+            XCTAssertEqual(field.value as? String,"Write here")
+            return value
+        }
+        let directions = try await help()
+        XCTAssertTrue(directions.contains("Messages") && directions.contains("Mail"))
+        try await actions["OfferCodeIntent"].makeIntent(code:"009341").run()
+        let offer = host.buttons["Insert code ending in 41"]
+        guard offer.waitForExistence(timeout:5) else { return XCTFail("Missing pending offer") }
+        let withOffer = try await help()
+        XCTAssertEqual(withOffer,directions)
+        XCTAssertFalse(withOffer.contains(where: \.isNumber))
+        XCTAssertTrue(offer.isHittable)
+        captureScreen("HelpReturned")
+        offer.tap()
+        expectText(field,"009341")
+        XCTAssertFalse(offer.exists)
+    }
+
+    @MainActor func testSiriExamples() throws { try checkSiriExamples(large:false) }
+    @MainActor func testSiriExamplesLarge() throws { try checkSiriExamples(large:true) }
+
+    @MainActor private func checkSiriExamples(large:Bool) throws {
+        let app = try launchPractice(largeGuide:large)
+        let tip = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        guard tip.waitForExistence(timeout:10) else { return XCTFail("Select Ducking") }
+        for c in "hello" { tapCalibrationKey(c,in:app) }
+        let guide = app.buttons["ducking.practiceAutoFill"].firstMatch
+        guard guide.waitForExistence(timeout:5) else { return XCTFail("Missing AutoFill guide") }
+        guide.tap()
+        let section = app.buttons["Siri & Shortcuts"].firstMatch
+        try reveal(section,in:app)
+        if large { XCTAssertGreaterThan(section.frame.height,65) }
+        section.tap()
+        let examples = ["how do I fill a code with Ducking", "show Ducking AutoFill help"]
+        for (i,phrase) in examples.enumerated() {
+            let example = app.descendants(matching:.any).matching(
+                NSPredicate(format:"label CONTAINS[c] %@",phrase)).firstMatch
+            // A clipped row can already be hittable. Scroll until its
+            // full explanation clears the home indicator and navigation bar.
+            let bar = app.navigationBars["AutoFill"]
+            for _ in 0..<6 {
+                if example.exists && example.frame.maxY <= app.frame.maxY-34 { break }
+                let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.78))
+                let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.56))
+                start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.2)
+            }
+            guard example.exists else { return XCTFail("Missing example") }
+            XCTAssertTrue(example.label.contains(i == 0 ? "sign-in screen" : "Open this guide"))
+            XCTAssertGreaterThanOrEqual(example.frame.minY,bar.frame.maxY)
+            XCTAssertLessThanOrEqual(example.frame.maxY,app.frame.maxY-34)
+            XCTAssertTrue(app.frame.contains(example.frame))
+            captureScreen("SiriExample"+String(i))
+        }
+        app.navigationBars["AutoFill"].buttons["Done"].tap()
+        let field = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        XCTAssertEqual((field.value as? String)?.lowercased(),"hello")
+        XCTAssertTrue(guide.waitForExistence(timeout:5))
+    }
+
     @MainActor func testShortcutGuide() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let bundle = "com.yajasmalhotra.ducking"
@@ -2186,9 +2260,10 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(app.buttons["ducking.resumeSetup"].exists)
     }
 
-    @MainActor private func launchPractice() throws -> XCUIApplication {
+    @MainActor private func launchPractice(largeGuide:Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         app.launchArguments = ["--ducking-first-launch"]
+        if largeGuide { app.launchArguments.append("--ducking-guide-large-text") }
         app.launch()
         guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
         let skip = app.buttons["ducking.skipCalibration"]

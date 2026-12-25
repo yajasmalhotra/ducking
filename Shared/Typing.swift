@@ -104,6 +104,8 @@ final class Typing: ObservableObject {
     var afterCursor: () -> String = { "" }
     var insert: (String) -> Void = { _ in }
     var erase: () -> Void = {}
+    // One event per key action, never per character sent to the proxy.
+    var inputClick: () -> Void = {}
     var deleteFeedback: () -> Void = {}
     private struct DeletePress {
         let firstRemainder: Int
@@ -909,6 +911,7 @@ final class Typing: ObservableObject {
     }
 
     func tap(_ raw: String, at point: Point? = nil, fixedTarget: Bool = false, target: Character? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
+        inputClick()
         endDelete()
         if protectedInput {
             shiftTime = -.infinity
@@ -1178,6 +1181,7 @@ final class Typing: ObservableObject {
     // One semantic edit per press. A drag counts an entire swipe or
     // correction as its first step. Repeat ticks always erase normally.
     private func initialDelete() -> Int? {
+        inputClick()
         guard let before = context(), !before.isEmpty else {
             // A selection hides the prefix. Let the host delete it atomically.
             lastSpace = -.infinity
@@ -1202,9 +1206,12 @@ final class Typing: ObservableObject {
     @discardableResult private func removeSuffix(_ count:Int, from before:String,
                                                   continuing:Bool, feedback:Bool) -> Bool {
         guard count > 0, count <= before.count else { return false }
+        if feedback {
+            inputClick()
+            if preferences.haptics { deleteFeedback() }
+        }
         if protectedInput {
             // Consult the prefix only for the duration of this deletion.
-            if feedback && preferences.haptics { deleteFeedback() }
             for _ in 0..<count { erase() }
             refresh()
             return true
@@ -1231,7 +1238,6 @@ final class Typing: ObservableObject {
         let run = retainRun ? String(tappedRun.dropLast(count)) : ""
         let initial = automaticInitial
         resetWord()
-        if feedback && preferences.haptics { deleteFeedback() }
         for _ in removed { erase() }
         if (retainPrefix || retainRun) && context() == expected {
             editedDraftPrefix = remainder
@@ -1571,10 +1577,11 @@ final class Typing: ObservableObject {
     // literal key, including on a protected email login. Never inspect
     // login text to infer a suffix or feed it to the prediction engine.
     func addressKey(_ ending:AddressEnding?,session:UInt) {
-        guard session == addressSession, emailKeys || field == .url || webKeys else { return }
+        guard session == addressSession, emailKeys || field == .url || webKeys,
+              !protectedInput || autoFillPurpose == .emailLogin else { return }
+        inputClick()
         let value = ending?.label ?? "."
         if protectedInput {
-            guard autoFillPurpose == .emailLogin else { return }
             endDelete()
             shiftTime = -.infinity
             insert(value)
