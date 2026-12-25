@@ -2194,6 +2194,7 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"Confidebxe ")
     }
 
+    // Run on a fresh fixture. Undo teaches a persistent rejection of this repair.
     func testCompoundTyping() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]

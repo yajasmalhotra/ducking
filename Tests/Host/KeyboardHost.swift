@@ -11,6 +11,8 @@ import WebKit
     @State private var measuredHeight = ""
     @State private var selection: TextSelection?
     private let observeInsertion = ProcessInfo.processInfo.arguments.contains("--observe-insertion")
+    private let delayedFocus = ProcessInfo.processInfo.arguments.contains("--measure-presentation") &&
+        ProcessInfo.processInfo.arguments.contains("--delayed-focus")
 
     // Set only the cursor, never the text. This keeps insertion tests
     // independent of UIKit word snapping and edit-menu hit targets.
@@ -98,12 +100,19 @@ import WebKit
                 Spacer()
             }
             .padding()
-            .onAppear { focused = scenario != "--field=signin" && scenario != "--field=webcode" && !ProcessInfo.processInfo.arguments.contains("--share-sample") }
+            .onAppear {
+                focused = !delayedFocus && scenario != "--field=signin" && scenario != "--field=webcode" &&
+                    !ProcessInfo.processInfo.arguments.contains("--share-sample")
+            }
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--measure-presentation"),
                       let probe = PresentationProbe(application:.shared) else { return }
                 defer { probe.finish() }
                 do {
+                    // Separate app launch work from a first focus in a running host.
+                    if delayedFocus { try await Task.sleep(for:.seconds(1)) }
+                    probe.mark("focus")
+                    if delayedFocus { focused = true }
                     try await Task.sleep(for:.milliseconds(1400))
                     for _ in 0..<2 {
                         focused = false
@@ -375,7 +384,6 @@ private struct SignInFields:View {
         let link = CADisplayLink(target:self,selector:#selector(sample))
         self.link = link
         link.add(to:.main,forMode:.common)
-        mark("focus")
     }
 
     func mark(_ event:String, height:CGFloat = 0) {

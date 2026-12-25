@@ -507,26 +507,21 @@ final class Predictor {
         terms = base.terms
     }
 
-    init(_ data: String, directory: URL? = nil) {
-        completionsByStart = Array(repeating:[Completion](),count:26+26*26+26*26*26)
-        strokes = Array(repeating:[Stroke](),count:26*26)
-        #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
-        // Decoding the weights is independent of the text tables. Only
-        // hand them to the predictor after the background load finishes.
-        var decoded:SwipeLanguage?
-        let load = directory.map { directory in
-            DispatchWorkItem { decoded = SwipeLanguage(directory:directory) }
-        }
-        if let load { DispatchQueue.global(qos:.userInitiated).async(execute:load) }
-        #endif
-        if let directory {
-            func read(_ name: String) -> String {
-                (try? String(contentsOf:directory.appendingPathComponent(name),encoding:.utf8)) ?? ""
-            }
-            let ranked = read("recognized.txt")
+    // This table and its stable swipe order depend only on the bundled
+    // frequency list. Build them alongside the model and tap indexes.
+    private struct RankedVocabulary {
+        var recognized = [String:UInt16]()
+        var spoken = [String:Double]()
+        var common = Set<String>()
+        var preferredDoubles = Set<String>()
+        var ordered = [String]()
+
+        init(_ ranked:String) {
             recognized.reserveCapacity(ranked.utf8.count / 8)
+            spoken.reserveCapacity(4096)
+            common.reserveCapacity(12000)
             var rank = 0
-            Self.rows(ranked) { row in
+            Predictor.rows(ranked) { row in
                 guard row.first != 35 else { return } // License comment
                 let word = String(decoding:row,as:UTF8.self)
                 recognized[word] = UInt16(clamping:rank)
@@ -552,7 +547,48 @@ final class Predictor {
                     common.insert(word)
                 }
             }
-            for word in read("terms.txt").split(whereSeparator: { $0.isWhitespace }) {
+            // Only words starting with a keyboard letter enter the swipe
+            // index. Sort smaller runs by two-byte prefix, leaving slots
+            // on either side of a...z for apostrophes and other bytes.
+            var runs = Array(repeating:[String](),count:26*28)
+            func collect(_ word:String) {
+                var bytes = word.utf8.makeIterator()
+                guard let first = bytes.next(), (97...122).contains(first) else { return }
+                let second = min(27,max(0,Int(bytes.next() ?? 0)-96))
+                runs[Int(first-97)*28+second].append(word)
+            }
+            for word in recognized.keys { collect(word) }
+            for word in Predictor.everyday where recognized[word] == nil { collect(word) }
+            ordered.reserveCapacity(recognized.count + Predictor.everyday.count)
+            for i in runs.indices where !runs[i].isEmpty {
+                runs[i].sort()
+                ordered.append(contentsOf:runs[i])
+            }
+        }
+    }
+
+    init(_ data: String, directory: URL? = nil) {
+        completionsByStart = Array(repeating:[Completion](),count:26+26*26+26*26*26)
+        strokes = Array(repeating:[Stroke](),count:26*26)
+        #if !DUCKING_TRAINING && !DUCKING_SKIP_NEURAL && !DUCKING_SKIP_LANGUAGE
+        // Decoding the weights is independent of the text tables. Only
+        // hand them to the predictor after the background load finishes.
+        var decoded:SwipeLanguage?
+        let load = directory.map { directory in
+            DispatchWorkItem { decoded = SwipeLanguage(directory:directory) }
+        }
+        if let load { DispatchQueue.global(qos:.userInitiated).async(execute:load) }
+        #endif
+        var vocabulary:RankedVocabulary?
+        let loadVocabulary = directory.map { directory in
+            DispatchWorkItem {
+                let url = directory.appendingPathComponent("recognized.txt")
+                vocabulary = RankedVocabulary((try? String(contentsOf:url,encoding:.utf8)) ?? "")
+            }
+        }
+        if let loadVocabulary { DispatchQueue.global(qos:.userInitiated).async(execute:loadVocabulary) }
+        if let directory, let data = try? String(contentsOf:directory.appendingPathComponent("terms.txt"),encoding:.utf8) {
+            for word in data.split(whereSeparator: { $0.isWhitespace }) {
                 terms[word.lowercased()] = String(word)
             }
         }
@@ -594,13 +630,6 @@ final class Predictor {
                 }
             }
         }
-        // Model-only builds lack the ranked resource. Keep the base model usable.
-        if recognized.isEmpty { common = known }
-        common.formUnion(Self.everyday)
-        common.formUnion(Self.compactWords)
-        // Everyday words omitted by the short subtitle-frequency cutoff.
-        common.formUnion(["oil","fed","ate","pot","tie","pie","pig","shy","spy","fox",
-                          "web","via","bay","aid","led","row","bud","rat","rip","sec"])
         // Supplemental entries can be swiped and suggested, but never
         // become automatic replacements solely because they are listed.
         for term in terms.keys.sorted() where !known.contains(term) && term.count >= 2 && term.allSatisfy({ $0.isLetter }) {
@@ -628,6 +657,25 @@ final class Predictor {
         }
         // The swipe and prefix indexes share these ranks. They must
         // not whitelist a tapped misspelling for automatic correction.
+        loadVocabulary?.wait()
+        let remaining: [String]
+        if let table = vocabulary {
+            recognized = table.recognized
+            common = table.common
+            spoken = table.spoken
+            preferredDoubles = table.preferredDoubles
+            remaining = table.ordered
+            vocabulary = nil
+        } else {
+            remaining = Self.everyday.sorted()
+        }
+        // Model-only builds lack the ranked resource. Keep the base model usable.
+        if recognized.isEmpty { common = known }
+        common.formUnion(Self.everyday)
+        common.formUnion(Self.compactWords)
+        // Everyday words omitted by the short subtitle-frequency cutoff.
+        common.formUnion(["oil","fed","ate","pot","tie","pie","pig","shy","spy","fox",
+                          "web","via","bay","aid","led","row","bud","rat","rip","sec"])
         var general = [String:Double]()
         var supplement = [String]()
         #if !DUCKING_TRAINING && !DUCKING_SKIP_LEXICON
@@ -668,25 +716,19 @@ final class Predictor {
         }
         // Include conversational two-letter words such as "hi". Other
         // two-letter subtitle fragments stay out even in full vocabulary mode.
-        // Preserve the stable tie order without constructing another
-        // hash table for the full vocabulary or sorting duplicate entries.
-        var remaining = recognized.keys.filter { !known.contains($0) && terms[$0] == nil }
-        for w in Self.everyday where recognized[w] == nil && !known.contains(w) && terms[w] == nil {
-            remaining.append(w)
-        }
-        remaining.sort()
-        // Terms (including shorthand) were handled above and personal
-        // words are installed later. Only the common-word bonus applies.
-        for w in remaining {
+        // Filtering after sorting leaves the same order for tied scores.
+        for w in remaining where !known.contains(w) && terms[w] == nil {
             let frequent = common.contains(w)
             guard (3...18).contains(w.utf8.count) || (w.utf8.count == 2 && frequent) else { continue }
             index(w,prior:adjusted(w,frequent ? log(12.0) : -3),rank:recognized[w],bonus:frequent ? .common : .none)
         }
         baseCounts = strokes.map(\.count)
         for text in supplement {
-            guard !known.contains(text), recognized[text] == nil, terms[text] == nil,
-                  !Self.everyday.contains(text) else { continue }
-            index(text,prior:-3,rank:nil,bonus:common.contains(text) ? .common : .none)
+            guard !known.contains(text), recognized[text] == nil, terms[text] == nil else { continue }
+            let frequent = common.contains(text)
+            // Every everyday spelling is common and was indexed above.
+            if frequent && Self.everyday.contains(text) { continue }
+            index(text,prior:-3,rank:nil,bonus:frequent ? .common : .none)
         }
     }
     static func sample(_ points: [Point]) -> [Point] {

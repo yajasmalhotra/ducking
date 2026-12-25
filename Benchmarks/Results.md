@@ -1,5 +1,39 @@
 # Ducking keyboard benchmarks
 
+## Build 148 · Prediction startup and keyboard settings
+
+Compared with [25bff83](https://github.com/yajasmalhotra/ducking/commit/25bff83) on one iOS 27.3 simulator. [Cold starts](Human/README.md#fresh-process-prediction-startup) used ten new processes per version in alternating A B B A blocks. Each process displayed **And / The / To**.
+
+| Median measurement | Build 147 | Build 148 |
+|---|---:|---:|
+| Synchronous editor setup | 5.15 ms | 6.15 ms |
+| First suggestions including setup | 57.27 ms | 51.49 ms |
+| CPU time through first suggestions | 78.40 ms | 78.33 ms |
+| Peak process resident memory | 109.13 MiB | 109.09 MiB |
+
+The frequency list now loads alongside the tap indexes and language weights. Sorting in smaller prefix groups kept CPU time near baseline. First suggestions arrived 10.1% sooner, though the synchronous portion of editor setup was about 1 ms longer. These figures exclude host presentation.
+
+[Warm openings](Human/README.md#keyboard-reappearance) used six processes per version, each with 31 appearances per fixture size. Values below summarize the median of the per-process medians and p95s. Each timed appearance includes reading an unchanged file and refreshing the editor. The controller reuses decoded settings only on a byte match. Changes, removal and invalid data are covered separately in the local tests.
+
+| Imported entries | 147 median | 148 median | 147 p95 | 148 p95 |
+|---|---:|---:|---:|---:|
+| 0 | 37.08 µs | 32.02 µs | 42.35 µs | 35.15 µs |
+| 128 | 132.40 µs | 34.21 µs | 139.31 µs | 38.50 µs |
+| 2,048 | 1,341.69 µs | 40.83 µs | 1,390.02 µs | 44.33 µs |
+
+A diagnostic export of 250,826 records matched byte for byte, including word and phrase scores, ordered completions and swipe geometry. Both [sustained typing traces](Human/README.md#sustained-typing-with-learning-storage) matched across all 51,925 taps.
+
+### First focus in the host
+
+The [presentation probe](Human/README.md#keyboard-reappearance) compared focusing on launch with waiting one second before focusing on the same 440 × 956 point simulator. All six first openings targeted 75, 299 and 347 points in sequence. All twelve repeat openings targeted 347 points directly. Waiting for host launch to finish did not remove the jump.
+
+| Median time from focus to within 1 pt of final height | First opening | Repeat opening |
+|---|---:|---:|
+| Focus on launch | 469.2 ms | 417.8 ms |
+| Focus after one second | 460.6 ms | 414.9 ms |
+
+These are host layout guide samples. They do not isolate the extension's share of the delay or establish a change in animation speed from build 147. The Release extension passed the suggestion transition and height after search checks. The compound typing test initially failed on a profile that had previously undone the same correction. On a fresh clone the same binary corrected the typo, reverted it on Delete and respected the rejection on the next Space.
+
 ## Build 147 · Typing with learning enabled
 
 [Reproduction steps](Human/README.md#sustained-typing-with-learning-storage). Compared with [14684ff](https://github.com/yajasmalhotra/ducking/commit/14684ff) on an iOS 27.3 simulator using UIKit spelling and a fresh defaults suite in each process. Results are medians of three runs per build in A B B A A B order. Both builds see 85 ms between synthetic taps, with no wall-clock sleep. Separators include spaces and punctuation.

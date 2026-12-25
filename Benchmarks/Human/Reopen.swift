@@ -1,7 +1,7 @@
 import Foundation
 
 // Time warm reconfiguration separately from host animation and model loading.
-// Decode settings each time, as the extension does when returning to a field.
+// The default decodes in memory. --stored exercises the controller’s file read.
 @main struct Reopen {
     static func main() throws {
         let url = URL(fileURLWithPath:CommandLine.arguments[1])
@@ -19,6 +19,20 @@ import Foundation
             _ = RunLoop.main.run(mode:.default,before:deadline)
         }
         precondition(!editor.options.isEmpty)
+        let stored = CommandLine.arguments.contains("--stored")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { if stored { try? FileManager.default.removeItem(at:file) } }
+        #if !DUCKING_REOPEN_REFERENCE
+        var reader = Preferences.SessionReader()
+        #endif
+        func load(_ data:Data) throws -> Preferences {
+            if !stored { return try JSONDecoder().decode(Preferences.self,from:data) }
+            #if DUCKING_REOPEN_REFERENCE
+            return Preferences.load(from:file)
+            #else
+            return reader.load(from:file)
+            #endif
+        }
         for count in [0,128,AppleEntry.limit] {
             var settings = Preferences()
             func name(_ i:Int) -> String {
@@ -29,13 +43,15 @@ import Foundation
             settings.imported = (0..<count).compactMap { AppleEntry("",name($0)) }
             precondition(settings.imported.count == count)
             let data = try JSONEncoder().encode(settings)
-            editor.apply(settings)
+            if stored { try data.write(to:file,options:.atomic) }
+            editor.apply(try load(data))
+            precondition(editor.preferences.imported == settings.imported)
             let expected = editor.displayedOptions
             var times = [Double]()
             for _ in 0..<31 {
                 editor.endSession()
                 let start = DispatchTime.now().uptimeNanoseconds
-                editor.apply(try JSONDecoder().decode(Preferences.self,from:data))
+                editor.apply(try load(data))
                 times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1000)
                 precondition(editor.displayedOptions == expected)
             }

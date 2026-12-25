@@ -274,14 +274,38 @@ struct Preferences: Codable {
         #endif
     }
 
-    static func load(from location:URL? = url) -> Self {
+    private static func read(from location:URL?) -> Data? {
         #if os(macOS)
-        if location == nil, let data = UserDefaults.standard.data(forKey:"ducking.settings") {
-            return (try? JSONDecoder().decode(Self.self,from:data)) ?? Self()
-        }
+        if location == nil { return UserDefaults.standard.data(forKey:"ducking.settings") }
         #endif
-        guard let location, let data = try? Data(contentsOf:location) else { return Self() }
+        guard let location else { return nil }
+        return try? Data(contentsOf:location)
+    }
+
+    static func load(from location:URL? = url) -> Self {
+        guard let data = read(from:location) else { return Self() }
         return (try? JSONDecoder().decode(Self.self,from:data)) ?? Self()
+    }
+
+    // Keep one decoded copy per keyboard controller. Always read the file
+    // so locked, removed or atomically replaced settings take effect on
+    // the next appearance, even when the new file has the same length.
+    struct SessionReader {
+        private var last:(data:Data,settings:Preferences)?
+
+        mutating func load(from location:URL? = Preferences.url) -> Preferences {
+            guard let data = Preferences.read(from:location) else {
+                last = nil
+                return Preferences()
+            }
+            if let last, last.data == data { return last.settings }
+            guard let settings = try? JSONDecoder().decode(Preferences.self,from:data) else {
+                last = nil
+                return Preferences()
+            }
+            last = (data,settings)
+            return settings
+        }
     }
 
     static var fileOptions: Data.WritingOptions {

@@ -5025,6 +5025,30 @@ expect(calibration.profile.center("q",fast:true)!.x > 0.55,"learn offset")
 settings.calibrate(calibration.profile)
 settings.tapAreas = TapAreas(leftShare:63,upperShare:45,edgeReach:88,letterShare:72)
 settings.add("Aave")
+// A controller can outlive edits from the companion app. Check equal-size
+// atomic replacements and ensure unavailable files never reuse old imports.
+do {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var reader = Preferences.SessionReader()
+    var first = Preferences()
+    first.imported = [AppleEntry("","Maple")!]
+    var second = first
+    second.imported = [AppleEntry("","Cedar")!]
+    let a = try JSONEncoder().encode(first), b = try JSONEncoder().encode(second)
+    precondition(a.count == b.count)
+    try a.write(to:url,options:.atomic)
+    var copy = reader.load(from:url)
+    copy.imported = []
+    expect(reader.load(from:url).imported == first.imported,"cached settings stay independent of the caller")
+    try b.write(to:url,options:.atomic)
+    expect(reader.load(from:url).imported == second.imported,"same-size replacement refreshes imported entries")
+    try Data("invalid".utf8).write(to:url,options:.atomic)
+    expect(reader.load(from:url).imported.isEmpty,"invalid settings discard old entries")
+    try a.write(to:url,options:.atomic)
+    expect(reader.load(from:url).imported == first.imported,"restored settings load again")
+    try FileManager.default.removeItem(at:url)
+    expect(reader.load(from:url).imported.isEmpty,"removed settings discard old entries")
+}
 let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try settings.save(to:settingsFile)
 let saved = Preferences.load(from:settingsFile)

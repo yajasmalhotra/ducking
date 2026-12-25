@@ -2631,6 +2631,8 @@ xcrun simctl spawn "$id" "$d/reopen91" "$PWD/Engine/model.tsv" --controllers
 
 The second test creates a new editor each time in one process with default preferences. It compares rebuilding the bundled model and reusing the loaded indexes in the same executable. The output gives median milliseconds through first suggestions over ten trials per path. It excludes the first load of the shared base. It cannot measure visible keyboard motion.
 
+For the build 148 comparison use the same commands with reference `25bff83`. Pass `--stored` to both binaries. This writes a fresh temporary settings file for each fixture size and primes the editor with that file. Every timed iteration rereads the file. The reference decodes it on every appearance. Build 148 uses the same single-entry settings reader as the keyboard controller. Repeat the four-process order three times and take the median of each process’s median and p95. For the [fresh process check](#fresh-process-prediction-startup) use the same reference with the normal startup driver.
+
 For the installed extension, use a disposable simulator with Ducking selected and KeyboardHost installed. Build KeyboardHost from this revision for both releases. After installing each keyboard, run the following using a new directory for each version. Keep the app foregrounded and use the same portrait orientation throughout.
 
 ```sh
@@ -2643,6 +2645,8 @@ for i in 1 2 3 4; do
 done
 python3 Benchmarks/Human/presentation.py --height 347 --height 364 "$d"/open.[234].tsv
 ```
+
+To isolate keyboard presentation from launch work in the host, add `--delayed-focus` after `--measure-presentation`. The test host starts sampling immediately, waits one second, marks focus and then requests the keyboard. The analysis ignores any frames before that marker. For build 148, discard one warm-up launch and alternate immediate and delayed first focus in order A B B A A B, with two repeat openings per launch. Analyze each group separately. A new host process can reuse a running keyboard extension.
 
 An invisible marker follows UIKit's keyboard layout guide in the host. Each launch requests focus, hides the keyboard and reopens it twice. Only timing and height values are recorded. Analyze the first launch after installing separately because the system footer height can differ. Choose the expected settled height for the test device. The example uses a 440 by 956 point simulator that reported either a 75 or 92 point footer plus 272 points of extension content. Check the reported sequence against the footer on each run. The analyzer reports time to the final target notification, time until the marker first gets within a point of its final height and the largest rise between consecutive display-link samples. Missed display-link callbacks can inflate the last number. The marker measures host movement and cannot reveal keycap geometry or measure a physical device's frame rate.
 

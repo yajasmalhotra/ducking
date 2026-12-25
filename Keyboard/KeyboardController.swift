@@ -162,6 +162,7 @@ private enum KeyboardModel {
 
 final class KeyboardController: UIInputViewController {
     private let typing = Typing(loadModel:KeyboardModel.session)
+    private var settingsReader = Preferences.SessionReader()
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
@@ -327,7 +328,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillAppear(animated)
         prepareHeight()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        typing.beginSession(.load())
+        typing.beginSession(settingsReader.load())
         active = true
         presses.intensity = typing.preferences.keyImpact
         presses.prepare()
