@@ -2344,6 +2344,36 @@ final class KeyboardUITests: XCTestCase {
     }
     #endif
 
+    @MainActor func testWritingSearch() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hi")
+        func press(_ title:String) throws {
+            let item = app.buttons[title].firstMatch
+            guard item.waitForExistence(timeout:4) else {
+                captureScreen("SearchMissing")
+                throw NSError(domain:"Missing "+title,code:1)
+            }
+            item.tap()
+        }
+        try press("Keyboard tools")
+        try press("Search tools")
+        try press("Search commands")
+        enter("reply")
+        tap(388,850)
+        XCTAssertTrue(app.buttons["Replies"].firstMatch.waitForExistence(timeout:4))
+        captureScreen("ReplySearch")
+        try press("Replies")
+        try press("Back to tools")
+        try press("Search commands")
+        if app.buttons["Clear tool search"].firstMatch.exists { try press("Clear tool search") }
+        enter("translate")
+        tap(388,850)
+        XCTAssertTrue(app.buttons["Translate to English"].firstMatch.waitForExistence(timeout:4))
+        try press("Back to keyboard")
+        expectText(field,"hi",ignoreCase:true)
+    }
+
     @MainActor func testPaletteAndHand() throws {
         let (app,enter,_) = try typingFixture()
         let restore = app.buttons["Full width keyboard"].firstMatch

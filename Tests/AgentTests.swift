@@ -115,6 +115,17 @@ private final class Stub:URLProtocol {
     }
 
     static func main() async throws {
+        func search(_ value:String) -> [WritingChoice] {
+            WritingChoice.matches(value,target:"Spanish",custom:["Make a Slack update","Replies"])
+        }
+        precondition(search("").isEmpty && search("   ").isEmpty)
+        precondition(search("translate").contains(.builtIn(.english)))
+        precondition(search("SPANISH translation") == [.builtIn(.english)])
+        precondition(search("reply") == [.builtIn(.reply)])
+        precondition(search("replies") == [.builtIn(.reply),.custom("Replies")])
+        precondition(search("slack update") == [.custom("Make a Slack update")])
+        precondition(search("voice") == [.builtIn(.cleanup)])
+        precondition(search("unknown command").isEmpty)
         let fields = SmartPaste.fields("Booking ID: ABC1234 on January 14, 2027. Tracking number 1Z1234567890123456")
         precondition(fields.contains("ABC1234") && fields.contains("1Z1234567890123456") && fields.count >= 3)
         precondition(SmartPaste.fields("Your verification code is 123456").isEmpty)

@@ -527,6 +527,7 @@ struct Board: View {
     var autoFillSwitch: ((Bool) -> AnyView)? = nil
     @AppStorage("ducking.hand") private var hand = 0
     @State private var palette = false
+    @State private var writingChoice:WritingChoice?
     @State private var toolsOpen = false
     @State private var selectionActive = false
     @State private var showingGIFs = false
@@ -1346,10 +1347,10 @@ struct Board: View {
                 }
                 #if os(iOS)
                 if !choosingShortcut && typing.permitsTextTools {
-                    Button("Ask") { typing.openAgent() }
+                    Button(selectionActive ? "Write" : "Ask") { writingChoice = nil; typing.openAgent() }
                         .font(.system(size:15,weight:.semibold))
                         .frame(width:44,height:44).contentShape(Rectangle())
-                        .accessibilityLabel("Ask your agent")
+                        .accessibilityLabel(selectionActive ? "Edit selection" : "Ask your agent")
                 }
                 #endif
                 if choosingShortcut {
@@ -1630,9 +1631,12 @@ struct Board: View {
                     if let edit = typing.caseEdit {
                         casePanel(edit)
                     } else if let session = typing.agentSession, typing.permitsTextTools {
-                        AgentPanel(fullAccess:allowPaste,settings:typing.preferences,close:typing.closeAgent,
+                        AgentPanel(fullAccess:allowPaste,settings:typing.preferences,
+                                   writingFirst:palette,preferred:writingChoice,close:typing.closeAgent,
                                    selection:{ typing.agentSelection(session:session) }) { answer,selection in
                             guard typing.agentSession == session else { return }
+                            palette = false
+                            writingChoice = nil
                             toolsOpen = false
                             typing.insertAnswer(answer,session:session,replacing:selection)
                         }.id(session)
@@ -1643,10 +1647,12 @@ struct Board: View {
                             guard toolsOpen, palette, typing.permitsTextTools else { return }
                             resetPanels()
                             typing.insertVerbatim(value)
+                        },write:{ choice in
+                            writingChoice = choice
+                            typing.openAgent()
                         },action:{ name in
                             palette = false
                             switch name {
-                            case "Writing actions": typing.openAgent()
                             case "Quick Fix": toolsOpen = false; typing.proofread()
                             case "GIFs": showingGIFs = true
                             default: break
@@ -1745,6 +1751,7 @@ struct Board: View {
         toolsOpen = false
         showingGIFs = false
         palette = false
+        writingChoice = nil
         emoji = false
         showSnippets = false
         stopGestures()
@@ -2144,6 +2151,7 @@ private struct CommandPalette:View {
     let close:()->Void
     let keyboard:()->Void
     let insert:(String)->Void
+    let write:(WritingChoice?)->Void
     let action:(String)->Void
     let canReview,canGIF:Bool
     @State private var query = ""
@@ -2229,8 +2237,16 @@ private struct CommandPalette:View {
                         hand = side
                         keyboard()
                     } label: {
-                        Image(systemName:side == 0 ? "keyboard" : side < 0 ? "align.horizontal.left" : "align.horizontal.right")
-                            .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                        HStack(spacing:5) {
+                            if side < 0 { Image(systemName:"chevron.left") }
+                            Text(side == 0 ? "Full" : side < 0 ? "Left" : "Right")
+                            if side > 0 { Image(systemName:"chevron.right") }
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+                        .background {
+                            if side == hand { Capsule().fill(.quaternary).padding(.vertical,5) }
+                        }
                     }.accessibilityLabel(side == 0 ? "Full width" : side < 0 ? "Left hand" : "Right hand")
                         .accessibilityAddTraits(hand == side ? .isSelected : [])
                 }
@@ -2261,7 +2277,14 @@ private struct CommandPalette:View {
                 Text("Smart Paste needs Full Access.").font(.footnote).foregroundStyle(.secondary)
             }
         }
-        ForEach(["Writing actions","Quick Fix","GIFs"].filter(matches),id:\.self) { name in
+        if matches("Writing actions") {
+            row("Writing actions","textformat") { write(nil) }
+        }
+        let target = settings.translateTo ?? "English"
+        ForEach(WritingChoice.matches(query,target:target,custom:settings.writingCommands ?? []),id:\.self) { choice in
+            row(choice.title(target:target),choice.icon) { write(choice) }
+        }
+        ForEach(["Quick Fix","GIFs"].filter(matches),id:\.self) { name in
             if (name != "Quick Fix" || canReview) && (name != "GIFs" || canGIF) {
                 row(name,name == "GIFs" ? "photo" : "textformat") { action(name) }
             }

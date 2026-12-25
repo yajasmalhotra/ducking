@@ -47,6 +47,49 @@ enum AgentCommand:String, CaseIterable {
     }
 }
 
+// A palette match only chooses a preview. Never use the search query
+// itself as provider input or treat a saved command as a built-in action.
+enum WritingChoice:Hashable {
+    case builtIn(AgentCommand)
+    case custom(String)
+
+    func title(target:String) -> String {
+        switch self {
+        case .builtIn(.english): "Translate to "+target
+        case .builtIn(let command): command.rawValue
+        case .custom(let text): text
+        }
+    }
+    var icon:String {
+        switch self {
+        case .builtIn(let command): command.icon
+        case .custom: "text.badge.star"
+        }
+    }
+    private var keywords:String {
+        switch self {
+        case .builtIn(.reply): "reply respond answer"
+        case .builtIn(.english): "translation language"
+        case .builtIn(.fix): "proofread spelling correct"
+        case .builtIn(.cleanup): "cleanup voice transcript"
+        case .builtIn(.shorten): "concise shorter"
+        case .builtIn(.friendly): "warm casual tone"
+        case .builtIn(.professional): "formal tone"
+        case .builtIn(.summarize): "summary recap"
+        case .custom: "custom command"
+        }
+    }
+    static func matches(_ query:String,target:String,custom:[String]) -> [Self] {
+        let words = query.split(whereSeparator:\.isWhitespace)
+        guard !words.isEmpty else { return [] }
+        let actions = AgentCommand.allCases.map(Self.builtIn) + custom.map(Self.custom)
+        return actions.filter { choice in
+            let label = choice.title(target:target)+" "+choice.keywords
+            return words.allSatisfy { label.localizedCaseInsensitiveContains(String($0)) }
+        }
+    }
+}
+
 enum SmartPaste {
     static func fields(_ text:String) -> [String] {
         guard text.utf8.count <= 16384 else { return [] }
@@ -376,6 +419,8 @@ enum AgentVault {
 struct AgentPanel:View {
     let fullAccess:Bool
     let settings:Preferences
+    let writingFirst:Bool
+    let preferred:WritingChoice?
     let close:()->Void
     let selection:()->String?
     let insert:(String,String?)->Void
@@ -386,6 +431,7 @@ struct AgentPanel:View {
     @State private var source:String?
     @State private var pasted:String?
     @State private var replies = false
+    @State private var chosenReply:String?
     @State private var writing = false
     @State private var question = ""
     @State private var answer = ""
@@ -415,6 +461,11 @@ struct AgentPanel:View {
     }
 
     private func back() {
+        if chosenReply != nil, error == nil {
+            chosenReply = nil
+            return
+        }
+        chosenReply = nil
         request = nil
         answer = ""
         error = nil
@@ -466,6 +517,19 @@ struct AgentPanel:View {
         begin(prompt)
     }
 
+    private var pasteSource:some View {
+        VStack(spacing:10) {
+            Text(preferred?.title(target:settings.translateTo ?? "English") ?? "Writing actions")
+                .font(.headline).lineLimit(2)
+            Text("Paste text to preview it. Nothing is sent until you choose an action.")
+                .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            PasteButton(payloadType:String.self) { values in
+                guard let text = values.first else { return }
+                pasted = text
+            }.buttonStyle(.glass).accessibilityLabel("Paste for writing actions")
+        }.frame(maxWidth:.infinity)
+    }
+
     private func commands(_ source:String) -> some View {
         ScrollView {
             VStack(spacing:5) {
@@ -476,27 +540,39 @@ struct AgentPanel:View {
                         .privacySensitive()
                     Text(pasted == nil ? "Tap an action to send this selection." : "Tap an action to send this pasted text.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    let columns = textSize.isAccessibilitySize ? 1 : textSize > .large ? 2 : 3
-                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:4),count:columns),spacing:4) {
-                        ForEach(AgentCommand.allCases,id:\.self) { action in
-                            Button {
-                                run(action,source)
-                            } label: {
-                                VStack(spacing:3) {
-                                    Image(systemName:action.icon).font(.body).foregroundStyle(.tint)
-                                        .accessibilityHidden(true)
-                                    Text(action == .english ? "To "+(settings.translateTo ?? "English") : action.rawValue).font(.footnote.weight(.medium))
+                    if let preferred {
+                        Button {
+                            switch preferred {
+                            case .builtIn(let command): run(command,source)
+                            case .custom(let command): run(.fix,source,custom:command)
+                            }
+                        } label: {
+                            Label(preferred.title(target:settings.translateTo ?? "English"),systemImage:preferred.icon)
+                                .frame(maxWidth:.infinity,minHeight:34)
+                        }.buttonStyle(.glassProminent)
+                    } else {
+                        let columns = textSize.isAccessibilitySize ? 1 : textSize > .large ? 2 : 3
+                        LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:4),count:columns),spacing:4) {
+                            ForEach(AgentCommand.allCases,id:\.self) { action in
+                                Button {
+                                    run(action,source)
+                                } label: {
+                                    VStack(spacing:3) {
+                                        Image(systemName:action.icon).font(.body).foregroundStyle(.tint)
+                                            .accessibilityHidden(true)
+                                        Text(action == .english ? "To "+(settings.translateTo ?? "English") : action.rawValue).font(.footnote.weight(.medium))
+                                    }
+                                    .frame(maxWidth:.infinity,minHeight:44)
+                                    .contentShape(Rectangle())
                                 }
-                                .frame(maxWidth:.infinity,minHeight:44)
-                                .contentShape(Rectangle())
                             }
                         }
-                    }
-                    ForEach(settings.writingCommands ?? [],id:\.self) { command in
-                        Button(command) { run(.fix,source,custom:command) }.frame(minHeight:44)
+                        ForEach(settings.writingCommands ?? [],id:\.self) { command in
+                            Button(command) { run(.fix,source,custom:command) }.frame(minHeight:44)
+                        }
                     }
                 } else {
-                    Text("Select up to 400 characters to use writing actions.").font(.footnote)
+                    Text("Select or paste up to 400 characters to use writing actions.").font(.footnote)
                 }
             }
         }
@@ -532,12 +608,11 @@ struct AgentPanel:View {
                             }
                         }
                     } else if !answer.isEmpty {
-                        if replies {
+                        if replies && chosenReply == nil {
                             ScrollView {
                                 ForEach(Array(answer.split(whereSeparator:\.isNewline).prefix(3).enumerated()),id:\.offset) { _,reply in
                                     Button {
-                                        answer = String(reply)
-                                        replies = false
+                                        chosenReply = String(reply)
                                     } label: {
                                         Text(verbatim:String(reply)).frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
                                             .padding(.horizontal,10).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
@@ -545,35 +620,44 @@ struct AgentPanel:View {
                                 }
                             }
                         } else {
-                        ScrollView {
-                            Text(verbatim:answer).frame(maxWidth:.infinity,alignment:.leading)
-                                .privacySensitive().padding(.vertical,6)
-                        }
-                        .scrollEdgeEffectHidden()
-                        Button {
-                            guard selection() == source else {
-                                error = "Selection changed. Reopen Ask."
-                                return
+                            ScrollView {
+                                Text(verbatim:chosenReply ?? answer).frame(maxWidth:.infinity,alignment:.leading)
+                                    .privacySensitive().padding(.vertical,6)
                             }
-                            guard let connection, let latest = try? AgentVault.load(),
-                                  latest[connection.provider] == connection else {
-                                error = AgentConnection.Failure.changed.localizedDescription
-                                return
-                            }
-                            insert(answer,source)
-                        } label: {
-                            Label(source == nil ? "Insert" : "Replace selection",systemImage:"text.insert")
-                                .foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:32)
-                        }.buttonStyle(.glassProminent)
+                            .scrollEdgeEffectHidden()
+                            Button {
+                                guard selection() == source else {
+                                    error = "Selection changed. Reopen Ask."
+                                    return
+                                }
+                                guard let connection, let latest = try? AgentVault.load(),
+                                      latest[connection.provider] == connection else {
+                                    error = AgentConnection.Failure.changed.localizedDescription
+                                    return
+                                }
+                                insert(chosenReply ?? answer,source)
+                            } label: {
+                                Label(source == nil ? "Insert" : "Replace selection",systemImage:"text.insert")
+                                    .foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:32)
+                            }.buttonStyle(.glassProminent)
                         }
-                    } else if writing, let input = pasted ?? source {
-                        commands(input)
-                        Button("Ask a question instead") {
-                            writing = false
-                            pasted = nil
-                            replies = false
-                            question = ""
-                        }.frame(minHeight:44)
+                    } else if writing {
+                        if let input = pasted ?? source {
+                            commands(input)
+                            if pasted != nil {
+                                Button("Choose different text") { pasted = nil }.frame(minHeight:44)
+                            }
+                        } else {
+                            ScrollView { pasteSource }.defaultScrollAnchor(.center,for:.alignment)
+                        }
+                        if preferred == nil && pasted == nil {
+                            Button("Ask a question instead") {
+                                writing = false
+                                pasted = nil
+                                replies = false
+                                question = ""
+                            }.frame(minHeight:44)
+                        }
                     }
                 }
                 .padding(.horizontal,12).padding(.bottom,6)
@@ -582,7 +666,7 @@ struct AgentPanel:View {
         }
         .onAppear {
             guard fullAccess else {
-                error = "Enable Allow Full Access in iOS Keyboard settings to ask your agent."
+                error = "To use writing actions, turn on Allow Full Access for Ducking in Settings → General → Keyboard → Keyboards."
                 return
             }
             do {
@@ -591,7 +675,7 @@ struct AgentPanel:View {
                 if accounts.saved.isEmpty { error = "Connect an agent in Ducking → Personalize keyboard → AI agent." }
                 else {
                     source = selection()
-                    writing = source != nil
+                    writing = writingFirst || source != nil
                 }
             } catch { self.error = AgentConnection.Failure.storage.localizedDescription }
         }
