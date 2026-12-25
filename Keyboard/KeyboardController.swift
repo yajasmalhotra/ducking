@@ -140,6 +140,13 @@ final class KeyboardController: UIInputViewController {
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
+    private var practice:PracticeField? {
+        didSet {
+            guard practice != oldValue else { return }
+            oldValue?.report(visible:false)
+            practice?.report(visible:true)
+        }
+    }
     private var vocabularyTask: Task<Void,Never>?
     private var active = false
     private var height: NSLayoutConstraint?
@@ -254,6 +261,7 @@ final class KeyboardController: UIInputViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         active = false
+        practice = nil
         updateVocabulary()
         typing.endSession()
     }
@@ -310,6 +318,10 @@ final class KeyboardController: UIInputViewController {
         // in Swift's UUID bridge. Read the public getter once as nullable.
         let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
         let current = proxy.perform(getter)?.takeUnretainedValue() as? UUID
+        if starting || document != current || practice != nil {
+            let raw = active && current != nil && purpose == .none ? kind?.rawValue : nil
+            if raw != practice?.identifier { practice = PracticeField(raw) }
+        }
         if current == nil || document != current {
             document = current
             if !starting { typing.endSession() }

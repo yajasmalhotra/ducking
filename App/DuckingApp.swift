@@ -8,6 +8,28 @@ import AuthenticationServices
     var presented = false
 }
 
+@MainActor @Observable private final class PracticeLesson {
+    enum Step { case choose, prompt, retry, success }
+    let field = PracticeField()
+    let swipe = Preferences.load().swipeSensitivity != .off
+    @ObservationIgnored private var observation:PracticeField.Observation?
+    var selected = false
+    var attempt:Step = .prompt
+    var step:Step { selected || attempt == .success ? attempt : .choose }
+
+    init() {
+        // Subscribe before the field takes focus, including on a warm launch.
+        observation = PracticeField.Observation(field) { [weak self] visible in
+            self?.selected = visible
+        }
+    }
+
+    var placeholder:String {
+        if !selected { return "Try Ducking here" }
+        return swipe ? "Swipe hello" : "Type hello"
+    }
+}
+
 @main struct DuckingApp: App {
     @StateObject private var speech = Dictation()
     @Environment(\.scenePhase) private var scene
@@ -15,9 +37,8 @@ import AuthenticationServices
     @State private var autoFill = AutoFillRoute.shared
     @State private var shared = false
     @State private var draft = ""
-    private enum PracticeTip { case swipe, type, success }
-    @State private var practiceTip: PracticeTip?
-    @State private var keyboardShown = false
+    @State private var lesson:PracticeLesson?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var practicing: Bool
     @AppStorage("ducking.setup") private var setup: SetupStep =
         Preferences.load().calibrationID == nil ? .welcome : .done
@@ -42,11 +63,8 @@ import AuthenticationServices
             }
             .sheet(isPresented:guideBinding(inSettings:false)) { guide }
             .onChange(of:setup) { _, stage in
-                if stage == .done {
-                    keyboardShown = false
-                    practiceTip = draft.isEmpty ? (Preferences.load().swipeSensitivity == .off ? .type : .swipe) : nil
-                    practicing = true
-                }
+                lesson = stage == .done && draft.isEmpty ? PracticeLesson() : nil
+                if stage == .done { practicing = true }
             }
         }
     }
@@ -69,42 +87,47 @@ import AuthenticationServices
         }
     }
 
+    private func practiceHint(_ lesson:PracticeLesson) -> some View {
+        Group {
+            switch lesson.step {
+            case .success:
+                Label("Hello! Try another word.",systemImage:"checkmark.circle.fill")
+                    .accessibilityIdentifier("ducking.hello")
+            case .choose:
+                Label("Hold the globe and choose Ducking. If it’s missing, tap Keyboard setup below.",systemImage:"globe")
+                    .accessibilityIdentifier("ducking.chooseKeyboard")
+            case .retry:
+                Button {
+                    draft = ""
+                    practicing = true
+                } label: {
+                    Label("Clear and try again",systemImage:"arrow.counterclockwise")
+                        .frame(minHeight:44)
+                }.accessibilityIdentifier("ducking.retry")
+            case .prompt:
+                Label(lesson.swipe ? "Swipe H → E → L → O." : "Type hello.",
+                      systemImage:lesson.swipe ? "hand.draw" : "keyboard")
+                    .accessibilityIdentifier("ducking.practiceTip")
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+        .animation(reduceMotion ? nil : .smooth(duration:0.22),value:lesson.step)
+    }
+
     private var home: some View {
         NavigationStack {
             List {
                 Section {
-                    TextField(practiceTip == .type ? "Type hello" : practiceTip == .swipe ? "Swipe hello" : "Try swiping hello world",text:$draft,axis:.vertical)
+                    TextField(lesson?.placeholder ?? "Try swiping hello world",text:$draft,axis:.vertical)
+                        .textContentType(lesson.map { UITextContentType(rawValue:$0.field.identifier) })
                         .lineLimit(3...6)
                         .focused($practicing)
                         .accessibilityIdentifier("ducking.practice")
                 } header: {
                     Text("Practice")
                 } footer: {
-                    if let practiceTip {
-                        Group {
-                            switch practiceTip {
-                            case .swipe where !keyboardShown, .type where !keyboardShown:
-                                Label("Select Ducking to practice.",systemImage:"globe")
-                            case .swipe:
-                                Label("Swipe H → E → L → O. If needed, hold the globe to choose Ducking.",systemImage:"hand.draw")
-                            case .type:
-                                Label("Type hello. If needed, hold the globe to choose Ducking.",systemImage:"keyboard")
-                            case .success:
-                                Label("Hello! Try another word.",systemImage:"checkmark.circle.fill")
-                            }
-                        }
-                        .foregroundStyle(Color.duckingDetail)
-                        .accessibilityElement(children:.combine)
-                        .accessibilityIdentifier(practiceTip == .success ? "ducking.hello" :
-                                                    keyboardShown ? "ducking.practiceTip" : "ducking.waiting")
-                        .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardDidShowNotification)) { note in
-                            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-                            if (frame?.height ?? 0) > 140 { keyboardShown = true }
-                        }
-                        .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardDidHideNotification)) { _ in
-                            keyboardShown = false
-                        }
-                    }
+                    if let lesson { practiceHint(lesson) }
                 }
                 Section {
                     Button { showingSettings = true } label: {
@@ -146,13 +169,23 @@ import AuthenticationServices
                 }
             }
         }
-        .onChange(of:draft) { _,text in
-            guard practiceTip != nil else { return }
-            let word = text.prefix(16).trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-            if word == "hello" {
-                practiceTip = .success
-            } else if practiceTip == .success || !"hello".hasPrefix(word) {
-                practiceTip = nil
+        .onChange(of:draft) { previous,text in
+            guard let session = lesson else { return }
+            let sample = text.prefix(17)
+            let word = sample.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            if session.step == .success || sample.count > 16 || word.contains(where: { $0.isWhitespace }) {
+                lesson = nil
+            } else if word.isEmpty {
+                session.attempt = .prompt
+            } else if !session.selected {
+                session.attempt = .retry
+            } else if word == "hello" {
+                // A space after a word typed with another keyboard isn't a new attempt.
+                if previous.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() != word {
+                    session.attempt = .success
+                }
+            } else {
+                session.attempt = "hello".hasPrefix(word) ? .prompt : .retry
             }
         }
         .sheet(isPresented:$showingSettings) {

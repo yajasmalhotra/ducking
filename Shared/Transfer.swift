@@ -72,6 +72,43 @@ struct VerificationCode:Codable, Equatable, Sendable {
 import Security
 import notify
 
+// Only the containing app's guided Practice field supplies this semantic
+// type. A new UUID isolates each lesson. The two notifications carry no
+// payload and are never triggered by a key press or a draft change.
+struct PracticeField:Equatable {
+    private static let prefix = "com.yajasmalhotra.ducking.practice."
+    let identifier:String
+
+    init() { identifier = Self.prefix + UUID().uuidString }
+    init?(_ raw:String?) {
+        guard let raw, raw.hasPrefix(Self.prefix),
+              raw.utf8.count == Self.prefix.utf8.count + 36,
+              let id = UUID(uuidString:String(raw.dropFirst(Self.prefix.count))) else { return nil }
+        identifier = Self.prefix + id.uuidString
+    }
+
+    private func name(_ visible:Bool) -> String {
+        identifier + (visible ? ".shown" : ".hidden")
+    }
+    func report(visible:Bool) { notify_post(name(visible)) }
+
+    final class Observation {
+        private var tokens = [Int32]()
+        init(_ field:PracticeField,onChange:@escaping @MainActor (Bool) -> Void) {
+            for visible in [true,false] {
+                var token:Int32 = 0
+                let status = notify_register_dispatch(field.name(visible),&token,.main) { _ in
+                    MainActor.assumeIsolated { onChange(visible) }
+                }
+                if status == NOTIFY_STATUS_OK { tokens.append(token) }
+            }
+        }
+        deinit {
+            for token in tokens { notify_cancel(token) }
+        }
+    }
+}
+
 enum CodeHandoff {
     enum Failure:LocalizedError {
         case invalid, unavailable

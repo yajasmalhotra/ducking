@@ -1272,6 +1272,110 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(skip.exists)
     }
 
+    @MainActor private func launchPractice() throws -> XCUIApplication {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        let skip = app.buttons["ducking.skipCalibration"]
+        XCTAssertTrue(skip.waitForExistence(timeout:5))
+        skip.tap()
+        app.buttons["ducking.openPractice"].tap()
+        return app
+    }
+
+    // Run on a fresh simulator without Ducking in the keyboard list.
+    // Use real Apple key presses to catch a false success on the right word.
+    @MainActor func testPracticeWithAppleKeyboard() throws {
+        let app = try launchPractice()
+        let letter = app.keys["H"]
+        guard letter.waitForExistence(timeout:8) else { throw XCTSkip("Requires Apple’s English keyboard") }
+        // Apple's first-use QuickPath overlay can cover keys that already
+        // exist in the accessibility hierarchy on a clean simulator.
+        let intro = app.staticTexts.matching(NSPredicate(format:"label CONTAINS[c] %@", "sliding your finger")).firstMatch
+        if intro.waitForExistence(timeout:2) {
+            app.buttons["Continue"].tap()
+        }
+        for key in "hello" {
+            let letter = app.keys.matching(NSPredicate(format:"label ==[c] %@",String(key))).firstMatch
+            guard letter.waitForExistence(timeout:4),letter.isHittable else {
+                return XCTFail("Apple key is covered")
+            }
+            letter.tap()
+        }
+        let entry = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        XCTAssertEqual((entry.value as? String)?.lowercased(),"hello")
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "ApplePractice"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertFalse(app.descendants(matching:.any)["ducking.hello"].firstMatch.exists)
+        let hint = app.descendants(matching:.any)["ducking.chooseKeyboard"].firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout:3))
+    }
+
+    @MainActor func testPracticeRetry() throws {
+        let app = try launchPractice()
+        let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        func capture(_ name:String) {
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        guard ready.waitForExistence(timeout:10) else {
+            capture("NotReady")
+            return XCTFail("Ducking did not acknowledge the practice field")
+        }
+        capture("Ready")
+        let settings = app.buttons["Personalize keyboard"]
+        let baseline = settings.frame.minY
+        let field = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        let retry = app.buttons["ducking.retry"]
+        tapCalibrationKey("j",in:app)
+        XCTAssertTrue(retry.waitForExistence(timeout:4))
+        XCTAssertEqual((field.value as? String)?.lowercased(),"j")
+        capture("Again")
+        XCTAssertEqual(settings.frame.minY,baseline,accuracy:1)
+        retry.tap()
+        XCTAssertTrue(ready.waitForExistence(timeout:4))
+        tapCalibrationKey("h",in:app)
+        tapCalibrationKey("w",in:app)
+        XCTAssertTrue(retry.waitForExistence(timeout:4))
+        app.coordinate(withNormalizedOffset:CGVector(dx:408.0/440,dy:797.0/956)).tap()
+        XCTAssertTrue(ready.waitForExistence(timeout:4))
+        for c in "ello" { tapCalibrationKey(c,in:app) }
+        XCTAssertEqual((field.value as? String)?.lowercased(),"hello")
+        XCTAssertTrue(app.descendants(matching:.any)["ducking.hello"].firstMatch.waitForExistence(timeout:4))
+        capture("Success")
+        XCTAssertEqual(settings.frame.minY,baseline,accuracy:1)
+    }
+
+    // Use a disposable simulator with Ducking selected and English next.
+    @MainActor func testPracticeGlobe() throws {
+        let app = try launchPractice()
+        func globe() {
+            app.coordinate(withNormalizedOffset:CGVector(dx:46.0/440,dy:912.0/956)).tap()
+        }
+        let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        let hint = app.descendants(matching:.any)["ducking.chooseKeyboard"].firstMatch
+        guard ready.waitForExistence(timeout:12) else { return XCTFail("Start with Ducking") }
+        globe()
+        XCTAssertTrue(app.keys["H"].waitForExistence(timeout:6))
+        XCTAssertTrue(hint.waitForExistence(timeout:4))
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Switched"
+        shot.lifetime = .keepAlways
+        add(shot)
+        for _ in 0..<3 {
+            globe()
+            if ready.waitForExistence(timeout:4) { break }
+        }
+        XCTAssertTrue(ready.exists)
+        XCTAssertFalse(app.keys["H"].exists)
+        XCTAssertFalse(hint.exists)
+    }
+
     @MainActor func testSkipSetup() throws {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         app.launchArguments = ["--ducking-first-launch"]

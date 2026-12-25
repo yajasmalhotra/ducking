@@ -58,6 +58,10 @@ Follow the highlighted letters one word at a time. The next word appears automat
 
 Tap **Open Settings**, then go to **General → Keyboard → Keyboards → Add New Keyboard → Ducking**. If iOS opens Ducking’s own settings, tap **Keyboards** and enable Ducking there. If it resumes another page, go back to the main Settings screen first. Return to Ducking and watch the swipe demonstration. You can open **AutoFill & codes** from this screen and return to the lesson with **Done**. Tap **Replay swipe** to see it again. With Reduce Motion, the path stays visible without animation. Tap **Open Practice** and, if another keyboard appears, hold the globe and select Ducking. Slide from H to E to L to O in one stroke to type **hello**. If swiping is disabled, type the word instead. Full Access is optional. On later launches, find these steps under **Keyboard setup**.
 
+In the guided Practice field, look for **Swipe H → E → L → O** or **Type hello**. The lesson follows the keyboard you select with the globe. If another keyboard is active, the setup hint stays visible even if you type “hello”. Correct a missed letter with Delete or tap **Clear and try again**. The checkmark confirms you entered the word with Ducking, whether by tapping or swiping.
+
+For this lesson only, the app labels the field with a temporary identifier. The extension signals when it appears or leaves that field. Those signals contain no keystrokes, draft text or app names. The lesson doesn’t require Full Access and ordinary text fields don’t send these signals.
+
 When Ducking opens, it asks iOS for its [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon). This works without Full Access. Ducking holds the supplied spellings and shortcuts in memory while the keyboard is visible. iOS controls which entries are available. Your Apple keyboard’s learned word frequencies, touch adjustments and swipe history stay with Apple’s keyboard.
 
 ## Bring your vocabulary over
