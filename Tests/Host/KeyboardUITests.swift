@@ -164,6 +164,52 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"theresa ")
     }
 
+    func testPhraseAppend() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hello")
+        let phrase = app.buttons["Hello, how are you?"]
+        guard phrase.waitForExistence(timeout:4) else {
+            captureScreen("MissingPhrase")
+            return XCTFail("Missing greeting")
+        }
+        XCTAssertTrue(phrase.isSelected)
+        XCTAssertFalse(app.buttons["Hullo"].exists)
+        XCTAssertFalse(app.buttons["Hella"].exists)
+        captureScreen("Greeting")
+        let wave = app.buttons.matching(NSPredicate(format:"label CONTAINS '👋'")).firstMatch
+        XCTAssertTrue(wave.exists)
+        if wave.exists {
+            XCTAssertGreaterThanOrEqual(wave.frame.width,56)
+            XCTAssertEqual(wave.frame.minX,phrase.frame.maxX,accuracy:1)
+        }
+        phrase.tap()
+        expectText(field,"Hello, how are you? ")
+        captureScreen("Completed")
+        tap(408,797)
+        expectText(field,"Hello")
+        tap(220,852)
+        expectText(field,"Hello ")
+        app.buttons["Clear"].tap()
+        enter("happy")
+        let birthday = app.buttons["Happy birthday"]
+        XCTAssertTrue(birthday.waitForExistence(timeout:4))
+        captureScreen("Birthday")
+        tap(220,852)
+        expectText(field,"Happy ")
+        app.buttons["Clear"].tap()
+        enter("let me")
+        let know = app.buttons["Let me know"]
+        XCTAssertTrue(know.waitForExistence(timeout:4))
+        captureScreen("TwoWords")
+        know.tap()
+        expectText(field,"Let me know ")
+        app.buttons["Clear"].tap()
+        enter("hello")
+        wave.tap()
+        expectText(field,"👋")
+    }
+
     func testSuggestionTransitions() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
@@ -176,10 +222,17 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"environment ")
     }
 
+    // Run on a fresh fixture. Undo below teaches a persistent rejection.
     func testSuggestedContraction() throws {
         let (app,enter,tap) = try typingFixture()
         let field = app.textFields["sample"]
         enter("im")
+        let contraction = app.buttons.matching(NSPredicate(format:"label IN %@",["I'm","I’m"])).firstMatch
+        captureScreen("Contraction")
+        guard contraction.waitForExistence(timeout:3) else {
+            return XCTFail("Expected I'm on a fresh keyboard without an earlier Undo")
+        }
+        XCTAssertTrue(contraction.isSelected)
         tap(198,634)
         let accepted = (field.value as? String)?.replacingOccurrences(of:"’",with:"'")
         XCTAssertEqual(accepted,"I'm ")
@@ -187,6 +240,14 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"im")
         enter(" ill were ")
         XCTAssertEqual((field.value as? String)?.lowercased(),"im ill were ")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        enter("im")
+        captureScreen("AfterUndo")
+        XCTAssertFalse(contraction.exists)
+        tap(220,852)
+        expectText(field,"im ",ignoreCase:true)
     }
 
     func testTwoKeyChoice() throws {

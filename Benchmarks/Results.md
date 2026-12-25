@@ -1,5 +1,21 @@
 # Ducking keyboard benchmarks
 
+## Build 121 · Optional phrase completions
+
+Run `bash benchmark.sh` to replay the [101 sentence openings](Words.swift). The host supplies earlier words, and the benchmark taps the final word at key centers. It checks the highlighted suggestion before Space and the resulting text after Space. The phrase count measures how often Ducking offers a continuation. The test has no labels for what the user intended to write next.
+
+| Local replay | Build 120 | Build 121 |
+|---|---:|---:|
+| Openings with a highlighted phrase | 0/101 | 18/101 |
+| Unexpected edits after Space on those inputs | 0/101 | 0/101 |
+| Automatic repairs | 19/30 | 19/30 |
+| Repairs available automatically or in one tap | 30/30 | 30/30 |
+| Preservation cases changed | 1/50 | 1/50 |
+| Shorthand left unchanged | 50/50 | 50/50 |
+| Entire swipe phrases correct on the first replay | 980/1,024 | 980/1,024 |
+
+Both runs changed `youre` in the preservation set. These small fixtures do not measure a population-wide false correction rate. The [iOS interaction test](../Tests/Host/KeyboardUITests.swift) also checks explicit acceptance, one-press Delete, continuing with Space and choosing the adjacent emoji.
+
 ## Build 106 · Applying highlighted corrections in context
 
 The [paired iOS simulator replay](Human/README.md#contextual-highlights-on-space) compares the editor with a52c7b0, using the same UIKit English spell checker and the same centered taps. The comparison tracked the specific items where Build 105 showed the intended spelling and preserved the typo. The denominator includes completions, possible names, ambiguous contractions and other suggestions that should sometimes remain optional.

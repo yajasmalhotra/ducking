@@ -982,6 +982,26 @@ struct Board: View {
             }
         }
     }
+    private func emojiButton(_ match:EmojiSuggestion) -> some View {
+        Button { typing.chooseEmoji(match) } label: {
+            Text(match.emoji).font(.system(size:25))
+                .frame(minWidth:46,maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
+    }
+
+    private func suggestionRow(_ words:[String],atEdge:Bool,emoji:EmojiSuggestion?) -> some View {
+        SuggestionColumns {
+            suggestionButtons(words,atEdge:atEdge)
+            if let emoji {
+                emojiButton(emoji).overlay(alignment:.leading) {
+                    Rectangle().fill(ink.opacity(dark ? 0.10 : 0.09))
+                        .frame(width:1,height:24).offset(x:-0.5).allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
     private var snippets: some View {
         HStack(spacing:6) {
             ForEach(typing.preferences.snippets,id:\.self) { snippet in
@@ -1074,6 +1094,10 @@ struct Board: View {
                 }
                 let actions = typing.inlineActions
                 let words = typing.displayedOptions
+                // Use the third column for an emoji when there are only
+                // two labels. Don't reserve an empty slot beside it.
+                let match = typing.emojiSuggestion
+                let third = words.count == 2 && actions.isEmpty ? match : nil
                 if !actions.isEmpty {
                     HStack(spacing:0) {
                         ForEach(Array(actions.enumerated()),id:\.offset) { i,item in
@@ -1090,21 +1114,18 @@ struct Board: View {
                 } else if words.isEmpty { Color.clear }
                 else {
                     ViewThatFits(in:.horizontal) {
-                        SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
+                        suggestionRow(words,atEdge:action == nil,emoji:third)
                         ScrollView(.horizontal,showsIndicators:false) {
-                            SuggestionColumns { suggestionButtons(words,atEdge:action == nil) }
+                            suggestionRow(words,atEdge:action == nil,emoji:third)
                         }
                         .scrollEdgeEffectHidden()
                         .defaultScrollAnchor(.center)
                         .id(words)
                     }
                 }
-                if let match = typing.emojiSuggestion {
+                if let match, third == nil {
                     Divider().frame(height:24)
-                    Button { typing.chooseEmoji(match) } label: {
-                        Text(match.emoji).font(.system(size:25))
-                            .frame(width:46,height:44).contentShape(Rectangle())
-                    }.accessibilityLabel(match.suffix.isEmpty ? "Insert \(match.emoji)" : "Replace \(match.suffix) with \(match.emoji)")
+                    emojiButton(match).frame(width:46)
                 }
                 Button {
                     stopGestures()

@@ -1053,19 +1053,19 @@ final class Predictor {
 
     // Back off from two words of conversational context to one. A row's
     // contribution is capped so even a strong association can lose to shape.
-    private static let corpus = """
+    private static let conversationText = """
         i'll be there soon. i'll be there in five. i'm on my way. i'm running late
         i don't know. let me know. thanks for letting me know. hope you feel better
-        what time works for you. would you mind. do you have a minute. let's catch up
+        what time works for you? would you mind. do you have a minute? let's catch up
         as soon as possible. looking forward to it. have a great day. keep me posted
-        please let me know. give me a call. how's it going. take care of yourself
-        are you free today. how are you doing. how do you know. how was your day
-        hi how are you. hey how are you. hello how are you. hi what's up. hey what's up
-        can we talk. can we go. if we can. do we have time. are we there yet
-        i think we should go. when can we meet. let's meet for lunch. nice to meet you
-        can you help me. could you send it. would you like to. i can do it
-        do you want to come over. how about we go. what's up with you
-        what do you think. let me see. let me check. let us know
+        please let me know. give me a call. how's it going? take care of yourself
+        are you free today? how are you doing? how do you know? how was your day?
+        hi, how are you? hey, how are you? hello, how are you? hi, what's up? hey, what's up?
+        can we talk? can we go. if we can. do we have time? are we there yet?
+        i think we should go. when can we meet? let's meet for lunch. nice to meet you
+        can you help me? could you send it. would you like to. i can do it
+        do you want to come over? how about we go? what's up with you
+        what do you think? let me see. let me check. let us know
         can you get the door. send the details. get the link. check the calendar
         in the morning. at the station. on the train. to the store. for the first time
         i need to go. i have to go. i'll be right there. i'll see you then
@@ -1115,26 +1115,77 @@ final class Predictor {
         book a table. book a flight. catch a train. take the train. make a call
         the big game. a big deal. the last time. this song. favorite song
         there you go. oh my god. that's so good. feel good. get food
-        remember when we met. last time we met. did we meet. we met last year
-        are you sure. see you later. check the comments. take your time
+        remember when we met. last time we met. did we meet? we met last year
+        are you sure? see you later. check the comments. take your time
         rage bait. aura farming. brain rot. doom scrolling. group chat. low key
         assign a task. finish the task. delegate a task. split the work. take a break
         pick a date. set a deadline. book a meeting. plan a trip. fix the issue
         send the invite. share a link. send an email. attach a file. deploy an app
-        pick a time. give it a try. have a look. how about lunch. what about you
-        are you here. come over here. still here. just got here. it's here
+        pick a time. give it a try. have a look. how about lunch? what about you?
+        are you here? come over here. still here. just got here. it's here
         what happened to you. it happened here. this happened before. almost there
-        have you eaten yet. have you seen it. have you tried. what did you eat
-        have you heard. what have you done. how have you been. has been a while
+        have you eaten yet? have you seen it? have you tried. what did you eat
+        have you heard. what have you done. how have you been? has been a while
         he has a point. she has been. it has to be. had a good time. as far as
         as long as. as well as. same as before. as much as. as a result
         on its way. in its own. at its best. it's been a while. it's time to go
         one of them. some of the. end of the day. top of the list. in front of
         instead of. because of. kind of. sort of. side of. couple of days
         we were just talking. they were here. you were right. there were a few
-        here we go. is it working. what is it. all of us. both of us
+        here we go. is it working? what is it. all of us. both of us
         with the team. with me. with you. with a friend. with my family
         """
+    // Punctuation belongs to explicit text completions only. Preserve the
+    // original words and sentence boundaries for swipe and tap scoring.
+    private static let corpus = conversationText.replacingOccurrences(of:",",with:"")
+        .replacingOccurrences(of:"? ",with:". ").replacingOccurrences(of:"?",with:"")
+
+    // Index short utterances once. Only offer a complete phrase at the
+    // start of a sentence, never extrapolate from the final word alone.
+    private static let phraseTails:[String:[String]] = {
+        var result = [String:[String]]()
+        let sentences = conversationText.replacingOccurrences(of:"? ",with:"?\n")
+        for line in sentences.split(whereSeparator:{ $0 == "." || $0.isNewline }) {
+            let words = line.split(separator:" ")
+            guard (2...5).contains(words.count) else { continue }
+            for n in 1..<words.count where words.count-n <= 3 {
+                let start = words.prefix(n).joined(separator:" ")
+                let key = start.last == "," ? String(start.dropLast()) : start
+                let rest = words.dropFirst(n).map { $0 == "i" ? "I" : String($0) }.joined(separator:" ")
+                let tail = (start.last == "," ? ", " : " ") + rest
+                guard key.utf8.count >= 4, key.utf8.count + tail.utf8.count <= 20 else { continue }
+                result[key,default:[]].append(tail)
+            }
+        }
+        for phrase in conversationalEndings.keys.sorted() {
+            let pair = phrase.split(separator:" ")
+            guard pair.count == 2, pair[0].count >= 4, pair[1].count >= 3 else { continue }
+            result[String(pair[0]),default:[]].append(" "+pair[1])
+        }
+        return result
+    }()
+
+    func phraseTail(after start:String,word:String) -> String? {
+        guard let tails = Self.phraseTails[start], commonForm(word),
+              !Self.shorthand.contains(word), personal[word] == nil else { return nil }
+        // Single words are ambiguous. Require an attested bigram as
+        // well, unless the opening uniquely identifies a question.
+        let single = start == word
+        var result:String?, best = -Double.infinity
+        for tail in tails {
+            let parts = tail.lowercased().split(whereSeparator:{ !$0.isLetter && $0 != "'" })
+            guard let first = parts.first, !parts.contains(where:{ personal[String($0)] != nil }) else { continue }
+            let pair = pairs[word]?[String(first)] ?? 0
+            if single {
+                if tails.count > 1 && parts.count > 1 { continue }
+                if pair < 4 && !(tails.count == 1 && tail.hasSuffix("?")) { continue }
+            }
+            let score = pair - 0.08*Double(tail.utf8.count)
+            if score > best { best = score; result = tail }
+        }
+        return result
+    }
+
     // Count actual openings separately. A continuation seen after a
     // modal ("can we meet") needn't be the default after a bare "we".
     private static let openings: [String:[String:Int]] = {

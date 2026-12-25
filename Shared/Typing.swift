@@ -249,7 +249,25 @@ final class Typing: ObservableObject {
         guard !committed, !replacing.isEmpty, predictions, !options.isEmpty else { return nil }
         return replacing
     }
-    var displayedOptions: [String] {
+    // A whole-phrase offer is an explicit append, never a candidate for
+    // correction, repair memory, or adaptive tap targets.
+    private var phraseCompletion:InlineAction?
+    private var visibleCompletion:InlineAction? {
+        guard let phraseCompletion, phrase == nil, literal == typed, options.first == typed,
+              systemOffer == nil, systemCompletion == nil else { return nil }
+        return phraseCompletion
+    }
+    var displayedOptions:[String] {
+        guard let completion = visibleCompletion else { return spellingOptions }
+        var result = [typed,completion.label]
+        if let alternative = options.dropFirst().first(where:{ $0.hasPrefix(typed) && $0 != typed }),
+           typed.count + completion.label.count + alternative.count <= 24 {
+            result.append(alternative)
+        }
+        return result
+    }
+    var highlightedOption:String? { visibleCompletion?.label ?? highlightedSpelling }
+    private var spellingOptions: [String] {
         if let offer = systemOffer { return [offer.trigger,offer.output] }
         if let match = systemCompletion {
             if let best = primaryAlongside(match) { return [match.trigger,best,match.output] }
@@ -269,7 +287,7 @@ final class Typing: ObservableObject {
               best.lowercased() != match.output.lowercased() else { return nil }
         return best
     }
-    var highlightedOption: String? {
+    private var highlightedSpelling: String? {
         if let offer = systemOffer { return offer.output }
         if let match = systemCompletion { return primaryAlongside(match) ?? match.output }
         guard let first = options.first else { return nil }
@@ -524,6 +542,7 @@ final class Typing: ObservableObject {
         replacing = ""
     }
     private func resetWord() {
+        phraseCompletion = nil
         duplicateChoice = nil
         tappedRun = ""
         automaticInitial = false
@@ -599,6 +618,7 @@ final class Typing: ObservableObject {
         reviewRows.removeAll()
         if external { endDelete(); resetWord(); lastSpace = -.infinity }
         phrase = nil
+        phraseCompletion = nil
         snapshot = current
         committed = false
         justSwiped = false
@@ -708,6 +728,11 @@ final class Typing: ObservableObject {
         if partial.isEmpty, !capsLock, let completion = model?.continuation(after:text) {
             options = [completion]+Array(options.prefix(2))
         }
+        if !partial.isEmpty, partial == typed, options.first == typed,
+           typed == tappedRun, typed == literalKeys, !skipCorrection, !capsLock, field == .normal,
+           !protectsSpelling(typed), !draft.contains(typed), let model {
+            phraseCompletion = completePhrase(in:text,model:model)
+        }
         guard let ending, useHabits, !capsLock, let model,
               typed == partial, literalKeys == typed, !tappedPrefix.isEmpty,
               text.hasSuffix(tappedPrefix.joined(separator:" ")+" "+typed),
@@ -725,6 +750,18 @@ final class Typing: ObservableObject {
         }
         options = Array((preferred+alternatives).prefix(3))
     }
+    private func completePhrase(in text:String,model:Predictor) -> InlineAction? {
+        // Only match a complete opening, bounded by a sentence break. Don't
+        // advertise an append in the middle of an existing sentence.
+        let tail = text.suffix(22).reversed().prefix { !".!?\n".contains($0) }
+        guard tail.count <= 21 else { return nil }
+        let start = String(tail.reversed().drop(while:{ $0.isWhitespace }))
+        guard start.utf8.count >= 4, start.hasSuffix(typed),
+              let suffix = model.phraseTail(after:start.lowercased(),word:typed.lowercased()),
+              afterCursor().isEmpty else { return nil }
+        return InlineAction(label:start+suffix,suffix:suffix+" ")
+    }
+
     // Multiword edits must be confined to the contiguous input we just
     // produced. A selection change, deletion or external edit clears the span.
     private func suggestPhrase(_ history:[String], separator:String, split:String? = nil) {
@@ -774,7 +811,7 @@ final class Typing: ObservableObject {
     }
     private func preferredRepair() -> String? {
         guard memory.hasRepairs, canLearnRepair,
-              let pick = memory.preferredRepair(typed,among:Array(displayedOptions.dropFirst())),
+              let pick = memory.preferredRepair(typed,among:Array(spellingOptions.dropFirst())),
               eligibleRepair(pick), !memory.contains(typed,pick) else { return nil }
         return pick
     }
@@ -794,13 +831,13 @@ final class Typing: ObservableObject {
             word == typed && typed == literalKeys && typed == tappedRun &&
             taps.count == word.utf8.count && (opening || word == word.lowercased())
         return model.correction(word,after:opening ? "" : previous,taps:taps,profile:profile,
-                                memory:useHabits ? memory:nil, tapPreview:tapped ? highlightedOption : nil)
+                                memory:useHabits ? memory:nil, tapPreview:tapped ? highlightedSpelling : nil)
     }
     // Require iOS to reject the typed spelling and accept the visible
     // alternative. Avoid asking UIKit to rank guesses on the typing path.
     private func dictionaryRepair(_ model:Predictor, previous:String) -> String? {
         if let choice = duplicateChoice, choice.automatic,
-           highlightedOption == choice.word, literal == typed, field == .normal,
+           highlightedSpelling == choice.word, literal == typed, field == .normal,
            !capsLock, !skipCorrection, systemOffer == nil, systemCompletion == nil,
            !protectsSpelling(typed), !protectsSpelling(literalKeys), !protectsSpelling(choice.word),
            !memory.contains(typed,choice.word), systemRecognizes(choice.word.lowercased()),
@@ -816,11 +853,11 @@ final class Typing: ObservableObject {
         let raw = typed.lowercased(), option = visible.lowercased()
         guard !model.preservesNeighbor(raw,against:option,after:previous),
               model.spellingCandidate(raw,preview:option) ||
-              (highlightedOption == visible && model.keySlipCandidate(
+              (highlightedSpelling == visible && model.keySlipCandidate(
                   raw,preview:option,taps:taps,profile:profile,acceptsTitle:{
                       typed == raw && systemRecognizes(raw.capitalized)
                   })) ||
-              (highlightedOption == visible && model.highlightedSlip(raw,preview:option,previous:previous)
+              (highlightedSpelling == visible && model.highlightedSlip(raw,preview:option,previous:previous)
                   && !systemRecognizes(raw.capitalized)),
               !protectsSpelling(typed), !protectsSpelling(visible),
               personal[Self.normalized(typed)] == nil, personal[Self.normalized(visible)] == nil,
@@ -1631,6 +1668,15 @@ final class Typing: ObservableObject {
     }
     func choose(_ word: String) {
         lastSpace = -.infinity
+        if let completion = visibleCompletion, word == completion.label {
+            guard predictions, field == .normal, let current = context(), current == snapshot,
+                  canReplace(), afterCursor().isEmpty else { return }
+            resetWord()
+            insert(completion.suffix)
+            refresh()
+            undo = ("",completion.suffix,"",word)
+            return
+        }
         if let phrase, phrase.label == word {
             let suffix = phrase.original+phrase.separator
             guard predictions, !field.literal, let text = context(), text == snapshot, text.hasSuffix(suffix), canReplace() else {
@@ -1707,7 +1753,7 @@ final class Typing: ObservableObject {
                 let previous = tokens(text).0
                 let proposed = proposal(typed,previous:previous)
                 if let proposed {
-                    if !confirm || (highlightedOption?.lowercased() == proposed.lowercased() && !systemRecognizes(typed)) {
+                    if !confirm || (highlightedSpelling?.lowercased() == proposed.lowercased() && !systemRecognizes(typed)) {
                         declined = proposed
                     }
                 } else {
@@ -1742,7 +1788,7 @@ final class Typing: ObservableObject {
         // A correction selected from the bar can displace a valid rare
         // word. Keep Delete reversible independently of learning. Prefix
         // completions and arbitrary next-word picks remain ordinary text.
-        let spellingPick = picked && tappedSpelling && displayedOptions.dropFirst().contains(word) &&
+        let spellingPick = picked && tappedSpelling && spellingOptions.dropFirst().contains(word) &&
             eligibleRepair(word)
         let duplicatePick = picked && duplicateChoice?.word == word
         let vote = tracked && spellingPick && !memory.contains(typed,word) && !systemRecognizes(typed)

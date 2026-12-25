@@ -47,3 +47,18 @@ rn fr frfr imo imho lowkey afk brb omw nvm
 ty tysm yw ofc pls thx lol lmao omg bff
 tryna finna yall imma deadass bet nah fasho bruh ion
 """.split(whereSeparator:{ $0.isWhitespace }).map(String.init)
+
+// Fixed clean prefixes. A changed suggestion is coverage, not proof of intent.
+let sentenceStarts = [
+    "hello", "hell", "world", "happy", "thank", "thanks", "good", "great", "sorry", "please", "phone",
+    "friend", "tomorrow", "time", "morning", "coffee", "message", "keyboard", "quick", "good morning",
+    "how are", "see you", "what time", "thank you", "let me", "let me know", "i love", "sounds good",
+    "no problem", "apple", "home", "birthday", "looking forward", "have a nice", "will", "need", "talk",
+    "meeting", "down", "fine", "really", "welcome", "work", "still", "think", "would", "should", "love",
+    "want", "come", "right", "just", "your", "today", "send", "check", "like", "i guess", "i have",
+    "number", "music", "there", "where", "help", "working", "wait", "next", "video", "auto", "miss",
+    "happy birthday", "call", "text", "something", "amazing", "remember", "awesome", "perfect",
+    "call me", "for the", "already", "have", "going", "also", "never", "night", "they", "about", "best",
+    "make", "when", "after", "done", "finished", "lol", "idk", "ig", "cool", "happy new", "will be",
+    "hello world",
+]

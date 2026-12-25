@@ -400,6 +400,64 @@ func typeLine(_ raw: String, prefix: String = "") -> String {
     for c in raw { typing.tap(String(c)) }
     return text
 }
+// Whole-phrase choices append only the missing suffix. Space and a
+// subsequent letter must follow the same path as ordinary literal typing.
+do {
+    let editor = Typing(url:URL(fileURLWithPath:"Engine/model.tsv"),defaults:nil)
+    var host = "", right = "", erased = 0
+    editor.context = { host }
+    editor.afterCursor = { right }
+    editor.erase = { erased += 1; if !host.isEmpty { host.removeLast() } }
+    editor.insert = { host += $0 }
+    editor.refresh()
+    let deadline = Date().addingTimeInterval(6)
+    while editor.options.isEmpty && Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
+    func type(_ raw:String,before:String = "") {
+        editor.endSession()
+        host = before
+        editor.refresh()
+        for c in raw { editor.tap(String(c),at:Layout.centers[c]) }
+    }
+    for (opening,completion) in [("hello","Hello, how are you?"),("happy","Happy birthday"),
+                                 ("let me","Let me know"),("thank you","Thank you so much"),
+                                 ("have a nice","Have a nice day")] {
+        type(opening)
+        let original = host
+        expect(editor.displayedOptions.dropFirst().first == completion && editor.highlightedOption == completion,
+               "offer the exact phrase for "+opening)
+        let count = erased
+        editor.choose(completion)
+        expect(host == completion+" " && erased == count,"append without rewriting "+opening)
+        editor.backspace()
+        expect(host == original,"remove only the new suffix for "+opening)
+        type(opening)
+        editor.tap(" ")
+        expect(host == original+" ","Space leaves phrase optional for "+opening)
+    }
+    type("hello")
+    expect(editor.emojiSuggestion != nil && !editor.displayedOptions.contains("Hullo"),"preserve emoji beside greeting")
+    editor.tap("s")
+    expect(host == "Hellos" && !editor.displayedOptions.contains("Hello, how are you?"),"keep typing past a phrase")
+    type("hello",before:"Say ")
+    expect(!editor.displayedOptions.contains("hello, how are you?"),"respect earlier words")
+    type("hello",before:"Great! ")
+    expect(editor.highlightedOption == "Hello, how are you?","start a new sentence after punctuation")
+    right = "later"
+    editor.choose("Hello, how are you?")
+    expect(host == "Great! Hello","never insert beside an existing suffix")
+    type("happy")
+    expect(!editor.displayedOptions.contains("Happy birthday"),"no phrase inside text")
+    right = ""
+    type("hello")
+    host = "Other text"
+    editor.choose("Hello, how are you?")
+    expect(host == "Other text","ignore stale phrase after host edit")
+    type("there")
+    expect(!editor.displayedOptions.contains(where:{ $0.contains(" ") }),"no ambiguous single-word extrapolation")
+    editor.configureField(.credential,capitalization:.none,autoFill:.code,predictions:true)
+    type("hello")
+    expect(editor.displayedOptions.isEmpty && host == "hello","no phrases in protected fields")
+}
 do {
     func configure(_ field:Field, _ mode:Capitalization, code:Bool = false) {
         typing.configureField(field,capitalization:mode,autoFill:code ? .code : .none,predictions:true)

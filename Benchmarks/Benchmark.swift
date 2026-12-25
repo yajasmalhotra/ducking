@@ -112,9 +112,38 @@ import Foundation
         print("Three-letter swipes clean",clean,"noisy",noisy,"of",words.count,"noisy misses",misses)
     }
 
+    // Type only the last word. The preceding text comes from the host.
+    // Snapshot the prediction before pressing Space, then check the edit.
+    static func openings(_ model:Predictor) {
+        let editor = Typing(defaults:nil,loadModel:{ Predictor(base:model) })
+        var text = ""
+        editor.context = { text }
+        editor.insert = { text += $0 }
+        editor.erase = { if !text.isEmpty { text.removeLast() } }
+        editor.refresh()
+        let deadline = Date().addingTimeInterval(8)
+        while editor.options.isEmpty && Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
+        precondition(!editor.options.isEmpty)
+        var offers = 0, edits = [String]()
+        for start in sentenceStarts {
+            let word = start.split(separator:" ").last!
+            editor.endSession()
+            text = String(start.dropLast(word.count))
+            editor.refresh()
+            for c in word { editor.tap(String(c),at:Layout.centers[c]) }
+            if let pick = editor.highlightedOption, pick.contains(" "), pick.hasPrefix(text),
+               editor.displayedOptions.dropFirst().first == pick { offers += 1 }
+            let original = text
+            editor.tap(" ")
+            if original.lowercased() != start || text != original+" " { edits.append(start) }
+        }
+        print("Sentence starts",sentenceStarts.count,"highlighted phrases",offers,"unexpected edits",edits.count,edits)
+    }
+
     static func main() throws {
         let url = URL(fileURLWithPath:"Engine/model.tsv")
         let p = Predictor(try String(contentsOf:url,encoding:.utf8),directory:url.deletingLastPathComponent())
+        openings(p)
         ThumbReplay.challenge(p)
         ThumbReplay.run(p)
         ThumbReplay.run(p,personalized:true)
