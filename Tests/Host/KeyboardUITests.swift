@@ -1068,6 +1068,70 @@ final class KeyboardUITests: XCTestCase {
         expectText(field,"007341")
     }
 
+    // Opt in to live queries only on a disposable 440 × 956 Full Access fixture.
+    @MainActor func testLookupResults() throws {
+        guard ProcessInfo.processInfo.environment["DUCKING_LOOKUP_FIXTURE"] == "1" else {
+            throw XCTSkip("Requires the online lookup fixture")
+        }
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        func press(_ label:String) throws {
+            let button = app.buttons[label].firstMatch
+            guard button.waitForExistence(timeout:5) else {
+                captureScreen("MissingCommand")
+                throw NSError(domain:"Missing "+label,code:1)
+            }
+            button.tap()
+        }
+        func search() throws {
+            try press("Keyboard tools")
+            try press("Search tools")
+            try press("Search commands")
+        }
+        func result(_ name:String,_ source:String,_ screenshot:String) throws -> XCUIElement {
+            try press(name)
+            let first = app.buttons["ducking.result."+source].firstMatch
+            guard first.waitForExistence(timeout:18) else {
+                captureScreen("Missing"+screenshot)
+                throw NSError(domain:"No "+source+" results",code:1)
+            }
+            XCTAssertFalse(first.label.contains("https://"))
+            XCTAssertGreaterThanOrEqual(first.frame.height,44)
+            XCTAssertEqual(field.value as? String,"Write here")
+            captureScreen(screenshot)
+            return first
+        }
+        try search()
+        enter("paris")
+        tap(388,850)
+        let temperature = try result("Weather · Open-Meteo","Open-Meteo","Temperature")
+        XCTAssertTrue(temperature.label.contains("°C"))
+        try press("Back")
+        let article = try result("Articles · Wikipedia","Wikipedia","Articles")
+        XCTAssertTrue(article.label.localizedCaseInsensitiveContains("Paris"))
+        try press("Back")
+        let place = try result("Places · Apple Maps","Apple Maps","Place")
+        XCTAssertTrue(place.label.localizedCaseInsensitiveContains("Paris"))
+        place.tap()
+        let link = NSPredicate(format:"value CONTAINS %@ AND value CONTAINS %@", "https://maps.apple.com/?ll=", "&q=")
+        XCTAssertEqual(XCTWaiter.wait(for:[expectation(for:link,evaluatedWith:field)],timeout:4),.completed)
+        app.buttons["Clear"].tap()
+        try search()
+        tap(30,852)
+        tap(68,684)
+        tap(198,684)
+        enter(" usd to eur")
+        tap(388,850)
+        let rate = try result("Exchange · Frankfurter","Frankfurter","Rate")
+        let preview = rate.label
+        let amount = try XCTUnwrap(preview.firstMatch(of:#/[0-9]+\.[0-9]{2} EUR/#))
+        let date = try XCTUnwrap(preview.firstMatch(of:#/[0-9]{4}-[0-9]{2}-[0-9]{2}/#))
+        XCTAssertTrue(preview.contains("25 USD"))
+        rate.tap()
+        expectText(field,"25 USD ≈ \(amount.output) · \(date.output)")
+        captureScreen("InsertedRate")
+    }
+
     @MainActor func testSmartPasteReference() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--paste-samples"]

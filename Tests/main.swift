@@ -4486,6 +4486,20 @@ expect(ToolLink.make("https://example.org/?q={query}",query:"a&b #") == "https:/
 expect(ToolLink.make("https://{query}/",query:"example.org") == nil &&
        ToolLink.make("https://joe:abc@example.org/",query:"") == nil &&
        ToolLink.make("javascript:{query}",query:"test") == nil,"quicklinks require fixed HTTPS hosts")
+do {
+    let us = Locale(identifier:"en_US")
+    expect(CurrencyQuery("25 usd eur")?.converted(at:Decimal(string:"0.93545")!,locale:us) == "23.39 EUR","ordinary exchange estimates use currency precision")
+    expect(CurrencyQuery("1 USD JPY")?.converted(at:150.4,locale:us) == "150 JPY","yen amounts use whole units")
+    expect(CurrencyQuery("1 USD KWD")?.converted(at:0.3083,locale:us) == "0.308 KWD","dinar amounts retain three places")
+    expect(CurrencyQuery("1 JPY USD")?.converted(at:0.000123,locale:us) == "0.000123 USD","tiny conversions remain nonzero")
+}
+for text in ["25 USD EUR","25usd to eur","25.0000 usd  eUr"] {
+    let pair = CurrencyQuery(text)
+    expect(pair?.amount == 25 && pair?.base == "USD" && pair?.quote == "EUR","recognize only explicit currency pairs")
+}
+for text in ["USD EUR","25 usd usd","25 to usd to eur","1.23456 GBP EUR","25 USD to EUR please","12 USD &q=ABC","25 CAD 123","Paris"] {
+    expect(CurrencyQuery(text) == nil,"keep unrelated input out of rate requests")
+}
 func visibleShortcut(_ choice:SuggestionBar.Shortcut, paste:Bool = false, snippets:Bool = false,
                      undo:Bool = false) -> SuggestionBar.Action? {
     choice.visible(pasteEnabled:paste,hasSnippets:snippets,canUndo:undo)

@@ -2176,6 +2176,12 @@ private struct KeyboardMaterial: ViewModifier {
 #if os(iOS)
 import MapKit
 
+private struct ToolResult {
+    let title:String
+    let detail:String
+    let insertion:String
+}
+
 private struct CommandPalette:View {
     let settings:Preferences
     let fullAccess:Bool
@@ -2188,9 +2194,24 @@ private struct CommandPalette:View {
     let canReview,canGIF:Bool
     @State private var query = ""
     @State private var searching = false
-    @State private var results:[String]?
-    @State private var lookup:String?
-    @State private var message:String?
+    private enum Page {
+        case commands
+        case loading(ToolLookup)
+        case results(ToolLookup,[ToolResult])
+        case empty(ToolLookup,String)
+
+        var service:ToolLookup? {
+            switch self {
+            case .commands: nil
+            case .loading(let service), .results(let service,_), .empty(let service,_): service
+            }
+        }
+        var request:ToolLookup? {
+            if case .loading(let service) = self { return service }
+            return nil
+        }
+    }
+    @State private var page = Page.commands
     private func matches(_ name:String) -> Bool {
         query.isEmpty || name.localizedCaseInsensitiveContains(query)
     }
@@ -2204,12 +2225,53 @@ private struct CommandPalette:View {
         }
     }
     private func back() {
-        if results != nil || lookup != nil || message != nil {
-            results = nil
-            lookup = nil
-            message = nil
-        } else { close() }
+        if case .commands = page { close() } else { page = .commands }
     }
+    private func resultRow(_ item:ToolResult, service:ToolLookup) -> some View {
+        Button { insert(item.insertion) } label: {
+            HStack(spacing:12) {
+                Image(systemName:service.icon).font(.title3).foregroundStyle(.tint)
+                    .frame(width:26).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(verbatim:item.title).font(.body.weight(.medium)).lineLimit(2)
+                    if !item.detail.isEmpty {
+                        Text(verbatim:item.detail).font(.footnote)
+                            .foregroundStyle(.primary.opacity(0.72)).lineLimit(2)
+                    }
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength:0)
+                Image(systemName:service.isLink ? "link" : "text.insert")
+                    .font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+            }.padding(.vertical,6).frame(minHeight:48).contentShape(Rectangle())
+        }
+        .accessibilityHint(service.isLink ? "Insert the title and link" : "Insert this result")
+        .accessibilityIdentifier("ducking.result."+service.rawValue)
+        .privacySensitive()
+    }
+
+    @ViewBuilder private var content:some View {
+        switch page {
+        case .commands: commands
+        case .loading(let service):
+            ProgressView("Searching "+service.rawValue).padding(.vertical,26)
+        case .empty(let service,let reason):
+            VStack(spacing:8) {
+                Text(reason).multilineTextAlignment(.center).font(.subheadline)
+                if service != .paste {
+                    Button("Edit search") {
+                        page = .commands
+                        searching = true
+                    }.frame(minHeight:44)
+                }
+            }.padding(.vertical,12)
+        case .results(let service,let items):
+            ForEach(Array(items.enumerated()),id:\.offset) { index,item in
+                if index > 0 { Divider().padding(.leading,38) }
+                resultRow(item,service:service)
+            }
+        }
+    }
+
     var body:some View {
         if searching {
             PanelQuery(text:query,settings:settings,toolSearch:true,cancel:{ searching = false }) {
@@ -2220,8 +2282,14 @@ private struct CommandPalette:View {
             VStack(spacing:0) {
                 HStack {
                     HeaderIcon(symbol:"chevron.left",label:"Back") { back() }
-                    if results != nil || lookup != nil || message != nil {
-                        Text("Tap to insert").frame(maxWidth:.infinity)
+                    if let service = page.service {
+                        VStack(spacing:1) {
+                            Text(service.rawValue).font(.subheadline.weight(.semibold))
+                            if case .results = page {
+                                Text(service.isLink ? "Tap to insert title and link" : "Tap to insert")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.frame(maxWidth:.infinity)
                     } else {
                         Button { searching = true } label: {
                             Label(query.isEmpty ? "Search or enter a value" : query,systemImage:"magnifyingglass")
@@ -2232,31 +2300,19 @@ private struct CommandPalette:View {
                     HeaderIcon(symbol:"keyboard",label:"Back to keyboard",action:keyboard)
                 }
                 ScrollView {
-                    LazyVStack(spacing:2) {
-                        if lookup != nil { ProgressView().padding() }
-                        if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                        if let results {
-                            ForEach(Array(results.enumerated()),id:\.offset) { _,value in
-                                row(value,"text.insert") { insert(value) }.privacySensitive()
-                            }
-                        } else if lookup == nil && message == nil {
-                            commands
-                        }
-                    }.padding(.horizontal,12)
-                }.scrollEdgeEffectHidden()
+                    LazyVStack(spacing:2) { content }.padding(.horizontal,12)
+                }.scrollEdgeEffectHidden().id(page.service)
             }.padding(.horizontal,8).modifier(PanelEntrance())
-            .task(id:lookup) {
-                guard let name = lookup, fullAccess else { return }
+            .task(id:page.request) {
+                guard let service = page.request, fullAccess else { return }
                 do {
-                    let output = try await ToolLookup.fetch(name,query)
-                    guard !Task.isCancelled, lookup == name else { return }
-                    results = output
-                    message = output.isEmpty ? "No matches. Try a different search." : nil
+                    let output = try await service.fetch(query)
+                    guard !Task.isCancelled, page.request == service else { return }
+                    page = output.isEmpty ? .empty(service,service.emptyHint) : .results(service,output)
                 } catch {
-                    guard !Task.isCancelled else { return }
-                    message = "Couldn’t complete this lookup. Check the value and your connection."
+                    guard !Task.isCancelled, page.request == service else { return }
+                    page = .empty(service,"Couldn’t reach "+service.rawValue+". Check your connection and try again.")
                 }
-                lookup = nil
             }
         }
     }
@@ -2299,8 +2355,8 @@ private struct CommandPalette:View {
                     PasteButton(payloadType:String.self) { values in
                         guard let text = values.first else { return }
                         let fields = SmartPaste.fields(text)
-                        results = fields
-                        if fields.isEmpty { message = "No address, date or reference found." }
+                        page = fields.isEmpty ? .empty(.paste,"No address, date or reference found.") :
+                            .results(.paste,fields.map { ToolResult(title:$0,detail:"",insertion:$0) })
                     }.labelStyle(.iconOnly).accessibilityLabel("Smart Paste")
                     Text("Extract dates, addresses and references").font(.footnote)
                     Spacer()
@@ -2334,25 +2390,49 @@ private struct CommandPalette:View {
             Text("Enter a place, a web search or an amount like 25 USD EUR. Choose a service to look it up.")
                 .font(.footnote).foregroundStyle(.secondary)
         } else {
+            if fullAccess {
+                let services:[ToolLookup] = CurrencyQuery(query) == nil ? [.maps,.weather,.wiki] : [.exchange]
+                ForEach(services,id:\.self) { service in
+                    row(service.label,service.icon) { page = .loading(service) }
+                }
+            }
             if let url = ToolLink.make("https://www.google.com/search?q={query}",query:query) {
                 row("Insert web search link","link") { insert(url) }
             }
             if let url = ToolLink.make("https://maps.apple.com/?q={query}",query:query) {
                 row("Insert Maps link","map") { insert(url) }
             }
-            if fullAccess {
-                ForEach(ToolLookup.services,id:\.self) { name in
-                    row(name,"magnifyingglass") { lookup = name }
-                }
-            } else { Text("Online lookups need Full Access.").font(.footnote) }
+            if !fullAccess { Text("Online lookups need Full Access.").font(.footnote) }
         }
     }
 }
 #endif
 
 #if os(iOS)
-private enum ToolLookup {
-    static let services = ["Places · Apple Maps","Weather · Open-Meteo","Exchange · Frankfurter","Articles · Wikipedia"]
+private enum ToolLookup:String {
+    case maps = "Apple Maps", weather = "Open-Meteo", exchange = "Frankfurter", wiki = "Wikipedia", paste = "Smart Paste"
+    var label:String {
+        switch self {
+        case .maps: "Places · Apple Maps"
+        case .weather: "Weather · Open-Meteo"
+        case .exchange: "Exchange · Frankfurter"
+        case .wiki: "Articles · Wikipedia"
+        case .paste: rawValue
+        }
+    }
+    var icon:String {
+        switch self {
+        case .maps: "mappin.and.ellipse"
+        case .weather: "cloud.sun"
+        case .exchange: "arrow.left.arrow.right"
+        case .wiki: "book"
+        case .paste: "clipboard"
+        }
+    }
+    var isLink:Bool { self == .maps || self == .wiki }
+    var emptyHint:String {
+        self == .exchange ? "No rate for this pair. Try 25 USD EUR." : "No matches. Try a different search."
+    }
     private struct Rate:Decodable { let rate:Decimal; let date:String }
     private struct City:Decodable { let name:String; let latitude,longitude:Double; let country:String? }
     private struct Places:Decodable { let results:[City]? }
@@ -2380,36 +2460,42 @@ private enum ToolLookup {
         }
         return try JSONDecoder().decode(T.self,from:data)
     }
-    static func fetch(_ service:String,_ query:String) async throws -> [String] {
+    func fetch(_ query:String) async throws -> [ToolResult] {
         guard !query.isEmpty, let q = query.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else { return [] }
-        switch service {
-        case services[0]:
+        switch self {
+        case .maps:
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = query
             let response = try await MKLocalSearch(request:request).start()
             return response.mapItems.prefix(5).map { item in
                 let point = item.location.coordinate
-                return (item.name ?? query)+" https://maps.apple.com/?ll=\(point.latitude),\(point.longitude)&q="+((item.name ?? query).addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? q)
+                let name = item.name ?? query
+                let address = item.address?.fullAddress ?? ""
+                let link = "https://maps.apple.com/?ll=\(point.latitude),\(point.longitude)&q="+(name.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? q)
+                return ToolResult(title:name,detail:address == name ? "" : address,insertion:name+" "+link)
             }
-        case services[1]:
-            let cities:Places = try await get("https://geocoding-api.open-meteo.com/v1/search?name="+q+"&count=1")
+        case .weather:
+            let cities:Places = try await Self.get("https://geocoding-api.open-meteo.com/v1/search?name="+q+"&count=1")
             guard let city = cities.results?.first else { return [] }
             try Task.checkCancellation()
-            let weather:Weather = try await get("https://api.open-meteo.com/v1/forecast?latitude=\(city.latitude)&longitude=\(city.longitude)&current=temperature_2m")
-            return ["\(city.name), \(city.country ?? "") · \(weather.current.temperature_2m) °C (Open-Meteo)"]
-        case services[2]:
-            let parts = query.uppercased().split(separator:" ").filter { $0 != "TO" }
-            guard parts.count == 3, parts[0].wholeMatch(of:#/[0-9]{1,10}(\.[0-9]{1,4})?/#) != nil,
-                  let value = Decimal(string:String(parts[0]),locale:Locale(identifier:"en_US_POSIX")),
-                  parts.dropFirst().allSatisfy({ $0.count == 3 && $0.allSatisfy { $0.isASCII && $0.isLetter } }) else { return [] }
-            let rates:[Rate] = try await get("https://api.frankfurter.dev/v2/rates?base=\(parts[1])&quotes=\(parts[2])")
-            guard let rate = rates.first else { return [] }
-            let converted = (value * rate.rate).formatted(.currency(code:String(parts[2])))
-            return ["\(parts[0]) \(parts[1]) ≈ \(converted) \(parts[2]) · \(rate.date)"]
-        case services[3]:
-            let articles:Articles = try await get("https://en.wikipedia.org/w/api.php?action=query&format=json&list=search&srlimit=5&srprop=&srsearch="+q)
-            return articles.query.search.map { "\($0.title) https://en.wikipedia.org/?curid=\($0.pageid)" }
-        default: return []
+            let weather:Weather = try await Self.get("https://api.open-meteo.com/v1/forecast?latitude=\(city.latitude)&longitude=\(city.longitude)&current=temperature_2m")
+            let place = [city.name,city.country].compactMap { $0 }.joined(separator:", ")
+            let temperature = "\(weather.current.temperature_2m) °C"
+            return [ToolResult(title:temperature,detail:place,insertion:"\(place) · \(temperature) (Open-Meteo)")]
+        case .exchange:
+            guard let pair = CurrencyQuery(query) else { return [] }
+            let rates:[Rate] = try await Self.get("https://api.frankfurter.dev/v2/rates?base=\(pair.base)&quotes=\(pair.quote)")
+            guard let rate = rates.first, rate.rate > 0 else { return [] }
+            let converted = pair.converted(at:rate.rate)
+            let original = pair.amount.formatted(.number.precision(.fractionLength(0...4)))+" "+pair.base
+            return [ToolResult(title:converted,detail:"\(original) · \(rate.date)",
+                               insertion:"\(original) ≈ \(converted) · \(rate.date)")]
+        case .wiki:
+            let articles:Articles = try await Self.get("https://en.wikipedia.org/w/api.php?action=query&format=json&list=search&srlimit=5&srprop=&srsearch="+q)
+            return articles.query.search.map {
+                ToolResult(title:$0.title,detail:"en.wikipedia.org",insertion:"\($0.title) https://en.wikipedia.org/?curid=\($0.pageid)")
+            }
+        case .paste: return []
         }
     }
 }

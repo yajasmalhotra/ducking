@@ -85,6 +85,36 @@ struct AppleEntry: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+struct CurrencyQuery {
+    let amount:Decimal
+    let base,quote:String
+
+    func converted(at rate:Decimal,locale:Locale = .current) -> String {
+        var digits:Int32 = 2
+        if !CFNumberFormatterGetDecimalInfoForCurrencyCode(quote as CFString,&digits,nil) {
+            digits = 2
+        }
+        let value = amount * rate
+        let style = Decimal.FormatStyle(locale:locale).precision(.fractionLength(Int(digits)))
+        let rendered = value.formatted(style)
+        // Tiny conversions can be smaller than the destination's smallest unit.
+        if value != 0 && rendered == Decimal.zero.formatted(style) {
+            return value.formatted(style.precision(.significantDigits(2...3)))+" "+quote
+        }
+        return rendered+" "+quote
+    }
+
+    init?(_ query:String) {
+        guard query.utf8.count <= 64, query.utf8.allSatisfy({ $0 < 128 }),
+              let match = query.uppercased().wholeMatch(of:#/([0-9]{1,10}(?:\.[0-9]{1,4})?) *([A-Z]{3}) +(?:TO +)?([A-Z]{3})/#),
+              let amount = Decimal(string:String(match.1),locale:Locale(identifier:"en_US_POSIX")),
+              match.2 != match.3 else { return nil }
+        self.amount = amount
+        base = String(match.2)
+        quote = String(match.3)
+    }
+}
+
 enum ToolLink {
     static func make(_ template:String,query:String) -> String? {
         guard template.hasPrefix("https://"), template.count <= 256, query.count <= 150,
