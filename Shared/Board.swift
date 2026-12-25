@@ -530,7 +530,27 @@ struct Board: View {
     @State private var showingGIFs = false
     var searchHeader: AnyView? = nil
     @State private var choosingShortcut = false
-    @State private var toolsHint: String?
+    private enum ToolNotice {
+        case snippets, paste, selection, length
+
+        var content:(title:String, icon:String, heading:String, detail:String) {
+            switch self {
+            case .snippets:
+                return ("Snippets","text.badge.plus","No saved snippets",
+                        "In Ducking, open Personalize keyboard and tap Saved snippets.")
+            case .paste:
+                return ("Paste","clipboard","Paste without Full Access",
+                        "Touch and hold the text field, then tap Paste.")
+            case .selection:
+                return ("Change case","text.cursor","Selection changed",
+                        "Select the text again before changing its case.")
+            case .length:
+                return ("Change case","textformat","Select a shorter passage",
+                        "Try changing the case of one paragraph at a time.")
+            }
+        }
+    }
+    @State private var toolNotice:ToolNotice?
     @AppStorage("ducking.shortcut") private var shortcut: SuggestionBar.Shortcut = .automatic
     @State private var showSnippets = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1181,7 +1201,7 @@ struct Board: View {
                 Button {
                     stopGestures()
                     choosingShortcut = false
-                    toolsHint = nil
+                    toolNotice = nil
                     selectionActive = typing.hasSelection
                     toolsOpen = true
                 } label: {
@@ -1220,18 +1240,26 @@ struct Board: View {
         }
     }
 
-    private func tool(_ title:String,_ icon:String,action:@escaping () -> Void) -> some View {
+    private func tool(_ title:String,_ icon:String,selected:Bool = false,action:@escaping () -> Void) -> some View {
         Button(action:action) {
             VStack(spacing:5) {
                 Image(systemName:icon).font(.system(size:19))
                 Text(title).font(.system(size:14,weight:.medium)).lineLimit(1).minimumScaleFactor(0.8)
             }.frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
+            .overlay(alignment:.topTrailing) {
+                if selected {
+                    Image(systemName:"checkmark.circle.fill")
+                        .font(.system(size:17,weight:.medium))
+                        .foregroundStyle(Color.accentColor).padding(6)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .buttonStyle(.glass).buttonBorderShape(.roundedRectangle(radius:16))
     }
 
     private func pin(_ choice:SuggestionBar.Shortcut,_ title:String,_ icon:String) -> some View {
-        tool(title,shortcut == choice ? "checkmark.circle.fill" : icon) {
+        tool(title,icon,selected:shortcut == choice) {
             shortcut = choice
             choosingShortcut = false
             selectionFeedback()
@@ -1252,7 +1280,7 @@ struct Board: View {
                         ForEach(row,id:\.self) { style in
                             Button {
                                 if typing.changeCase(style,id:edit.id) { toolsOpen = false }
-                                else { toolsHint = "Selection changed" }
+                                else { toolNotice = .selection }
                             } label: {
                                 VStack(spacing:3) {
                                     Text(style.rawValue).font(.system(size:14,weight:.semibold))
@@ -1272,7 +1300,37 @@ struct Board: View {
         }.padding(.horizontal,12).padding(.bottom,10)
     }
 
-    private var toolsPanel: some View {
+    @ViewBuilder private var toolsPanel: some View {
+        if let notice = toolNotice {
+            let info = notice.content
+            VStack(spacing:0) {
+                HStack {
+                    HeaderIcon(symbol:"chevron.left",label:"Back to tools") {
+                        selectionActive = typing.hasSelection
+                        toolNotice = nil
+                    }
+                    Text(info.title).font(.headline).frame(maxWidth:.infinity)
+                    HeaderIcon(symbol:"keyboard",label:"Back to keyboard") { resetPanels() }
+                }
+                VStack(spacing:8) {
+                    Image(systemName:info.icon).font(.system(size:30))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(info.heading).font(.headline)
+                    Text(info.detail).font(.system(size:15)).foregroundStyle(.primary.opacity(0.75))
+                        .frame(maxWidth:310)
+                }
+                .multilineTextAlignment(.center)
+                .accessibilityElement(children:.combine)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .padding(.bottom,16)
+                .modifier(PanelEntrance())
+            }.padding(.horizontal,12)
+        } else {
+            toolsGrid
+        }
+    }
+
+    private var toolsGrid: some View {
         VStack(spacing:10) {
             HStack(spacing:6) {
                 HeaderIcon(symbol:choosingShortcut ? "chevron.left" : "keyboard",
@@ -1287,8 +1345,8 @@ struct Board: View {
                         .accessibilityLabel("Ask your agent")
                 }
                 #endif
-                Text(choosingShortcut ? "Pin a shortcut" : (toolsHint ?? "Keyboard tools"))
-                    .font(.system(size:toolsHint == nil ? 16 : 14,weight:.medium))
+                Text(choosingShortcut ? "Pin a shortcut" : "Keyboard tools")
+                    .font(.system(size:16,weight:.medium))
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
                     .frame(maxWidth:.infinity)
                 #if os(iOS)
@@ -1301,7 +1359,6 @@ struct Board: View {
                 #endif
                 HeaderIcon(symbol:choosingShortcut ? "xmark" : "pin",
                            label:choosingShortcut ? "Cancel" : "Choose shortcut") {
-                    toolsHint = nil
                     choosingShortcut.toggle()
                 }
             }
@@ -1323,8 +1380,9 @@ struct Board: View {
                     HStack(spacing:10) {
                         if selectionActive {
                             tool("Change case","textformat") {
-                                toolsHint = nil
-                                if !typing.previewCase() { toolsHint = "Select a shorter passage" }
+                                if !typing.previewCase() {
+                                    toolNotice = typing.hasSelection ? .length : .selection
+                                }
                             }
                         } else {
                             tool("Review","wand.and.stars") {
@@ -1334,7 +1392,7 @@ struct Board: View {
                         }
                         tool("Snippets","text.badge.plus") {
                             if typing.preferences.snippets.isEmpty {
-                                toolsHint = "Save snippets in Personalize keyboard."
+                                toolNotice = .snippets
                             } else {
                                 toolsOpen = false
                                 showSnippets = true
@@ -1346,7 +1404,7 @@ struct Board: View {
                                 .frame(maxWidth:.infinity,maxHeight:.infinity)
                         } else {
                             tool("Paste","clipboard") {
-                                toolsHint = "Use the app’s Paste menu or allow Full Access."
+                                toolNotice = .paste
                             }
                         }
                         #endif

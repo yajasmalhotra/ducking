@@ -85,11 +85,16 @@ struct Personalization: View {
                     Text("Hold Space and slide for a tick per character. Sounds and haptics also depend on your iPhone’s Keyboard Feedback settings.").foregroundStyle(Color.duckingDetail)
                 }
                 #endif
-                Section {
+                Section("Keyboard tools") {
                     NavigationLink {
-                        KeyboardColorSettings(colors:binding(\.colors))
+                        SnippetList(settings:settings,save:{ next in update { $0 = next } })
                     } label: {
-                        Label("Keyboard colors",systemImage:"paintpalette")
+                        Label("Saved snippets",systemImage:"text.badge.plus")
+                    }
+                    NavigationLink {
+                        AppleImportView(settings:settings,save:{ next in update { $0 = next } })
+                    } label: {
+                        Label("Import from Apple",systemImage:"square.and.arrow.down")
                     }
                     #if os(iOS)
                     NavigationLink {
@@ -103,15 +108,12 @@ struct Personalization: View {
                         Label("GIFs",systemImage:"photo.on.rectangle")
                     }
                     #endif
+                }
+                Section("Appearance") {
                     NavigationLink {
-                        SnippetList(settings:settings,save:{ next in update { $0 = next } })
+                        KeyboardColorSettings(colors:binding(\.colors))
                     } label: {
-                        Label("Saved snippets",systemImage:"text.badge.plus")
-                    }
-                    NavigationLink {
-                        AppleImportView(settings:settings,save:{ next in update { $0 = next } })
-                    } label: {
-                        Label("Import from Apple",systemImage:"square.and.arrow.down")
+                        Label("Keyboard colors",systemImage:"paintpalette")
                     }
                     NavigationLink {
                         Form {
@@ -151,6 +153,8 @@ struct Personalization: View {
                     } label: {
                         LabeledContent("Swipe trail",value:settings.trailColor.rawValue.capitalized)
                     }
+                }
+                Section {
                     NavigationLink("Tap areas") {
                         TapAreaSettings(areas:binding(\.tapAreas))
                     }
@@ -176,7 +180,7 @@ struct Personalization: View {
                 } header: {
                     Text("Gestures").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("Choose Low if taps turn into swipes. Delete removes a fresh swipe or reverses the latest autocorrection. Otherwise it erases one character. The delay sets when it starts repeating. Keep holding to erase one word at a time, then two. Reopen the keyboard to use changes.").foregroundStyle(Color.duckingDetail)
+                    Text("Choose Low if taps turn into swipes. Delete delay controls how long you hold before deletion repeats. Reopen the keyboard to apply changes.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Toggle("Limit swipes to common words",isOn:binding(\.preferCommon))
@@ -185,7 +189,7 @@ struct Personalization: View {
                 } header: {
                     Text("Swipe predictions").foregroundStyle(Color.duckingDetail)
                 } footer: {
-                    Text("The limit favors everyday words, slang and your dictionary. Repeated typing helps Ducking predict swipes and suggest familiar phrases after Space. Correct a swipe by picking a word or phrase, or by retyping. With both learning options on, tap a quoted name or type a longer name twice to swipe it again in this draft. Hold 123 to reset either history.").foregroundStyle(Color.duckingDetail)
+                    Text("Common words include slang and your dictionary. Teach Ducking by picking a suggestion or retyping a swipe. Hold 123 to reset learning.").foregroundStyle(Color.duckingDetail)
                 }
                 Section {
                     Button { calibrating = true } label: {
@@ -848,6 +852,16 @@ private struct SnippetList: View {
     @State private var draft = ""
     @State private var editing: String?
     @State private var failed = false
+    @FocusState private var composing:Bool
+    private var issue:String? {
+        let value = draft.trimmingCharacters(in:.whitespacesAndNewlines)
+        if value.utf8.count > 1024 { return "Shorten this snippet to 1,024 bytes." }
+        if value != editing && settings.snippets.contains(value) { return "This snippet is already saved." }
+        if editing == nil && settings.snippets.count >= Preferences.snippetLimit {
+            return "Remove a snippet before adding another."
+        }
+        return nil
+    }
     private var pending: Preferences? {
         var next = settings
         return next.saveSnippet(draft,replacing:editing) ? next : nil
@@ -855,6 +869,7 @@ private struct SnippetList: View {
     private func write(_ next:Preferences) {
         guard save(next) else { failed = true; return }
         settings = next
+        composing = false
         editing = nil
         draft = ""
     }
@@ -863,6 +878,7 @@ private struct SnippetList: View {
             Section {
                 TextField("Text to insert",text:$draft,axis:.vertical)
                     .lineLimit(2...6).autocorrectionDisabled()
+                    .focused($composing).accessibilityIdentifier("snippetDraft")
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
@@ -870,17 +886,23 @@ private struct SnippetList: View {
                     if let pending { write(pending) }
                 }.disabled(pending == nil)
                 if editing != nil {
-                    Button("Cancel edit") { editing = nil; draft = "" }
+                    Button("Cancel edit") { composing = false; editing = nil; draft = "" }
+                }
+            } header: {
+                HStack {
+                    Text(editing == nil ? "New snippet" : "Edit snippet")
+                    Spacer()
+                    Text("\(settings.snippets.count) of \(Preferences.snippetLimit) saved").monospacedDigit()
                 }
             } footer: {
-                Text("Save up to 16 short texts on this device. Reopen the keyboard and tap the snippets icon to insert one. Keep passwords and codes in your password manager.").foregroundStyle(Color.duckingDetail)
-                if draft.utf8.count > 1024 { Text("Shorten this snippet to 1,024 bytes.").foregroundStyle(.red) }
+                if let issue { Text(issue).foregroundStyle(.red) }
+                Text("Reopen the keyboard and choose Snippets in Keyboard tools. Keep passwords and codes in your password manager.").foregroundStyle(Color.duckingDetail)
             }
             if !settings.snippets.isEmpty {
                 Section("Saved snippets") {
                     ForEach(settings.snippets,id:\.self) { text in
                         HStack {
-                            Button { editing = text; draft = text } label: {
+                            Button { editing = text; draft = text; composing = true } label: {
                                 Text(verbatim:text).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading)
                             }.buttonStyle(.borderless)
                             Button(role:.destructive) {

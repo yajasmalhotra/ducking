@@ -662,17 +662,21 @@ private struct Welcome: View {
                         instruction("keyboard","Type “hello” to try your keyboard.")
                     }
                 } else {
-                    instruction("gear","In Settings, tap General → Keyboard → Keyboards.")
-                    instruction("keyboard","Tap Add New Keyboard, then Ducking.")
-                    instruction("globe","Come back here to practice. Hold the globe to switch keyboards.")
+                    instruction("1.circle.fill","In Settings, tap General → Keyboard → Keyboards.")
+                    instruction("2.circle.fill","Tap **Add New Keyboard**, then **Ducking**.")
+                    instruction("3.circle.fill","Return here and tap **Open Practice**. Hold the globe to switch to Ducking.")
                 }
-                DisclosureGroup(returned ? "Can’t find Ducking?" : "Settings opened somewhere else?") {
+                DisclosureGroup {
                     Text(returned
                          ? "Go to Settings → General → Keyboard → Keyboards → Add New Keyboard and choose Ducking."
                          : "On Ducking’s settings page, tap Keyboards and turn on Ducking. On any other page, go back to the main Settings screen and follow the steps above.")
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
+                } label: {
+                    Text(returned ? "Can’t find Ducking?" : "Already on Ducking’s settings page?")
+                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                        .contentShape(Rectangle())
                 }.font(.callout)
-                Label("Your touch profile stays on this iPhone. Full Access is optional.",systemImage:"lock.fill")
+                Label("Full Access is optional. Your touch profile stays on this iPhone.",systemImage:"lock.fill")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if returned {
                     Button { AutoFillRoute.shared.presented = true } label: {

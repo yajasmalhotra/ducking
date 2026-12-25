@@ -2228,25 +2228,19 @@ final class KeyboardUITests: XCTestCase {
             image.lifetime = .keepAlways
             add(image)
         }
-        // The keyboard runs in a separate process. The test host can
-        // report idle before the new glass panel has finished animating.
-        func header(_ x:Double) {
+        // Verify the extension has actually navigated, even if the host is idle.
+        func header(_ x:Double, showing button:String, capture name:String) {
             tap(x,631)
-            RunLoop.current.run(until:Date().addingTimeInterval(0.45))
+            XCTAssertTrue(app.buttons[button].firstMatch.waitForExistence(timeout:4),name)
+            capture(name)
         }
         tap(220,740) // G
-        header(418)
-        capture("Tools header")
-        header(390) // 16 pt left of the pin glyph
-        capture("Pin a shortcut")
-        header(50)  // Back
-        capture("Returned to tools")
-        header(406) // Pin
-        capture("Pin again")
-        header(390) // Cancel
-        capture("After cancel")
-        header(50)  // 16 pt right of the keyboard glyph
-        capture("Returned to keyboard")
+        header(418,showing:"Choose shortcut",capture:"Tools header")
+        header(390,showing:"Automatic",capture:"Pin a shortcut") // left edge of Pin
+        header(50,showing:"Choose shortcut",capture:"Returned to tools")
+        header(406,showing:"Automatic",capture:"Pin again")
+        header(390,showing:"Choose shortcut",capture:"After cancel")
+        header(50,showing:"Keyboard tools",capture:"Returned to keyboard")
         tap(373,684)
         XCTAssertEqual((field.value as? String)?.lowercased(),"go")
     }
@@ -2349,6 +2343,33 @@ final class KeyboardUITests: XCTestCase {
         try disconnect()
     }
     #endif
+
+    // Fresh keyboard profile with no snippets and Full Access off.
+    @MainActor func testToolGuidance() throws {
+        let (app,enter,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("go")
+        expectText(field,"go",ignoreCase:true)
+        let tools = app.buttons["Keyboard tools"].firstMatch
+        let initial = tools.frame
+        tools.tap()
+        func press(_ name:String) {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout:3),name)
+            button.tap()
+        }
+        press("Snippets")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "No saved snippets")).firstMatch.waitForExistence(timeout:3))
+        captureScreen("EmptySnippets")
+        press("Back to tools")
+        press("Paste")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "Paste without Full Access")).firstMatch.waitForExistence(timeout:3))
+        captureScreen("PasteHelp")
+        press("Back to keyboard")
+        XCTAssertTrue(tools.waitForExistence(timeout:3))
+        XCTAssertEqual(tools.frame,initial)
+        expectText(field,"go",ignoreCase:true)
+    }
 
     @MainActor func testChangeCase() throws {
         let (app,enter,_) = try typingFixture()
@@ -3429,6 +3450,57 @@ final class KeyboardUITests: XCTestCase {
         picker.buttons["Done"].tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout:5))
         XCTAssertTrue(names.wait(for:\.isHittable,toEqual:true,timeout:4))
+        #endif
+    }
+
+    @MainActor func testSetupHelp() throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        app.launch()
+        app.buttons["ducking.skipCalibration"].tap()
+        let help = app.buttons["Already on Ducking’s settings page?"].firstMatch
+        XCTAssertTrue(help.waitForExistence(timeout:5))
+        XCTAssertGreaterThanOrEqual(help.frame.height,44)
+        captureScreen("SetupSteps")
+        help.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@", "On Ducking’s settings page")).firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(app.buttons["ducking.openPractice"].isHittable)
+        XCTAssertTrue(app.buttons["ducking.settings"].isHittable)
+    }
+
+    @MainActor func testSnippetEditor() throws {
+        #if targetEnvironment(simulator)
+        let app = try launchPractice()
+        let dismiss = app.buttons["Dismiss keyboard"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout:6))
+        dismiss.tap()
+        app.buttons["Personalize keyboard"].tap()
+        let link = app.buttons["Saved snippets"]
+        try reveal(link,in:app)
+        captureScreen("SettingsGroups")
+        link.tap()
+        let draft = app.descendants(matching:.any)["snippetDraft"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout:5))
+        guard !app.buttons["Remove snippet"].firstMatch.exists else {
+            throw XCTSkip("Requires a fresh simulator with no saved snippets")
+        }
+        func typeSample() {
+            draft.tap()
+            XCTAssertTrue(app.buttons["Keyboard tools"].firstMatch.waitForExistence(timeout:4))
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:740.0/956)).tap()
+        }
+        typeSample()
+        app.buttons["Save snippet"].tap()
+        let remove = app.buttons["Remove snippet"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout:4))
+        typeSample()
+        XCTAssertTrue(app.staticTexts["This snippet is already saved."].waitForExistence(timeout:3))
+        XCTAssertFalse(app.buttons["Save snippet"].isEnabled)
+        captureScreen("DuplicateSnippet")
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout:4))
+        #else
+        throw XCTSkip("Requires a disposable simulator")
         #endif
     }
 
