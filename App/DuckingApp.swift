@@ -491,7 +491,7 @@ private struct PracticeLetters:View {
                 Label("Tap Undo to restore an edit.",systemImage:"arrow.uturn.backward")
             }
             Section("Keyboard tools") {
-                Text("Tap the four squares to the right of suggestions for Review, Paste, snippets and cursor controls. Use the pin to choose a shortcut.")
+                Text("Tap the four squares to the right of suggestions for Review, Paste, snippets and cursor controls. Pin Quick Fix to preview sentence edits in one tap. Type / and the first letters of a saved snippet to find it. Finish a calculation on its own line with = and tap the result.")
             }
             Section("Privacy") {
                 Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. The GIF picker sends searches and media requests to GIPHY. Ask sends submitted questions to your chosen AI provider. Tapping a writing action sends the selected text and its instructions. Ducking never automatically sends the surrounding message. Ducking never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")

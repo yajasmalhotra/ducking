@@ -896,7 +896,7 @@ private struct SnippetList: View {
                 }
             } footer: {
                 if let issue { Text(issue).foregroundStyle(.red) }
-                Text("Reopen the keyboard and choose Snippets in Keyboard tools. Keep passwords and codes in your password manager.").foregroundStyle(Color.duckingDetail)
+                Text("Reopen the keyboard. Type / and the first letters of a snippet, then tap a match. Find all snippets in Keyboard tools. Keep passwords and codes in your password manager.").foregroundStyle(Color.duckingDetail)
             }
             if !settings.snippets.isEmpty {
                 Section("Saved snippets") {

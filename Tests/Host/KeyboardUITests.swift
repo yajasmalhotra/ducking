@@ -2344,6 +2344,33 @@ final class KeyboardUITests: XCTestCase {
     }
     #endif
 
+    @MainActor func testQuickFixPin() throws {
+        let (app,enter,_) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("hello")
+        func press(_ name:String) throws {
+            let button = app.buttons[name].firstMatch
+            guard button.waitForExistence(timeout:5) else {
+                captureScreen("MissingQuickFix")
+                throw NSError(domain:"Missing "+name,code:1)
+            }
+            button.tap()
+        }
+        try press("Keyboard tools")
+        try press("Choose shortcut")
+        XCTAssertTrue(app.buttons["Automatic"].firstMatch.waitForExistence(timeout:4))
+        captureScreen("Shortcuts")
+        try press("Quick Fix")
+        try press("Back to keyboard")
+        try press("Quick Fix")
+        try press("Cancel review")
+        expectText(field,"hello",ignoreCase:true)
+        try press("Keyboard tools")
+        try press("Choose shortcut")
+        try press("Automatic")
+        try press("Back to keyboard")
+    }
+
     // Fresh keyboard profile with no snippets and Full Access off.
     @MainActor func testToolGuidance() throws {
         let (app,enter,_) = try typingFixture()

@@ -480,18 +480,19 @@ enum AddressEnding:CaseIterable {
 
 enum SuggestionBar {
     enum Shortcut: String, CaseIterable {
-        case automatic, paste, snippets, hidden
+        case automatic, paste, snippets, hidden, quickFix
 
-        func visible(pasteEnabled:Bool, hasSnippets:Bool, canUndo:Bool) -> Action? {
+        func visible(pasteEnabled:Bool, hasSnippets:Bool, canUndo:Bool, canReview:Bool = false) -> Action? {
             switch self {
             case .automatic: return canUndo ? .undo : nil
             case .paste: return pasteEnabled ? .paste : nil
             case .snippets: return hasSnippets ? .snippets : nil
+            case .quickFix: return canUndo ? .undo : (canReview ? .quickFix : nil)
             case .hidden: return nil
             }
         }
     }
-    enum Action { case paste, snippets, undo }
+    enum Action { case paste, snippets, undo, quickFix }
 
     // Reserve the entire strip inside the extension. The portrait
     // backdrop starts at the extension's top edge. The first keycap

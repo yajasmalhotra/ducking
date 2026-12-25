@@ -1159,7 +1159,8 @@ struct Board: View {
                 }.accessibilityLabel("Dismiss dictation")
             } else {
                 let action = shortcut.visible(pasteEnabled:allowPaste,
-                        hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo)
+                        hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo,
+                        canReview:shortcut == .quickFix && typing.canReview)
                 if let action {
                     shortcutButton(action)
                 }
@@ -1179,7 +1180,7 @@ struct Board: View {
                                     .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
                             }
                             .buttonStyle(SuggestionPress())
-                            .accessibilityHint("Insert "+item.suffix)
+                            .accessibilityHint(item.trigger.isEmpty ? "Insert "+item.suffix : "Expand snippet")
                         }
                     }
                 } else if words.isEmpty { Color.clear }
@@ -1233,6 +1234,10 @@ struct Board: View {
             Button { showSnippets = true } label: {
                 Image(systemName:"text.badge.plus").frame(width:44,height:44)
             }.accessibilityLabel("Saved snippets")
+        case .quickFix:
+            Button { typing.proofread() } label: {
+                Image(systemName:"text.badge.checkmark").frame(width:44,height:44)
+            }.accessibilityLabel("Quick Fix").accessibilityHint("Preview a sentence edit")
         case .undo:
             Button { typing.undoLast() } label: {
                 Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
@@ -1368,6 +1373,7 @@ struct Board: View {
                 if choosingShortcut {
                     HStack(spacing:10) {
                         pin(.automatic,"Automatic","sparkles")
+                        pin(.quickFix,"Quick Fix","text.badge.checkmark")
                         pin(.hidden,"None","eye.slash")
                     }
                     HStack(spacing:10) {

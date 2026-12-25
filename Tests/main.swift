@@ -274,12 +274,37 @@ do {
         editor.perform(answer)
         expect(before == "12.50 * 4 =50","insert only on confirmation")
     }
-    for malformed in ["x + 4=", "12/0=", "3*4+2=", "4/3=", "1.2.3+4="] {
+    expect(actions(.normal,"3*4+2=") == ["14"] && actions(.normal,"20-6÷2×3=") == ["11"],"operator precedence")
+    expect(actions(.normal,"Total\n2.50 + 0.2 * 3=") == ["3.1"],"decimal chain on last line")
+    for malformed in ["x + 4=", "12/0=", "3*4++2=", "4*5/0=", "1/3*3=", "42=", "4/3=", "1.2.3+4="] {
         expect(actions(.normal,malformed).isEmpty,"no partial calculation for "+malformed)
     }
     for field in [Field.credential,.number,.decimal,.numbersAndPunctuation] {
         expect(actions(field,"sam@").isEmpty && actions(field,"1+2=").isEmpty,"no sensitive field actions")
     }
+    var settings = Preferences()
+    settings.saveSnippet("Thanks for the update!")
+    settings.saveSnippet("Talk soon")
+    editor.apply(settings)
+    editor.erase = { if !before.isEmpty { before.removeLast() } }
+    expect(actions(.normal,"Hey /t").count == 2,"snippet prefix")
+    editor.tap("h")
+    expect(editor.inlineActions.map(\.label) == ["Thanks for the update!"],"filter slash shortcut while typing")
+    if let snippet = editor.inlineActions.first {
+        editor.perform(snippet)
+        expect(before == "Hey Thanks for the update!","replace just the slash shortcut")
+        expect(editor.undoLast() && before.lowercased() == "hey /th","restore shortcut")
+        before = "changed"
+        editor.perform(snippet)
+        expect(before == "changed","stale snippet cannot edit a different draft")
+    }
+    expect(actions(.normal,"https://t").isEmpty && actions(.normal,"path/t").isEmpty &&
+           actions(.credential,"/t").isEmpty,"no snippet suggestions on paths or protected fields")
+    after = "tail"
+    expect(actions(.normal,"/t").isEmpty,"no snippet expansion inside text")
+    after = ""
+    editor.predictions = false
+    expect(actions(.normal,"/t").isEmpty,"respect disabled predictions")
     editor.endSession()
     expect(editor.inlineActions.isEmpty,"forget actions across fields")
 }
@@ -4456,6 +4481,8 @@ func visibleShortcut(_ choice:SuggestionBar.Shortcut, paste:Bool = false, snippe
                      undo:Bool = false) -> SuggestionBar.Action? {
     choice.visible(pasteEnabled:paste,hasSnippets:snippets,canUndo:undo)
 }
+expect(SuggestionBar.Shortcut.quickFix.visible(pasteEnabled:false,hasSnippets:false,canUndo:false,canReview:true) == .quickFix &&
+       visibleShortcut(.quickFix,undo:true) == .undo && visibleShortcut(.quickFix) == nil,"quick fix only when applicable, with undo priority")
 expect(visibleShortcut(.automatic,paste:true,undo:true) == .undo, "undo after an edit")
 expect(visibleShortcut(.automatic,paste:true,snippets:true) == nil && visibleShortcut(.automatic) == nil,
        "only the tools button by default, even with Full Access")

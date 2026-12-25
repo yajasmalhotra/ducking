@@ -730,7 +730,8 @@ final class Typing: ObservableObject {
         refresh(protectedInput ? nil : context(),external:external)
     }
     private func refresh(_ current:String?, external:Bool = false) {
-        if field == .email || field == .url || current?.last == "=" || !inlineActions.isEmpty {
+        if field == .email || field == .url || current?.last == "=" || !inlineActions.isEmpty ||
+            (!preferences.snippets.isEmpty && current?.suffix(17).contains("/") == true) {
             let actions = availableActions(current)
             if inlineActions != actions { inlineActions = actions }
         }
@@ -1692,10 +1693,11 @@ final class Typing: ObservableObject {
               let snapshot else { return nil }
         return EmojiSuggestion(snapshot,committed:committed)
     }
-    // Actions only insert a suffix. They never submit the field or
-    // replace host text, and don't contribute to spelling or tap learning.
+    // Only an explicit snippet choice replaces its verified slash trigger.
+    // Actions never submit the field or teach the spelling model.
     struct InlineAction:Equatable {
         let label, suffix:String
+        var trigger = ""
     }
     @Published private(set) var inlineActions = [InlineAction]()
     private func availableActions(_ current:String?) -> [InlineAction] {
@@ -1705,15 +1707,37 @@ final class Typing: ObservableObject {
             let choices = Self.addressActions(text,email:field == .email)
             return choices.isEmpty || !afterCursor().isEmpty ? [] : choices
         case .normal:
-            guard predictions, text.last == "=", let answer = Self.calculation(text),
-                  afterCursor().isEmpty else { return [] }
-            return [InlineAction(label:answer,suffix:answer)]
+            guard predictions, !protectedInput else { return [] }
+            if text.last == "=", let answer = Self.calculation(text), afterCursor().isEmpty {
+                return [InlineAction(label:answer,suffix:answer)]
+            }
+            guard !preferences.snippets.isEmpty,
+                  let slash = text.suffix(17).lastIndex(of:"/"),
+                  slash == text.startIndex || text[text.index(before:slash)].isWhitespace else { return [] }
+            let trigger = String(text[slash...])
+            let prefix = trigger.dropFirst().lowercased()
+            guard prefix.allSatisfy({ $0.isLetter || $0.isNumber }),
+                  afterCursor().isEmpty, canReplace() else { return [] }
+            return preferences.snippets.lazy.filter {
+                prefix.isEmpty || $0.prefix(16).lowercased().hasPrefix(prefix)
+            }.prefix(3).map {
+                InlineAction(label:String($0.prefix(40)),suffix:$0,trigger:trigger)
+            }
         default: return []
         }
     }
     func perform(_ action:InlineAction) {
         guard context() == snapshot, availableActions(snapshot).contains(action) else { return }
-        insertVerbatim(action.suffix)
+        if !action.trigger.isEmpty {
+            guard permitsTextTools, canReplace() else { return }
+            endSession()
+            for _ in action.trigger { erase() }
+            insert(action.suffix)
+            refresh()
+            undo = (action.trigger,action.suffix,"","")
+        } else {
+            insertVerbatim(action.suffix)
+        }
     }
 
     // A hold may finish after focus moves. Treat each choice like a
@@ -1772,30 +1796,43 @@ final class Typing: ObservableObject {
         }
     }
 
-    // Only a complete, simple expression on its own line. Decline
-    // ambiguous text, nonterminating decimals and oversized results.
+    // Evaluate only a short standalone line ending in "=". Keep a running
+    // product for precedence and decline any inexact decimal operation.
     private static func calculation(_ text:String) -> String? {
-        let start = text.lastIndex(where: \.isNewline).map { text.index(after:$0) } ?? text.startIndex
-        let line = text.dropLast()[start...]
-        guard line.count <= 36, let op = line.firstIndex(where:{ "+-×*/÷".contains($0) }) else { return nil }
-        func number(_ part:Substring) -> Decimal? {
-            let s = part.trimmingCharacters(in:.whitespaces)
+        let tail = text.dropLast().suffix(37)
+        let start = tail.lastIndex(where:\.isNewline).map { tail.index(after:$0) } ?? tail.startIndex
+        var line = tail[start...]
+        guard line.count <= 36 else { return nil }
+        let locale = Locale(identifier:"en_US_POSIX")
+        func number() -> Decimal? {
+            let end = line.firstIndex { "+-×*/÷".contains($0) } ?? line.endIndex
+            let s = line[..<end].trimmingCharacters(in:.whitespaces)
+            line = line[end...]
             guard !s.isEmpty, s.count <= 12, s.first != ".", s.last != ".",
                   s.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
                   s.filter({ $0 == "." }).count <= 1 else { return nil }
-            return Decimal(string:s,locale:Locale(identifier:"en_US_POSIX"))
+            return Decimal(string:s,locale:locale)
         }
-        guard let a = number(line[..<op]),
-              let b = number(line[line.index(after:op)...]) else { return nil }
-        let value:Decimal
-        switch line[op] {
-        case "+": value = a+b
-        case "-": value = a-b
-        case "×","*": value = a*b
-        default:
-            guard b != 0 else { return nil }
-            value = a/b
+        guard var term = number(), !line.isEmpty else { return nil }
+        var total = Decimal.zero
+        while let op = line.popFirst() {
+            guard var rhs = number() else { return nil }
+            var next = Decimal.zero
+            switch op {
+            case "+","-":
+                guard NSDecimalAdd(&next,&total,&term,.plain) == .noError else { return nil }
+                total = next
+                term = op == "-" ? -rhs : rhs
+            case "×","*":
+                guard NSDecimalMultiply(&next,&term,&rhs,.plain) == .noError else { return nil }
+                term = next
+            default:
+                guard rhs != 0, NSDecimalDivide(&next,&term,&rhs,.plain) == .noError else { return nil }
+                term = next
+            }
         }
+        var value = Decimal.zero
+        guard NSDecimalAdd(&value,&total,&term,.plain) == .noError else { return nil }
         let answer = NSDecimalNumber(decimal:value).stringValue
         return answer.count <= 14 ? answer : nil
     }
