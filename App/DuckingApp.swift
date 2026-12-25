@@ -18,10 +18,18 @@ import AuthenticationServices
     var attempt:Step = .prompt
     var step:Step { selected || attempt == .success ? attempt : .choose }
 
-    init() {
+    init(previewOnSelection:Bool = false) {
         // Subscribe before the field takes focus, including on a warm launch.
+        var previewPending = previewOnSelection
         observation = PracticeField.Observation(field) { [weak self] visible in
-            self?.selected = visible
+            guard let self else { return }
+            selected = visible
+            // Play only in response to the lesson button, once the live
+            // keyboard is listening. Switching back later must stay quiet.
+            if visible && previewPending {
+                previewPending = false
+                if swipe && attempt == .prompt { field.replay() }
+            }
         }
     }
 
@@ -286,7 +294,7 @@ private struct PracticeLetters:View {
                     // Keep the editor in the same view hierarchy across
                     // rotations so the selection and keyboard stay attached.
                     HStack(spacing:12) {
-                        TextField(lesson?.placeholder ?? "Try swiping hello world",text:$draft,axis:.vertical)
+                        TextField(lesson?.placeholder ?? "Try typing hello world",text:$draft,axis:.vertical)
                             .textContentType(lesson.map { UITextContentType(rawValue:$0.field.identifier) })
                             .lineLimit(compact ? 1...3 : 3...6)
                             .focused($practicing)
@@ -301,7 +309,20 @@ private struct PracticeLetters:View {
                 } header: {
                     if !compact { Text("Practice") }
                 } footer: {
-                    if let lesson, practicing ? !landscape : setup == .practice { practiceHint(lesson) }
+                    if let lesson, practicing ? !landscape : setup == .practice {
+                        practiceHint(lesson)
+                    } else if setup == .done && !practicing && draft.isEmpty {
+                        Button {
+                            guard draft.isEmpty && !practicing else { return }
+                            lesson = PracticeLesson(previewOnSelection:true)
+                            practicing = true
+                        } label: {
+                            Label("First word lesson",systemImage:"play.circle")
+                                .fontWeight(.medium).frame(minHeight:44)
+                        }
+                        .accessibilityHint("Practice typing hello on the keyboard.")
+                        .accessibilityIdentifier("ducking.firstWord")
+                    }
                 }
                 Section {
                     Button { showingSettings = true } label: {

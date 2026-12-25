@@ -2653,6 +2653,45 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(),"h")
     }
 
+    @MainActor func testPracticeReplay() async throws {
+        let app = try launchPractice()
+        let show = app.buttons["ducking.showSwipe"].firstMatch
+        let replay = app.buttons["ducking.firstWord"].firstMatch
+        let entry = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        let dismiss = app.buttons["Dismiss keyboard"].firstMatch
+        guard show.waitForExistence(timeout:10) else { return XCTFail("Start with Ducking selected") }
+        tapCalibrationKey("h",in:app)
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        guard replay.waitForExistence(timeout:6) else { return XCTFail("No way back to the lesson") }
+        XCTAssertTrue(replay.isHittable)
+        XCTAssertGreaterThanOrEqual(replay.frame.height,44)
+        XCTAssertFalse(dismiss.exists || app.buttons["ducking.resumeSetup"].exists)
+        captureScreen("PracticeHome")
+        replay.tap()
+        guard show.waitForExistence(timeout:5) else {
+            captureScreen("ReplayMissing")
+            return XCTFail("Ducking did not reattach to the lesson")
+        }
+        try await Task.sleep(for:.milliseconds(550))
+        try checkStroke("Replaying",visible:true)
+        tapCalibrationKey("h",in:app)
+        try checkStroke("FirstTap",visible:false)
+        for c in "ello" { tapCalibrationKey(c,in:app) }
+        XCTAssertTrue(app.buttons["ducking.practiceAutoFill"].waitForExistence(timeout:4))
+        dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout:4))
+        XCTAssertFalse(replay.exists)
+        XCTAssertEqual((entry.value as? String)?.lowercased(),"hello")
+        app.buttons["Clear sample"].tap()
+        XCTAssertTrue(replay.waitForExistence(timeout:4))
+        replay.tap()
+        XCTAssertTrue(show.waitForExistence(timeout:5))
+        try await Task.sleep(for:.milliseconds(550))
+        try checkStroke("WarmReplay",visible:true)
+    }
+
     @MainActor func testLiveSwipeLesson() async throws {
         let app = try launchPractice()
         let entry = app.descendants(matching:.any)["ducking.practice"].firstMatch
