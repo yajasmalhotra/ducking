@@ -241,16 +241,15 @@ private struct LetterFaces: View, Equatable {
 private struct VerificationBar:View {
     let switcher:AnyView?
     let paste:Bool
-    let available:Bool
-    let submit:(String)->Void
+    let submit:(()->String?)->Void
     @State private var code:VerificationCode?
     @State private var invalid = false
     var body:some View {
         HStack(spacing:0) {
-            if let code, available {
+            if let code {
                 Button {
-                    if let digits = CodeHandoff.redeem(code.id) { submit(digits) }
-                    self.code = nil
+                    submit { CodeHandoff.redeem(code.id) }
+                    self.code = CodeHandoff.current()
                 } label: {
                     Label(code.masked,systemImage:"key.fill").monospacedDigit()
                         .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
@@ -258,7 +257,7 @@ private struct VerificationBar:View {
                 .accessibilityLabel("Insert code ending in \(code.digits.suffix(2))")
                 Button {
                     CodeHandoff.discard(code.id)
-                    self.code = nil
+                    self.code = CodeHandoff.current()
                 } label: {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Discard code")
@@ -271,16 +270,15 @@ private struct VerificationBar:View {
             } else {
                 switcher?.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-            if paste && available {
+            if paste {
                 PasteButton(payloadType:String.self) { items in
                     guard items.count == 1, let value = VerificationCode(items[0]) else { invalid = true; return }
-                    submit(value.digits)
+                    submit { value.digits }
                 }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
                 .accessibilityLabel("Paste verification code")
             }
         }
-        .task(id:available) {
-            guard available else { code = nil; return }
+        .task {
             let changes = CodeHandoff.changes()
             code = CodeHandoff.current()
             for await _ in changes {
@@ -290,7 +288,7 @@ private struct VerificationBar:View {
         }
         .task(id:code?.id) {
             guard let code else { return }
-            try? await Task.sleep(for:.seconds(code.remaining))
+            await code.waitForExpiry()
             if !Task.isCancelled { self.code = CodeHandoff.current() }
         }
     }
@@ -760,8 +758,8 @@ struct Board: View {
     @ViewBuilder private var autoFillBar:some View {
         #if os(iOS)
         if let session = typing.codeSession {
-            VerificationBar(switcher:autoFillSwitch,paste:allowPaste,available:!typing.hasInput) { digits in
-                typing.insertCode(digits,session:session)
+            VerificationBar(switcher:autoFillSwitch,paste:allowPaste) { read in
+                typing.insertCode(session:session,read:read)
             }.id(session)
         } else {
             autoFillSwitch?.frame(maxWidth:.infinity,maxHeight:.infinity)

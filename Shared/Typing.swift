@@ -111,9 +111,18 @@ final class Typing: ObservableObject {
     @Published private(set) var oneTimeCode = false
     @Published private(set) var codeSession:UUID?
     var emptyCodeField:()->Bool = { false }
-    func insertCode(_ digits:String,session:UUID) {
-        guard codeSession == session, oneTimeCode, field == .credential || field.numeric,
-              emptyCodeField(), let value = VerificationCode(digits) else { return }
+    // A session covers one continuous period with an empty, marked field.
+    // The prefix can be empty even when there is text after the caret.
+    private func refreshCodeSession() {
+        if oneTimeCode && (field == .credential || field.numeric) && emptyCodeField() {
+            if codeSession == nil { codeSession = UUID() }
+        } else if codeSession != nil { codeSession = nil }
+    }
+    func insertCode(session:UUID,read:()->String?) {
+        // Check focus before consuming a one-use Keychain item or Paste result.
+        guard codeSession == session, oneTimeCode, emptyCodeField(),
+              let digits = read(), let value = VerificationCode(digits) else { return }
+        codeSession = nil
         insert(value.digits)
     }
 
@@ -136,13 +145,11 @@ final class Typing: ObservableObject {
             capitalization = mode
         }
         // Some hosts mark name fields only by requesting word capitals.
-        if code && codeSession == nil { codeSession = UUID() }
         predictions = enabled && !code && !next.literal && !mode.shiftsAfterWord
     }
     var predictions = true
     private var model: Predictor?
     private var snapshot: String?
-    var hasInput: Bool { snapshot?.isEmpty == false }
     private var lastPredictions = true
     var midWord: Bool { !committed && !typed.isEmpty }
     @Published var systemVocabulary = SystemVocabulary() {
@@ -547,6 +554,7 @@ final class Typing: ObservableObject {
             let actions = availableActions(current)
             if inlineActions != actions { inlineActions = actions }
         }
+        if oneTimeCode { refreshCodeSession() }
         let disabled = requiresText && !hostHasText()
         if returnDisabled != disabled { returnDisabled = disabled }
         if external && current != nil && snapshot == current && predictions == lastPredictions { return }

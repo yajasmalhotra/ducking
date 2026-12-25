@@ -9,6 +9,13 @@ for w in ["hello","world","keyboard","thanks","coffee","tomorrow","meeting","swi
     let noisy = Layout.path(w).enumerated().map { i,q in Point(q.x+sin(Double(i))*0.19,q.y+cos(Double(i))*0.15) }
     check(w,p.swipe(noisy))
 }
+// Reproduce the first-run lesson, with no pause or loop at a double letter.
+for drift in [-0.18,0,0.18] {
+    let stroke = Layout.path("helo").enumerated().map { i,key in
+        Point(key.x + (i.isMultiple(of:2) ? drift : -drift),key.y + drift/2)
+    }
+    check("hello",p.swipe(stroke))
+}
 for (s,w) in [("teh","the"),("hellp","hello"),("wrold","world"),("thnaks","thanks"),("keybaord","keyboard"),("tomorow","tomorrow")] {
     check(w,p.suggest(s))
 }
@@ -2047,18 +2054,34 @@ do {
     editor.insert = { output += $0 }
     editor.emptyCodeField = { output.isEmpty }
     editor.configureField(.number,capitalization:.none,oneTimeCode:true,predictions:true)
+    editor.context = { "" } // Cursor at the start in both the empty and occupied states
+    editor.refresh(external:true)
+    let stale = editor.codeSession!
+    var reads = 0
+    func redeem() -> String { reads += 1; return "031459" }
+    output = "4"
+    editor.insertCode(session:stale,read:redeem)
+    expect(reads == 0 && output == "4","never consume a code after the field fills")
+    editor.refresh(external:true)
+    expect(editor.codeSession == nil,"no code offer with text after the caret")
+    output = ""
+    editor.refresh(external:true)
     let original = editor.codeSession!
-    editor.insertCode("031459",session:original)
-    editor.insertCode("031459",session:original)
+    editor.insertCode(session:stale,read:redeem)
+    expect(reads == 0 && stale != original,"a cleared field cannot reuse a prior callback")
+    editor.insertCode(session:original,read:redeem)
+    editor.insertCode(session:original,read:redeem)
+    expect(reads == 1 && editor.codeSession == nil,"consume exactly once")
     expect(output == "031459" && !editor.canUndo && !editor.predictions,"one literal insertion")
     output = ""
     editor.endSession()
     editor.configureField(.number,capitalization:.none,oneTimeCode:true,predictions:true)
-    editor.insertCode("031459",session:original)
+    editor.refresh(external:true)
+    editor.insertCode(session:original,read:redeem)
     expect(output.isEmpty,"stale callback can't follow focus")
     let second = editor.codeSession!
     editor.configureField(.credential,capitalization:.none,oneTimeCode:false,predictions:true)
-    editor.insertCode("031459",session:second)
+    editor.insertCode(session:second,read:redeem)
     expect(output.isEmpty && editor.codeSession == nil,"no code handoff to unrelated credentials")
 }
 let transfer = Transfer(id:UUID(),text:"Keep my API intact.",created:issued)

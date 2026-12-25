@@ -1,14 +1,23 @@
 import SwiftUI
 import AppIntents
+import AuthenticationServices
+
+// A foreground shortcut is a navigation request for this launch only.
+@MainActor @Observable private final class AutoFillRoute {
+    static let shared = AutoFillRoute()
+    var presented = false
+}
 
 @main struct DuckingApp: App {
     @StateObject private var speech = Dictation()
     @Environment(\.scenePhase) private var scene
     @State private var showingSettings = false
-    @AppStorage("ducking.showAutoFill") private var showAutoFill = false
+    @State private var autoFill = AutoFillRoute.shared
     @State private var shared = false
     @State private var draft = ""
-    @State private var practiceTip = false
+    private enum PracticeTip { case swipe, type, success }
+    @State private var practiceTip: PracticeTip?
+    @State private var keyboardShown = false
     @FocusState private var practicing: Bool
     @AppStorage("ducking.setup") private var setup: SetupStep =
         Preferences.load().calibrationID == nil ? .welcome : .done
@@ -31,18 +40,22 @@ import AppIntents
                     Welcome(step:$setup)
                 }
             }
-            .sheet(isPresented:$showAutoFill,onDismiss:{ showAutoFill = false }) {
+            .sheet(isPresented:$autoFill.presented) {
                 NavigationStack {
                     AutoFillGuide()
                         .toolbar {
                             ToolbarItem(placement:.confirmationAction) {
-                                Button("Done") { showAutoFill = false }
+                                Button("Done") { autoFill.presented = false }
                             }
                         }
                 }
             }
             .onChange(of:setup) { _, stage in
-                if stage == .done { practiceTip = true; practicing = true }
+                if stage == .done {
+                    keyboardShown = false
+                    practiceTip = draft.isEmpty ? (Preferences.load().swipeSensitivity == .off ? .type : .swipe) : nil
+                    practicing = true
+                }
             }
         }
     }
@@ -51,15 +64,37 @@ import AppIntents
         NavigationStack {
             List {
                 Section {
-                    TextField("Try swiping hello world",text:$draft,axis:.vertical)
+                    TextField(practiceTip == .type ? "Type hello" : practiceTip == .swipe ? "Swipe hello" : "Try swiping hello world",text:$draft,axis:.vertical)
                         .lineLimit(3...6)
                         .focused($practicing)
                         .accessibilityIdentifier("ducking.practice")
                 } header: {
                     Text("Practice")
                 } footer: {
-                    if practiceTip {
-                        Label("Hold the globe to choose Ducking. Try swiping hello.",systemImage:"globe")
+                    if let practiceTip {
+                        Group {
+                            switch practiceTip {
+                            case .swipe where !keyboardShown, .type where !keyboardShown:
+                                Label("Select Ducking to practice.",systemImage:"globe")
+                            case .swipe:
+                                Label("Swipe H → E → L → O. If needed, hold the globe to choose Ducking.",systemImage:"hand.draw")
+                            case .type:
+                                Label("Type hello. If needed, hold the globe to choose Ducking.",systemImage:"keyboard")
+                            case .success:
+                                Label("Hello! Try another word.",systemImage:"checkmark.circle.fill")
+                            }
+                        }
+                        .foregroundStyle(Color.duckingDetail)
+                        .accessibilityElement(children:.combine)
+                        .accessibilityIdentifier(practiceTip == .success ? "ducking.hello" :
+                                                    keyboardShown ? "ducking.practiceTip" : "ducking.waiting")
+                        .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardDidShowNotification)) { note in
+                            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                            if (frame?.height ?? 0) > 140 { keyboardShown = true }
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardDidHideNotification)) { _ in
+                            keyboardShown = false
+                        }
                     }
                 }
                 Section {
@@ -74,7 +109,7 @@ import AppIntents
                     Button { setup = .instructions } label: {
                         Label("Keyboard setup",systemImage:"keyboard")
                     }
-                    NavigationLink { AutoFillGuide() } label: {
+                    Button { autoFill.presented = true } label: {
                         Label("AutoFill & codes",systemImage:"key")
                     }
                     NavigationLink { help } label: {
@@ -102,7 +137,15 @@ import AppIntents
                 }
             }
         }
-        .onChange(of:draft) { _,text in if !text.isEmpty { practiceTip = false } }
+        .onChange(of:draft) { _,text in
+            guard practiceTip != nil else { return }
+            let word = text.prefix(16).trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            if word == "hello" {
+                practiceTip = .success
+            } else if practiceTip == .success || !"hello".hasPrefix(word) {
+                practiceTip = nil
+            }
+        }
         .sheet(isPresented:$showingSettings) { Personalization() }
         .onChange(of:scene,initial:true) { _, phase in
             if phase == .background { speech.cancel() }
@@ -209,6 +252,69 @@ import AppIntents
 
 }
 
+// Draw a single stroke on entry, then stay still until replayed. The path
+// visits L once, the same gesture used to produce the double letter.
+private struct SwipeLesson: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress: CGFloat = 0
+    @State private var replay = 0
+    private static let letters = "helo"
+    private let stroke = Layout.path(SwipeLesson.letters)
+
+    var body: some View {
+        VStack(spacing:10) {
+            GeometryReader { bounds in
+                let pitch = bounds.size.width / 10
+                let height = bounds.size.height / 3
+                let trace = Path { path in
+                    path.addLines(stroke.map { CGPoint(x:$0.x*pitch,y:$0.y*height) })
+                }
+                ZStack {
+                    ForEach(Layout.rows.flatMap { Array($0) },id:\.self) { letter in
+                        if let key = Layout.centers[letter] {
+                            RoundedRectangle(cornerRadius:6)
+                                .fill(Color.primary.opacity(0.055))
+                                .frame(width:pitch-3,height:height-4)
+                                .overlay {
+                                    Text(String(letter).uppercased())
+                                        .font(.system(size:14))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .position(x:key.x*pitch,y:key.y*height)
+                        }
+                    }
+                    trace.trim(from:0,to:reduceMotion ? 1 : progress)
+                        .stroke(Color.accentColor.opacity(0.75),style:StrokeStyle(lineWidth:4,lineCap:.round,lineJoin:.round))
+                    ForEach(Array(Self.letters),id:\.self) { letter in
+                        if let key = Layout.centers[letter] {
+                            Text(String(letter).uppercased())
+                                .font(.system(size:14,weight:.bold))
+                                .foregroundStyle(.white)
+                                .frame(width:24,height:24)
+                                .background(.tint,in:Circle())
+                                .position(x:key.x*pitch,y:key.y*height)
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+            }.frame(height:102)
+            if !reduceMotion {
+                Button { replay += 1 } label: {
+                    Label("Replay swipe",systemImage:"arrow.clockwise")
+                        .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                }.accessibilityIdentifier("ducking.replay")
+            }
+        }
+        .task(id:replay) {
+            guard !reduceMotion else { return }
+            progress = 0
+            try? await Task.sleep(for:.milliseconds(320))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration:1.55)) { progress = 1 }
+        }
+    }
+}
+
 private enum SetupStep: String {
     case welcome, calibrated, instructions, done
 }
@@ -227,6 +333,7 @@ private struct Welcome: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var didOpenSettings = false
     @State private var returned = false
+    @State private var swipeEnabled = true
     @State private var showMark = false
     @Namespace private var cursor
 
@@ -254,6 +361,7 @@ private struct Welcome: View {
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration:0.32),value:step)
+        .onAppear { swipeEnabled = Preferences.load().swipeSensitivity != .off }
         .sensoryFeedback(.success,trigger:step) { _,new in new == .calibrated }
         .onChange(of:scene) { _,phase in
             if phase == .active && didOpenSettings { returned = true }
@@ -378,18 +486,22 @@ private struct Welcome: View {
                 Text(returned ? "Try Ducking" : "Add your keyboard")
                     .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 if returned {
-                    instruction("text.cursor","Open Practice and tap the text field.")
-                    instruction("globe","Hold the globe key and choose Ducking.")
-                    instruction("hand.draw","Swipe from H through E and L to O to type “hello”.")
+                    instruction("globe","Open Practice. If another keyboard appears, hold the globe and choose Ducking.")
+                    if swipeEnabled {
+                        instruction("hand.draw","Slide from H to E to L to O without lifting your finger. One L is enough for “hello”.")
+                        SwipeLesson()
+                    } else {
+                        instruction("keyboard","Type “hello” to try your keyboard.")
+                    }
                 } else {
-                    instruction("gear","In Settings, go to General → Keyboard → Keyboards.")
+                    instruction("gear","From the main Settings screen, go to General → Keyboard → Keyboards.")
                     instruction("keyboard","Tap Add New Keyboard and choose Ducking.")
                     instruction("globe","Come back here to practice. Hold the globe key to switch keyboards.")
                 }
-                DisclosureGroup(returned ? "Can’t find Ducking?" : "Settings opened on Ducking?") {
+                DisclosureGroup(returned ? "Can’t find Ducking?" : "Settings opened somewhere else?") {
                     Text(returned
                          ? "Go to Settings → General → Keyboard → Keyboards → Add New Keyboard and choose Ducking."
-                         : "Tap Keyboards and turn on Ducking. If Keyboards is missing, go back to the main Settings screen and follow the steps above.")
+                         : "On Ducking’s settings page, tap Keyboards and turn on Ducking. On any other page, go back to the main Settings screen and follow the steps above.")
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
                 }.font(.callout)
                 Label("Your touch profile stays on this iPhone. Full Access is optional.",systemImage:"lock.fill")
@@ -454,7 +566,7 @@ struct OpenDuckingAutoFill:AppIntent {
     static let title:LocalizedStringResource = "Open AutoFill Guide"
     static let supportedModes:IntentModes = .foreground
     @MainActor func perform() async throws -> some IntentResult {
-        UserDefaults.standard.set(true,forKey:"ducking.showAutoFill")
+        AutoFillRoute.shared.presented = true
         return .result()
     }
 }
@@ -468,23 +580,42 @@ struct DuckingShortcuts:AppShortcutsProvider {
 
 private struct AutoFillGuide:View {
     @State private var active:VerificationCode?
+    @State private var settingsFailed = false
     @Environment(\.scenePhase) private var scene
     var body:some View {
         List {
-            Section("Verification codes") {
-                Label("Messages",systemImage:"message.fill")
-                Text("Tap the code iOS suggests above the keys. If it’s missing, hold Switch for AutoFill or the globe and choose Apple’s keyboard.")
-                Label("Mail and Gmail",systemImage:"envelope.fill")
-                Text("For email codes, enable your account in Apple Mail. For Gmail, go to Settings → Apps → Mail → Mail Accounts → Add Account and choose Google.")
-                Text("If you copy a code, use Paste in the app or tap the paste icon in a marked code field with Full Access. Ducking accepts only 4–8 digits.")
-            }
-            Section("Passwords") {
-                Text("Choose your provider in Settings → General → AutoFill & Passwords. iOS handles secure fields.")
+            Section {
+                Label("Messages and Mail",systemImage:"message")
+                Text("Tap the code above the keys. If it’s missing, hold Switch for AutoFill or the globe and choose Apple’s keyboard.")
+                DisclosureGroup("Use Gmail with Apple Mail") {
+                    Text("Open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
+                }
+                DisclosureGroup("Paste a copied code") {
+                    Text("Use the app’s Paste menu. With Full Access, tap the paste icon on Ducking in an empty verification field. Copy just the 4–8 digits.")
+                }
+            } header: {
+                Text("Verification codes")
             }
             Section {
-                Text("In Shortcuts, add Ducking’s Offer Verification Code action. Pass just the digits as text. In the app you trust, tap the masked code above Ducking’s keys. Check the last two digits first.")
-                Text("The shortcut can’t verify the site. Use Apple AutoFill for site-specific codes. Never forward entire messages or speak a code to Siri.")
-                ShortcutsLink()
+                Button {
+                    Task {
+                        do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
+                        catch { settingsFailed = true }
+                    }
+                } label: {
+                    Label("AutoFill & Passwords",systemImage:"key")
+                }.accessibilityIdentifier("ducking.providers")
+            } header: {
+                Text("iOS Settings")
+            } footer: {
+                Text("Choose a password manager or change how iOS handles used codes. Ducking can’t read your inbox or password vault.")
+            }
+            Section {
+                DisclosureGroup("Offer a code with Shortcuts") {
+                    Text("Add Ducking’s Offer Verification Code action to a shortcut. Pass only the 4–8 digits as text. In the app you trust, check the last two digits and tap the masked code above the keys.")
+                    Text("The shortcut can’t verify the site. Use Apple AutoFill for site-specific codes. Never forward entire messages or speak a code to Siri.")
+                    ShortcutsLink()
+                }
                 if let active {
                     Button("Discard code ending in \(active.digits.suffix(2))",role:.destructive) {
                         CodeHandoff.discard(active.id)
@@ -494,10 +625,15 @@ private struct AutoFillGuide:View {
             } header: {
                 Text("Optional shortcut")
             } footer: {
-                Text("Ducking keeps a single offer in this iPhone’s Keychain. It expires after 60 seconds and is removed when used or next checked after expiry. Codes stay out of learning and Ask.")
+                Text("A shortcut code stays in this iPhone’s Keychain for one use. It expires in 60 seconds and is deleted on the next check. Codes stay out of learning and Ask.")
             }
         }
         .navigationTitle("AutoFill")
+        .alert("Open Settings manually",isPresented:$settingsFailed) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Go to Settings → General → AutoFill & Passwords.")
+        }
         .task(id:scene) {
             guard scene == .active else { active = nil; return }
             let changes = CodeHandoff.changes()
@@ -509,7 +645,7 @@ private struct AutoFillGuide:View {
         }
         .task(id:active?.id) {
             guard let active else { return }
-            try? await Task.sleep(for:.seconds(active.remaining))
+            await active.waitForExpiry()
             if !Task.isCancelled { self.active = CodeHandoff.current() }
         }
     }

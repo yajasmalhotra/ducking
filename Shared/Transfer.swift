@@ -55,7 +55,16 @@ struct VerificationCode:Codable, Equatable, Sendable {
     func valid(at now:Date) -> Bool {
         (0..<Self.lifetime).contains(now.timeIntervalSince(issued)) && Self.accepts(digits)
     }
-    var remaining:TimeInterval { max(0,Self.lifetime + issued.timeIntervalSinceNow) }
+    // A coalesced sleep may leave an expired offer covering the switch key.
+    // Recheck the wall-clock deadline after waking, including clock changes.
+    func waitForExpiry() async {
+        while !Task.isCancelled {
+            let age = Date().timeIntervalSince(issued)
+            guard (0..<Self.lifetime).contains(age) else { return }
+            do { try await Task.sleep(for:.seconds(Self.lifetime-age),tolerance:.zero) }
+            catch { return }
+        }
+    }
     var masked:String { "••" + digits.suffix(2) }
 }
 

@@ -63,7 +63,13 @@ import SwiftUI
             VStack(alignment:.leading,spacing:20) {
                 Text("Keyboard test").font(.title.bold())
                 Group {
-                    if scenario != nil {
+                    if scenario == "--field=code" {
+                        TextField("Write here",text:$text,selection:$selection)
+                            .keyboardType(layout)
+                            .textContentType(content)
+                            .submitLabel(action)
+                            .onSubmit { submitted = true }
+                    } else if scenario != nil {
                         TextField("Write here",text:$text)
                             .keyboardType(layout)
                             .textContentType(content)
@@ -79,6 +85,13 @@ import SwiftUI
                 Button("Clear") {
                     text = ""
                     focused = true
+                }
+                if scenario == "--field=code" {
+                    Button("Move to start") { selection = TextSelection(insertionPoint:text.startIndex) }
+                    if let selection, case .selection(let range) = selection.indices,
+                       !text.isEmpty, range.isEmpty, range.lowerBound == text.startIndex {
+                        Text("At start").accessibilityIdentifier("startOfCode")
+                    }
                 }
                 if submitted { Text("Submitted").accessibilityIdentifier("submitted") }
                 if keyboardShown {

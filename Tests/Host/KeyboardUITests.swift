@@ -333,6 +333,32 @@ final class KeyboardUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    @MainActor func testProviderLinks() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let bundle = "com.yajasmalhotra.ducking"
+        let app = XCUIApplication(bundleIdentifier:bundle)
+        let settings = XCUIApplication(bundleIdentifier:"com.apple.Preferences")
+        app.launch()
+        let actions = IntentDefinitions(bundleIdentifier:bundle).intents
+        try await actions["OpenDuckingAutoFill"].makeIntent().run()
+        let link = app.buttons["ducking.providers"]
+        guard link.waitForExistence(timeout:5) else { return XCTFail("Missing Settings button") }
+        if !link.isHittable { app.swipeUp() }
+        link.tap()
+        XCTAssertTrue(settings.wait(for:.runningForeground,timeout:6))
+        XCTAssertTrue(settings.navigationBars["AutoFill & Passwords"].waitForExistence(timeout:12))
+        XCTAssertTrue(settings.staticTexts["Delete After Use"].firstMatch.waitForExistence(timeout:5))
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Providers"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.activate()
+        XCTAssertTrue(link.waitForExistence(timeout:5))
+        app.terminate()
+        app.launch()
+        XCTAssertFalse(app.navigationBars["AutoFill"].waitForExistence(timeout:2))
+    }
+
     @MainActor func testCodeWhileTyping() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let (app,_,tap) = try typingFixture("textcode")
@@ -349,6 +375,29 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"Write here")
         tap(125,634)
         expectText(field,"005992")
+    }
+
+    @MainActor func testOccupiedCode() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
+        let (app,_,tap) = try typingFixture("code")
+        let field = app.textFields["sample"]
+        tap(74,684)
+        expectText(field,"1")
+        app.buttons["Move to start"].tap()
+        XCTAssertTrue(app.staticTexts["startOfCode"].waitForExistence(timeout:3))
+        let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+        try await actions["OfferCodeIntent"].makeIntent(code:"005921").run()
+        try await Task.sleep(for:.milliseconds(600))
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Occupied"
+        shot.lifetime = .keepAlways
+        add(shot)
+        expectText(field,"1")
+        app.buttons["Clear"].tap()
+        try await Task.sleep(for:.milliseconds(600))
+        XCTAssertEqual(field.value as? String,"Write here")
+        tap(125,634)
+        expectText(field,"005921")
     }
 
     @MainActor func testShortcutCode() async throws {
@@ -891,27 +940,54 @@ final class KeyboardUITests: XCTestCase {
         app.buttons["ducking.settings"].tap()
         let settings = XCUIApplication(bundleIdentifier:"com.apple.Preferences")
         XCTAssertTrue(settings.wait(for:.runningForeground,timeout:5))
-        // iOS can land on the Settings root or an app-specific pane.
-        let general = settings.staticTexts["General"].firstMatch
-        if general.waitForExistence(timeout:7) {
+        // Opening Settings may resume a previous screen, including the
+        // provider settings visited in the AutoFill test. Follow the help
+        // directions back to the root instead of assuming a fresh launch.
+        let nav = settings.navigationBars.firstMatch
+        XCTAssertTrue(nav.waitForExistence(timeout:8))
+        for _ in 0..<5 {
+            if settings.navigationBars["Ducking"].exists || settings.navigationBars["Settings"].exists { break }
+            let back = nav.buttons.firstMatch
+            guard back.exists else { break }
+            back.tap()
+        }
+        if settings.navigationBars["Ducking"].exists {
+            XCTAssertTrue(settings.staticTexts["Keyboards"].firstMatch.exists)
+        } else {
+            let general = settings.staticTexts["General"].firstMatch
+            guard general.waitForExistence(timeout:6) else {
+                capture("Unexpected Settings page")
+                return XCTFail("Could not return to the main Settings screen")
+            }
             general.tap()
             let keyboard = settings.staticTexts["Keyboard"].firstMatch
             if !keyboard.waitForExistence(timeout:2) || !keyboard.isHittable { settings.swipeUp() }
             keyboard.tap()
             settings.cells["KEYBOARDS"].tap()
             XCTAssertTrue(settings.cells["com.yajasmalhotra.ducking.keyboard"].waitForExistence(timeout:5))
-        } else {
-            XCTAssertTrue(settings.navigationBars["Ducking"].exists)
-            XCTAssertTrue(settings.staticTexts["Keyboards"].firstMatch.exists)
         }
         capture("Settings")
         app.activate()
         XCTAssertTrue(practice.waitForExistence(timeout:4))
         XCTAssertTrue(app.staticTexts["Try Ducking"].waitForExistence(timeout:3))
+        let replay = app.buttons["ducking.replay"]
+        XCTAssertTrue(replay.waitForExistence(timeout:3))
+        replay.tap()
+        Thread.sleep(forTimeInterval:2.1)
         capture("Returned")
         practice.tap()
         XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
+        let ready = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        guard ready.waitForExistence(timeout:12) else {
+            capture("Practice pending")
+            return XCTFail("Keyboard failed to appear")
+        }
         capture("Practice")
+        for (x,y) in [(263.0,740.0),(111,684),(394,740),(394,740),(373,684)] {
+            app.coordinate(withNormalizedOffset:CGVector(dx:x/440,dy:y/956)).tap()
+        }
+        XCTAssertTrue(app.descendants(matching:.any)["ducking.hello"].firstMatch.waitForExistence(timeout:4))
+        capture("Hello")
         app.terminate()
         app.launchArguments = []
         app.launch()
@@ -1282,7 +1358,7 @@ final class KeyboardUITests: XCTestCase {
 // Keep the keyboard switch separate from tests that depend on Ducking being
 // selected. Run last on a disposable simulator with English next in the list.
 final class VerificationSwitchTests: XCTestCase {
-    func testNumericCodeSwitch() throws {
+    @MainActor func testNumericCodeSwitch() async throws {
         let app = XCUIApplication()
         app.launchArguments = ["--field=code"]
         app.launch()
@@ -1292,6 +1368,24 @@ final class VerificationSwitchTests: XCTestCase {
         XCTAssertFalse(digit.exists,"Ducking should be selected before tapping Switch for AutoFill")
         let field = app.textFields["sample"]
         let before = field.value as? String
+        #if canImport(AppIntentsTesting) && targetEnvironment(simulator)
+        // Keep the keyboard visible across the full lifetime and verify that
+        // tapping the previous offer now switches to the system keyboard.
+        if #available(iOS 27.0, *) {
+            let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
+            try await actions["OfferCodeIntent"].makeIntent(code:"007782").run()
+            for (delay,name) in [(1,"Pending"),(61,"Expired")] {
+                try await Task.sleep(for:.seconds(delay),tolerance:.zero)
+                XCTAssertEqual(field.value as? String,before)
+                XCTAssertEqual(app.buttons["Switch for AutoFill"].exists,name == "Expired")
+                XCTAssertEqual(app.buttons["Insert code ending in 82"].exists,name == "Pending")
+                let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+                image.name = name
+                image.lifetime = .keepAlways
+                add(image)
+            }
+        }
+        #endif
         app.coordinate(withNormalizedOffset:CGVector(dx:180.0/440,dy:634.0/956)).tap()
         XCTAssertTrue(digit.waitForExistence(timeout:5))
         XCTAssertEqual(field.value as? String,before)
