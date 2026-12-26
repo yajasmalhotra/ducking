@@ -685,6 +685,7 @@ private struct SetupInstructions:View {
     @State private var settingsUnavailable = false
     @State private var returned = false
     @State private var swipeEnabled = true
+    @State private var tryingKeyboard = false
     @AccessibilityFocusState(for:.voiceOver) private var titleFocused:Bool
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
@@ -725,6 +726,12 @@ private struct SetupInstructions:View {
                     instruction("1.circle.fill","In Settings, tap General → Keyboard → Keyboards.")
                     instruction("2.circle.fill","Tap **Add New Keyboard**, then **Ducking**.")
                     instruction("3.circle.fill","Return here and tap **Open Practice**. Hold the globe to switch to Ducking.")
+                    Button { tryingKeyboard = true } label: {
+                        Label("Try before adding",systemImage:"keyboard")
+                            .font(.body.weight(.medium)).frame(minHeight:44)
+                    }
+                    .accessibilityIdentifier("ducking.tryLocal")
+                    .accessibilityHint("Opens a temporary keyboard here without going to Settings.")
                 }
                 DisclosureGroup {
                     Text(returned
@@ -784,6 +791,9 @@ private struct SetupInstructions:View {
         .onChange(of:scene) { _,phase in
             if phase == .active && didOpenSettings { returned = true }
         }
+        .fullScreenCover(isPresented:$tryingKeyboard) {
+            KeyboardTrial().dynamicTypeSize(typeSize)
+        }
         .alert("Open Settings to add Ducking",isPresented:$settingsUnavailable) {
             Button("OK",role:.cancel) {}
         } message: {
@@ -810,6 +820,146 @@ private struct SetupInstructions:View {
             }
             Text(text).font(.body)
         }
+    }
+}
+
+// This sample never becomes a first responder. In particular, presenting
+// it can't activate an installed keyboard or finish the real setup lesson.
+@MainActor @Observable private final class TrialDocument {
+    var before = ""
+    var after = ""
+
+    func connect(_ typing:Typing) {
+        typing.useSystemSpelling()
+        typing.deferSwipeSpace = true
+        typing.context = { String(self.before.suffix(96)) }
+        typing.afterCursor = { String(self.after.prefix(32)) }
+        typing.canReplace = { self.after.first.map(Typing.endsWord) ?? true }
+        typing.insert = { self.before += $0 }
+        typing.erase = { if !self.before.isEmpty { self.before.removeLast() } }
+        typing.move = { distance in
+            if distance < 0 {
+                let tail = self.before.suffix(-distance)
+                self.after = String(tail) + self.after
+                self.before.removeLast(tail.count)
+            } else {
+                let head = self.after.prefix(distance)
+                self.before += head
+                self.after.removeFirst(head.count)
+            }
+        }
+        // Keep the saved touch offsets and appearance, without bringing
+        // personal words, snippets, or imported replacements into the trial.
+        let saved = Preferences.load()
+        var settings = Preferences()
+        settings.calibration = saved.calibration
+        settings.calibrationID = saved.calibrationID
+        settings.tapAreas = saved.tapAreas
+        settings.swipeSensitivity = saved.swipeSensitivity
+        settings.haptics = saved.haptics
+        settings.hapticStrength = saved.hapticStrength
+        settings.swipeHaptics = saved.swipeHaptics
+        settings.trailColor = saved.trailColor
+        settings.trailWidth = saved.trailWidth
+        settings.colors = saved.colors
+        settings.previews = saved.previews
+        settings.doubleSpace = saved.doubleSpace
+        settings.deleteDelay = saved.deleteDelay
+        settings.learnFromTyping = false
+        settings.learnSwipes = false
+        typing.apply(settings)
+    }
+}
+
+private struct KeyboardTrial:View {
+    // Resolve resources from the embedded keyboard only on opening this
+    // cover. Typing loads the tables on its worker and owns them for one visit.
+    @StateObject private var typing = Typing(url:Bundle.main.builtInPlugInsURL?
+        .appendingPathComponent("DuckingKeyboard.appex/model.tsv"),defaults:nil)
+    @State private var sample = TrialDocument()
+    @State private var hasEdited = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var empty:Bool { sample.before.isEmpty && sample.after.isEmpty }
+
+    private var prompt:Text {
+        if typing.deleteRestoresEdit { return Text("Press **Delete** to undo the correction.") }
+        if typing.canUndo { return Text("Tap **Undo** to restore your text.") }
+        if !hasEdited { return Text("Type **teh**, then press **Space**.") }
+        if typing.preferences.swipeSensitivity != .off {
+            return Text("Try swiping **hello** in one stroke.")
+        }
+        return Text("Tap a suggestion to finish a word.")
+    }
+
+    private func clear() {
+        sample.before = ""
+        sample.after = ""
+        hasEdited = false
+        typing.endSession()
+        typing.refresh()
+    }
+
+    var body:some View {
+        NavigationStack {
+            GeometryReader { bounds in
+                let compact = vertical == .compact
+                let layout = CalibrationExercise.placement(in:bounds,landscape:compact)
+                let height = SuggestionBar.keyboardHeight(compact:compact,width:layout.width)
+                let footer = min(layout.footer,22)
+                VStack(spacing:0) {
+                    VStack(alignment:.leading,spacing:16) {
+                        let caret = Text(verbatim:"│").foregroundColor(.accentColor)
+                        let content = empty ? Text("Try typing here").foregroundColor(.secondary)
+                                            : Text(verbatim:String(sample.after.prefix(80)))
+                        Text("\(Text(verbatim:String(sample.before.suffix(120))))\(caret)\(content)")
+                            .font(.title2)
+                            .lineLimit(compact ? 1 : 4).truncationMode(.head)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                            .accessibilityLabel(Text(verbatim:empty ? "Try typing here" : sample.before + sample.after))
+                            .accessibilityIdentifier("ducking.trialText")
+                            .privacySensitive()
+                        if !compact {
+                            ScrollView {
+                                VStack(alignment:.leading,spacing:16) {
+                                    prompt.contentTransition(.opacity)
+                                        .animation(reduceMotion ? nil : .smooth(duration:0.2),value:typing.canUndo)
+                                    Text("Sample text isn’t saved.")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }.frame(maxWidth:.infinity,alignment:.leading)
+                            }.scrollBounceBehavior(.basedOnSize)
+                        }
+                    }
+                    .frame(maxWidth:480,maxHeight:.infinity,alignment:.topLeading)
+                    .padding(.horizontal,24).padding(.vertical,compact ? 4 : 24)
+                    Board(typing:typing,localTrial:true,calibrationFooter:footer)
+                        .frame(width:layout.width,height:height+footer)
+                        .accessibilityElement(children:.contain)
+                        .accessibilityIdentifier("ducking.trialBoard")
+                        .padding(.leading,layout.leading).padding(.trailing,layout.trailing)
+                        .padding(.bottom,layout.bottom+layout.footer-footer)
+                }
+            }
+            .navigationTitle("Try Ducking")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !empty {
+                    ToolbarItem(placement:.topBarLeading) {
+                        Button("Clear",systemImage:"eraser",action:clear)
+                            .accessibilityIdentifier("ducking.trialClear")
+                    }
+                }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("ducking.trialDone")
+                }
+            }
+        }
+        .onAppear { sample.connect(typing) }
+        .onChange(of:typing.canUndo) { _,available in
+            if available { hasEdited = true }
+        }
+        .onDisappear { typing.endSession() }
     }
 }
 

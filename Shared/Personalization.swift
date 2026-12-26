@@ -828,7 +828,7 @@ struct CalibrationExercise: View {
         .frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 
-    private func placement(in bounds:GeometryProxy) -> CalibrationPlacement {
+    static func placement(in bounds:GeometryProxy,landscape:Bool) -> CalibrationPlacement {
         let safe = bounds.safeAreaInsets
         var divided = false
         #if os(iOS) && compiler(>=6.4)
@@ -844,7 +844,7 @@ struct CalibrationExercise: View {
 
     var body:some View {
         GeometryReader { bounds in
-            let layout = placement(in:bounds)
+            let layout = Self.placement(in:bounds,landscape:landscape)
             let height = SuggestionBar.keyboardHeight(compact:landscape,width:layout.width)
             VStack(spacing:0) {
                 if landscape {

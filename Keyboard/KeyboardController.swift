@@ -259,11 +259,7 @@ final class KeyboardController: UIInputViewController {
             guard let next = proxy.documentContextAfterInput?.first else { return true }
             return Typing.endsWord(next)
         }
-        let checker = UITextChecker()
-        typing.systemRecognizes = { word in
-            UITextChecker.hasLearnedWord(word) || checker.rangeOfMisspelledWord(in:word,range:NSRange(location:0,length:word.utf16.count),
-                startingAt:0,wrap:false,language:"en_US").location == NSNotFound
-        }
+        typing.useSystemSpelling()
         typing.insert = { [weak self] text in
             guard let self else { return }
             let proxy = textDocumentProxy

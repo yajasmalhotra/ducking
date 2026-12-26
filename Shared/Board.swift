@@ -665,6 +665,9 @@ struct Board: View {
     var switcher: AnyView? = nil
     var selectionFeedback: () -> Void = {}
     var systemBackdrop = false
+    // A temporary editor in setup. Keep typing and Undo, but don't
+    // bring in app handoffs, personal tools or their persistent settings.
+    var localTrial = false
     var allowPaste = false
     var autoFillSwitch: ((Bool) -> AnyView)? = nil
     @AppStorage("ducking.hand") private var hand = 0
@@ -755,7 +758,7 @@ struct Board: View {
     private let stripHeight = SuggestionBar.height
     private var portraitExtension: Bool {
         #if os(iOS)
-        (systemBackdrop || calibrating) && verticalSizeClass != .compact
+        (systemBackdrop || calibrating || localTrial) && verticalSizeClass != .compact
         #else
         false
         #endif
@@ -1066,8 +1069,8 @@ struct Board: View {
         }
         #if os(iOS)
         .overlay {
-            ContactSurface(narrow:narrow,isCalibration:calibrating,calibrationFeedback:calibrating ? typing.preferences.keyImpact : nil,
-                           swipeImpact:systemBackdrop && !calibrating && !showingSymbols && !typing.field.literal &&
+            ContactSurface(narrow:narrow,isCalibration:calibrating,calibrationFeedback:calibrating || localTrial ? typing.preferences.keyImpact : nil,
+                           swipeImpact:(systemBackdrop || localTrial) && !calibrating && !showingSymbols && !typing.field.literal &&
                                !typing.protectedInput && choices.isEmpty && !trackpad ? typing.preferences.swipeImpact : nil,
                            origin:CGPoint(x:outerInset,y:topSlop),grid:tapGrid(w,h),register:registerGrid,
                            highlightMargins:systemBackdrop && marginGuideVisible,
@@ -1409,7 +1412,7 @@ struct Board: View {
                 else { selectionActions }
                 toolsButton
             } else {
-                let action = shortcut.visible(pasteEnabled:allowPaste,
+                let action = (localTrial ? SuggestionBar.Shortcut.automatic : shortcut).visible(pasteEnabled:allowPaste,
                         hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo,
                         canReview:shortcut == .quickFix && typing.canReview)
                 if let action {
@@ -1451,7 +1454,7 @@ struct Board: View {
                     Divider().frame(height:24)
                     emojiButton(match).frame(width:46)
                 }
-                toolsButton
+                if !localTrial { toolsButton }
             }
         }.frame(maxWidth:.infinity).frame(height:stripHeight)
     }
@@ -1482,7 +1485,7 @@ struct Board: View {
             }.accessibilityLabel("Quick Fix").accessibilityHint("Preview a sentence edit")
         case .undo:
             Button { typing.undoLast() } label: {
-                Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
+                Image(systemName:"arrow.uturn.backward").font(.system(size:18)).frame(width:44,height:44)
             }.accessibilityLabel("Undo last edit")
         }
     }
@@ -1728,9 +1731,11 @@ struct Board: View {
                 Button(marginGuideVisible ? "Hide side tap areas" : "Show side tap areas") {
                     if systemBackdrop { guideHidden.toggle() } else { showMargins.toggle() }
                 }
-                Button("Reset touch learning",role:.destructive) { typing.resetTouchLearning() }
-                Button("Reset typing habits",role:.destructive) { typing.resetTypingHabits() }
-                Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
+                if !localTrial {
+                    Button("Reset touch learning",role:.destructive) { typing.resetTouchLearning() }
+                    Button("Reset typing habits",role:.destructive) { typing.resetTypingHabits() }
+                    Button("Reset correction memory",role:.destructive) { typing.resetPreferences() }
+                }
             }
             if let switcher { switcher.frame(width:w*1.12) }
             if !address && !typing.field.literal && searchHeader == nil {
@@ -1932,7 +1937,7 @@ struct Board: View {
     var body: some View {
         GeometryReader { bounds in
             let narrow = hand != 0 && portraitExtension && !typing.field.numeric && !toolsOpen &&
-                !calibrating && searchHeader == nil && !emoji && bounds.size.width >= 360
+                !calibrating && !localTrial && searchHeader == nil && !emoji && bounds.size.width >= 360
             let gap = narrow ? min(68,bounds.size.width-312) : 0
             let w = max(1,(bounds.size.width-gap-2*outerInset)/10)
             let reserve = portraitExtension ? SuggestionBar.portraitReserve : stripHeight
@@ -1975,12 +1980,12 @@ struct Board: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(ink)
-        .padding(.bottom,calibrating ? calibrationFooter : systemBackdrop ? 0 : 3)
+        .padding(.bottom,calibrating || localTrial ? calibrationFooter : systemBackdrop ? 0 : 3)
         // The light calibration screen has a white background behind white keycaps.
-        .modifier(KeyboardMaterial(opaque:reduceTransparency || (calibrating && !dark),
+        .modifier(KeyboardMaterial(opaque:reduceTransparency || ((calibrating || localTrial) && !dark),
                                    dark:dark,systemBackdrop:systemBackdrop))
         .task(id:typing.permitsTextTools) {
-            guard !calibrating, searchHeader == nil, typing.permitsTextTools else {
+            guard !calibrating, !localTrial, searchHeader == nil, typing.permitsTextTools else {
                 pending = nil
                 return
             }

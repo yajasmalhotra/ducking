@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if os(iOS)
+import UIKit
+#endif
 
 // Some forms mark every single-character box as a fresh OTP field.
 // Recognize the immediate focus hop after a manual key without storing
@@ -703,6 +706,15 @@ final class Typing: ObservableObject {
     private var skipCorrection = false
     var canReplace: () -> Bool = { true }
     var systemRecognizes: (String) -> Bool = { _ in false }
+    #if os(iOS)
+    @MainActor func useSystemSpelling() {
+        let checker = UITextChecker()
+        systemRecognizes = { word in
+            UITextChecker.hasLearnedWord(word) || checker.rangeOfMisspelledWord(in:word,range:NSRange(location:0,length:word.utf16.count),
+                startingAt:0,wrap:false,language:"en_US").location == NSNotFound
+        }
+    }
+    #endif
 
     convenience init(url: URL?, defaults: UserDefaults? = .standard) {
         self.init(defaults:defaults) {
@@ -1574,7 +1586,7 @@ final class Typing: ObservableObject {
         if before == snapshot, !field.literal {
             // A spelling or phrase edit is reversible even if it can't
             // teach a rejection. Other Undo actions have no edit label.
-            if let change = undo, !change.edit.isEmpty, undoLast(fromDelete:true) { return 0 }
+            if deleteRestoresEdit, undoLast(fromDelete:true) { return 0 }
             if justSwiped, committed, !replacing.isEmpty, before.hasSuffix(replacing), canReplace() {
                 count = replacing.count
             }
@@ -1648,6 +1660,7 @@ final class Typing: ObservableObject {
         return true
     }
     var canUndo: Bool { undo != nil }
+    var deleteRestoresEdit:Bool { undo?.edit.isEmpty == false }
     private func reject(_ original:String, correction:String) {
         memory.recordRepair(original,as:nil)
         memory.remember(original,correction)

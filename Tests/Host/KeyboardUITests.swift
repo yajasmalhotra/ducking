@@ -3548,6 +3548,102 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(skip.exists)
     }
 
+    @MainActor func testLocalTrial() throws {
+        try localTrial(large:false)
+    }
+
+    @MainActor func testLocalTrialLargeText() throws {
+        try localTrial(large:true)
+    }
+
+    // No visit to Settings or installed keyboard required. Drive the live
+    // grid by touch so the field can't silently fall back to Apple's keys.
+    @MainActor private func localTrial(large:Bool) throws {
+        let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
+        app.launchArguments = ["--ducking-first-launch"]
+        if large { app.launchArguments.append("--ducking-welcome-large-text") }
+        app.launch()
+        let skip = app.buttons["ducking.skipCalibration"]
+        guard skip.waitForExistence(timeout:5) else { return XCTFail("Missing welcome screen") }
+        skip.tap()
+        let start = app.buttons["ducking.tryLocal"].firstMatch
+        let board = app.descendants(matching:.any)["ducking.trialBoard"].firstMatch
+        let draft = app.staticTexts["ducking.trialText"].firstMatch
+        let clear = app.buttons["ducking.trialClear"].firstMatch
+        let done = app.buttons["ducking.trialDone"].firstMatch
+        let name = large ? "LocalTrialLarge" : "LocalTrial"
+        guard app.staticTexts["Add your keyboard"].waitForExistence(timeout:5) else {
+            return XCTFail("Expected setup after skipping calibration")
+        }
+        for _ in 0..<6 {
+            if start.exists && start.isHittable { break }
+            app.swipeUp(velocity:.slow)
+        }
+        guard start.exists && start.isHittable else { return XCTFail("Trial unreachable from setup") }
+        captureScreen(name+"Setup")
+        start.tap()
+        guard board.waitForExistence(timeout:5), draft.waitForExistence(timeout:3) else {
+            captureScreen(name+"Missing")
+            return XCTFail("Missing trial keyboard or sample")
+        }
+        XCTAssertEqual(draft.label,"Try typing here")
+        XCTAssertTrue(done.isHittable)
+        captureScreen(name+"Empty")
+        // Offset the four rows by the suggestion strip, independent of
+        // the amount of vertical space used by the instructions.
+        let height = board.frame.height
+        let pitch:CGFloat = board.frame.width < 420 ? 54 : 56
+        func tap(_ x:CGFloat,_ row:Int) {
+            let y = 44+(CGFloat(row)+0.5)*pitch
+            board.coordinate(withNormalizedOffset:CGVector(dx:x,dy:y/height)).tap()
+        }
+        tap(0.45,0) // T
+        tap(0.25,0) // E
+        tap(0.60,1) // H
+        XCTAssertTrue(draft.wait(for:\.label,toEqual:"Teh",timeout:3))
+        tap(0.50,3) // Space
+        XCTAssertTrue(draft.wait(for:\.label,toEqual:"The ",timeout:3))
+        captureScreen(name+"Corrected")
+        XCTAssertFalse(app.buttons["Keyboard tools"].exists)
+        XCTAssertTrue(app.buttons["Undo last edit"].firstMatch.isHittable)
+        tap(0.93,2) // Delete
+        XCTAssertTrue(draft.wait(for:\.label,toEqual:"Teh",timeout:3))
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        XCTAssertTrue(draft.wait(for:\.label,toEqual:"Try typing here",timeout:3))
+        // Exercise a transposition with iOS spelling checks and leave
+        // text in place to distinguish dismissal from Clear.
+        tap(0.25,0) // E
+        tap(0.30,2) // X
+        tap(0.10,1) // A
+        tap(0.45,0) // T
+        tap(0.40,2) // C
+        XCTAssertTrue(draft.wait(for:\.label,toEqual:"Exatc",timeout:3))
+        tap(0.50,3)
+        XCTAssertTrue(draft.wait(for:\.label,toEqual:"Exact ",timeout:3))
+        done.tap()
+        XCTAssertTrue(board.waitForNonExistence(timeout:4))
+        XCTAssertTrue(app.buttons["ducking.settings"].waitForExistence(timeout:4))
+        XCTAssertTrue(start.isHittable)
+        start.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout:5))
+        XCTAssertEqual(draft.label,"Try typing here")
+        if !large {
+            // This straight T → O stroke requires the full swipe model.
+            let row = (44+pitch/2)/height
+            let from = board.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:row))
+            let to = board.coordinate(withNormalizedOffset:CGVector(dx:0.85,dy:row))
+            from.press(forDuration:0.025,thenDragTo:to,
+                       withVelocity:XCUIGestureVelocity(rawValue:780),thenHoldForDuration:0)
+            XCTAssertTrue(draft.wait(for:\.label,toEqual:"To",timeout:3))
+            captureScreen(name+"Swiped")
+            tap(0.93,2)
+            XCTAssertTrue(draft.wait(for:\.label,toEqual:"Try typing here",timeout:3))
+        }
+        done.tap()
+        XCTAssertTrue(app.buttons["ducking.openPractice"].waitForExistence(timeout:4))
+    }
+
     @MainActor func testSetupReturnLargeText() throws {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         app.launchArguments = ["--ducking-first-launch","--ducking-welcome-large-text"]
@@ -3558,16 +3654,23 @@ final class KeyboardUITests: XCTestCase {
         let heading = app.staticTexts["Add your keyboard"]
         XCTAssertTrue(heading.waitForExistence(timeout:4))
         let help = app.buttons["Already on Ducking’s settings page?"].firstMatch
+        let openSettings = app.buttons["ducking.settings"]
+        // At AX5 the disclosure may be partially visible while its center
+        // is still behind the fixed Open Practice button.
+        func visible() -> Bool {
+            help.exists && help.isHittable && help.frame.midY < openSettings.frame.minY - 20
+        }
         for _ in 0..<6 {
-            if help.exists && help.isHittable { break }
+            if visible() { break }
             app.swipeUp(velocity:.slow)
         }
-        guard help.exists && help.isHittable else { return XCTFail("Cannot reach setup help at AX5") }
+        guard visible() else { return XCTFail("Cannot reach setup help at AX5") }
         help.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "On Ducking’s settings page")).firstMatch.waitForExistence(timeout:3))
         app.swipeUp()
         XCTAssertFalse(heading.isHittable)
         captureScreen("ScrolledSetup")
-        app.buttons["ducking.settings"].tap()
+        openSettings.tap()
         let settings = XCUIApplication(bundleIdentifier:"com.apple.Preferences")
         XCTAssertTrue(settings.wait(for:.runningForeground,timeout:8))
         app.activate()
@@ -3748,12 +3851,12 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(app.buttons["ducking.resumeSetup"].exists)
     }
 
-    @MainActor private func launchPractice(largeGuide:Bool = false) throws -> XCUIApplication {
+    @MainActor private func launchPractice(largeGuide:Bool = false,anySize:Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier:"com.yajasmalhotra.ducking")
         app.launchArguments = ["--ducking-first-launch"]
         if largeGuide { app.launchArguments.append("--ducking-guide-large-text") }
         app.launch()
-        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        guard anySize || app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
         let skip = app.buttons["ducking.skipCalibration"]
         XCTAssertTrue(skip.waitForExistence(timeout:5))
         skip.tap()
@@ -3768,7 +3871,7 @@ final class KeyboardUITests: XCTestCase {
     // Run on a fresh simulator without Ducking in the keyboard list.
     // Use real Apple key presses to catch a false success on the right word.
     @MainActor func testPracticeWithAppleKeyboard() throws {
-        let app = try launchPractice()
+        let app = try launchPractice(anySize:true)
         let letter = app.keys["H"]
         guard letter.waitForExistence(timeout:8) else { throw XCTSkip("Requires Apple’s English keyboard") }
         // Apple's first-use QuickPath overlay can cover keys that already
