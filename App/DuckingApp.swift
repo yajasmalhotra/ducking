@@ -1159,8 +1159,26 @@ struct ExplainDuckingCodes:AppIntent {
     static let supportedModes:IntentModes = .background
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        let steps = String(localized:"Tap the empty code field. If you requested the code and trust the site, tap the matching suggestion above Ducking. If it’s missing, copy just the code from Messages or Mail and paste it into the field.")
+        let steps = String(localized:"Tap the empty code field. Check the site and tap the matching code above the keyboard, even if iOS shows its own keyboard. If it’s missing, copy just the code from Messages or Mail and paste it into the field.")
         return .result(value:steps,dialog:IntentDialog(full:"\(steps)",systemImageName:"key.fill"))
+    }
+}
+
+// Keep the editor in front while the user configures the automation.
+// No notification, pending offer or editor state is an input to this intent.
+struct ExplainDuckingCodeSetup:AppIntent {
+    static let title:LocalizedStringResource = "Explain Code Suggestion Setup"
+    static let description = IntentDescription("Hear the one-time setup steps while you’re editing a shortcut.")
+    static let supportedModes:IntentModes = .background
+
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
+        let steps:String
+        if #available(iOS 27.0, *) {
+            steps = String(localized:"In Shortcuts, add a Notification automation. Choose Messages and your mail app. Set the filter to Message contains code. Add Ducking’s Suggest Sign-In Code action. Tap Message text, Select Variable, then Notification. Tap the blue variable and choose Body. Go back to save.")
+        } else {
+            steps = String(localized:"In Shortcuts, add a Message or Email automation. Leave Sender empty. Enter code in Message Contains or Subject Contains. Choose Run Immediately. Add Ducking’s Suggest Sign-In Code action. For Message text, select the incoming text or email subject variable. Save the automation.")
+        }
+        return .result(value:steps,dialog:IntentDialog(full:"\(steps)",systemImageName:"bell.badge"))
     }
 }
 
@@ -1194,6 +1212,10 @@ struct DuckingShortcuts:AppShortcutsProvider {
                     phrases:["How do I fill a code with \(.applicationName)",
                              "Explain verification codes in \(.applicationName)"],
                     shortTitle:"Verification code help",systemImageName:"message")
+        AppShortcut(intent:ExplainDuckingCodeSetup(),
+                    phrases:["How do I set up code suggestions in \(.applicationName)",
+                             "Explain code setup in \(.applicationName)"],
+                    shortTitle:"Code setup steps",systemImageName:"bell.badge")
     }
 }
 
@@ -1420,7 +1442,7 @@ private struct AutoFillGuide:View {
                     Text("Tap AutoFill & Passwords above. Turn on AutoFill Passwords and Passkeys and choose Passwords, 1Password, Bitwarden or another installed provider. iOS switches keyboards for secure fields.")
                 }
                 DisclosureGroup("Use Gmail with Apple Mail") {
-                    Text("Open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
+                    Text("For Apple Mail, open Settings → Apps → Mail → Mail Accounts → Add Account. Choose Google, sign in and turn on Mail.")
                 }
                 DisclosureGroup("Codes in separate boxes") {
                     Text("Tap the first empty box, then tap the code. If the app accepts only one digit, type the rest. To see a pending offer again after typing, clear all the boxes and tap the first one.")
@@ -1433,6 +1455,8 @@ private struct AutoFillGuide:View {
                                 "Hear the steps without leaving the sign-in screen. Keep the code to yourself.")
                     siriExample("“Siri, show Ducking AutoFill help.”",
                                 "Open this guide to set up passwords or share a code.")
+                    siriExample("“Siri, explain code setup in Ducking.”",
+                                "Hear the steps while you stay in Shortcuts.")
                 }
             }
         }
@@ -1557,8 +1581,8 @@ private struct CodeAutomationGuide:View {
         List {
             Section {
                 Text(source == .alerts
-                     ? "Set up once for all senders. Shortcuts shares any matching alert text with Ducking on this iPhone. Tap a suggested code to fill it."
-                     : "Set up once for this source. Codes from any sender can appear above Ducking for you to tap.")
+                     ? "Set up once for all senders. Shortcuts shares matching alert text with Ducking on this iPhone. Only tap a code you requested for the site you’re on."
+                     : "Set up once for this source. Any sender can match. Only tap a code you requested for the site you’re on.")
                     .padding(.vertical,4)
                 NavigationLink {
                     CodeSharingGuide()
@@ -1591,18 +1615,19 @@ private struct CodeAutomationGuide:View {
             } header: {
                 Text("Set up in Shortcuts")
             } footer: {
-                Text("Any sender can match this filter. Only tap a code you requested for the site you’re on. Keep your iPhone unlocked during sign-in.")
+                Text("For help in Shortcuts, say “Siri, explain code setup in Ducking.”")
             }
             Section {
                 DisclosureGroup("Already set up a sender?") {
                     Text("Edit your existing Message or Email automation. Remove the Sender condition and keep just Message contains code or Subject contains code. Disable duplicate automations.")
                 }
                 DisclosureGroup("How suggestions work") {
-                    Text("Shortcuts passes matching text to Ducking on this iPhone. One code can appear for 60 seconds. Ducking can’t verify the sender or the site. It won’t replace a pending code or send the text to AI.")
+                    Text("Keep your iPhone unlocked. A code can arrive before you tap the field. The suggestion appears only in an empty verification field and expires after 60 seconds. Ducking can’t verify the sender or site. It won’t replace a pending code or send text to AI.")
                 }
                 DisclosureGroup("No code appeared?") {
+                    Text("If iOS shows its keyboard, use the matching suggestion there if available. Next time, try letting the alert arrive before tapping the empty code field.")
                     Text(source == .alerts
-                         ? "Keep Ducking selected. The filter matches “code” in the alert body. Hidden previews, shortened alerts and subject-only codes can be missed. For Mail, try the Email trigger instead."
+                         ? "The filter matches “code” in the alert body. Hidden previews, shortened alerts and subject-only codes can be missed. For Mail, try the Email trigger instead."
                          : "Choose Run Immediately if offered. Check that the filtered text includes “code” and the variable includes the labeled code. Keep Ducking selected in an empty verification field.")
                 }
             }

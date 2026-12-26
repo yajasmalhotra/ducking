@@ -910,6 +910,13 @@ final class KeyboardUITests: XCTestCase {
         let withOffer = try await help()
         XCTAssertEqual(withOffer,directions)
         XCTAssertFalse(withOffer.contains(where: \.isNumber))
+        let result = try await actions["ExplainDuckingCodeSetup"].makeIntent().run()
+        let setup:String = try result.value
+        XCTAssertTrue(setup.contains("Notification") && setup.contains("Body"))
+        XCTAssertTrue(setup.contains("Message contains code") && setup.contains("Select Variable"))
+        XCTAssertFalse(setup.contains(where:\.isNumber))
+        XCTAssertEqual(host.state,.runningForeground)
+        XCTAssertEqual(field.value as? String,"Write here")
         XCTAssertTrue(offer.isHittable)
         captureScreen("HelpReturned")
         offer.tap()
@@ -932,8 +939,10 @@ final class KeyboardUITests: XCTestCase {
         try reveal(section,in:app)
         if large { XCTAssertGreaterThan(section.frame.height,65) }
         section.tap()
-        let examples = ["how do I fill a code with Ducking", "show Ducking AutoFill help"]
-        for (i,phrase) in examples.enumerated() {
+        let examples = [("how do I fill a code with Ducking","sign-in screen"),
+                        ("show Ducking AutoFill help","Open this guide"),
+                        ("explain code setup in Ducking","stay in Shortcuts")]
+        for (i,(phrase,hint)) in examples.enumerated() {
             let example = app.descendants(matching:.any).matching(
                 NSPredicate(format:"label CONTAINS[c] %@",phrase)).firstMatch
             // A clipped row can already be hittable. Scroll until its
@@ -946,7 +955,7 @@ final class KeyboardUITests: XCTestCase {
                 start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.2)
             }
             guard example.exists else { return XCTFail("Missing example") }
-            XCTAssertTrue(example.label.contains(i == 0 ? "sign-in screen" : "Open this guide"))
+            XCTAssertTrue(example.label.contains(hint))
             XCTAssertGreaterThanOrEqual(example.frame.minY,bar.frame.maxY)
             XCTAssertLessThanOrEqual(example.frame.maxY,app.frame.maxY-34)
             XCTAssertTrue(app.frame.contains(example.frame))
@@ -2016,6 +2025,30 @@ final class KeyboardUITests: XCTestCase {
             XCTAssertTrue(discard.waitForNonExistence(timeout:4))
             host.buttons["Clear"].tap()
         }
+
+        // Optional second app on the same notification automation. The alert
+        // arrives on the sign-in screen before the user selects the field.
+        if ProcessInfo.processInfo.environment["DUCKING_MAIL_FIXTURE"] == "1" {
+            host.launchArguments = ["--field=textcode","--wait-for-code"]
+            host.launch()
+            XCTAssertTrue(field.waitForExistence(timeout:5))
+            XCTAssertFalse(host.staticTexts["keyboardShown"].exists)
+            print("READY_FOR_MAIL")
+            XCTAssertFalse(host.staticTexts["keyboardShown"].waitForExistence(timeout:6))
+            XCTAssertEqual(host.state,.runningForeground)
+            field.tap()
+            let mail = host.buttons["Insert code ending in 68"]
+            guard mail.waitForExistence(timeout:12) else {
+                captureScreen("MissingMail")
+                return XCTFail("Missing offer after focusing the field")
+            }
+            expectText(field,"Write here")
+            captureScreen("ReceivedMail")
+            mail.tap()
+            expectText(field,"018568")
+            host.buttons["Clear"].tap()
+            XCTAssertTrue(mail.waitForNonExistence(timeout:4))
+        }
     }
 
     @MainActor func testAutomaticCodeSuggestion() async throws {
@@ -2092,7 +2125,17 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(offer.exists)
         host.buttons["Discard code"].tap()
         XCTAssertTrue(existing.waitForNonExistence(timeout:4))
-        try await actions["SuggestSignInCodeIntent"].makeIntent(message:message).run()
+        let preview = message.replacingOccurrences(of:"Valid for",with:"This code will expire in")
+        // A repeated code from a subject and body is one suggestion only
+        // when they agree exactly, including letter case and leading zeros.
+        let suggest = actions["SuggestSignInCodeIntent"]
+        try await suggest.makeIntent(message:message).run()
+        XCTAssertTrue(offer.waitForExistence(timeout:4))
+        host.buttons["Discard code"].tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout:4))
+        try await suggest.makeIntent(message:"Your login code is 00RT6B\r\n"+preview).run()
+        XCTAssertFalse(host.buttons["Discard code"].waitForExistence(timeout:1))
+        try await suggest.makeIntent(message:"Your login code is 00rT6B\r\n"+preview).run()
         XCTAssertTrue(offer.waitForExistence(timeout:4))
         XCTAssertEqual(host.state,.runningForeground)
         XCTAssertFalse(host.buttons["Switch for AutoFill"].exists || host.buttons["Show code on ABC"].exists)

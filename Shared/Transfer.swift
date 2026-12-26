@@ -209,18 +209,13 @@ enum IncomingVerification {
               conflict.firstMatch(in:message,range:NSRange(message.startIndex...,in:message)) == nil else { return nil }
         let lines = message.components(separatedBy:"\n")
         guard lines.count <= 64 else { return nil }
-        func hasDigit(_ line:String) -> Bool { line.utf8.contains { (48...57).contains($0) } }
-        guard let first = lines.firstIndex(where:hasDigit),
-              let last = lines.lastIndex(where:hasDigit) else { return nil }
+        if let code = labeledCode(in:lines[...]) { return code }
 
-        // Every digit must fall inside ONE complete, recognized selection.
-        // This permits a known expiry notice but never picks the first of
-        // several numbers, even if the others are in an unrelated footer.
-        // Only look back to allow a heading and at most one blank line.
-        for start in stride(from:first,through:max(0,first-2),by:-1) {
-            let excerpt = lines[start...last].joined(separator:"\n")
-            if let code = SharedCodeSelection.labeledCode(in:excerpt) { return code }
-        }
+        // Some mail previews repeat the code in the subject and the body.
+        // Both must independently qualify. Compare canonical tokens, never
+        // numeric values or suffixes. Don't recursively split a thread.
+        if lines.count > 1, let subject = SharedCodeSelection.labeledCode(in:lines[0]),
+           let body = labeledCode(in:lines.dropFirst()), subject.value == body.value { return body }
 
         // A service name followed by "code" is ambiguous across senders.
         // Require a second sentence about sign-in or secrecy and match the
@@ -231,6 +226,29 @@ enum IncomingVerification {
               let range = Range(capture,in:message) else { return nil }
         return VerificationCode(String(message[range]))
     }
+
+    private static func labeledCode(in lines:ArraySlice<String>) -> VerificationCode? {
+        func hasDigit(_ line:String) -> Bool { line.utf8.contains { (48...57).contains($0) } }
+        guard let first = lines.firstIndex(where:hasDigit),
+              let last = lines.lastIndex(where:hasDigit) else { return nil }
+
+        // Every digit in this part must belong to one recognized selection,
+        // including any expiry notice. Allow a heading and one blank line.
+        for start in stride(from:first,through:max(lines.startIndex,first-2),by:-1) {
+            let excerpt = lines[start...last].joined(separator:"\n")
+            guard excerpt.utf8.count <= 240 else { break }
+            let normalized = mailExpiry.stringByReplacingMatches(in:excerpt,
+                range:NSRange(excerpt.startIndex...,in:excerpt),withTemplate:"$1Valid for ")
+            if let code = SharedCodeSelection.labeledCode(in:normalized) { return code }
+        }
+        return nil
+    }
+
+    // Only rewrite the introductory words of an expiry sentence. Keep all
+    // digits and let the existing grammar validate the duration and suffix.
+    private static let mailExpiry = try! NSRegularExpression(
+        pattern:#"([.!] +|\n[ \t]*)(?:it|this code) (?:will expire in|is valid for the next) (?=[0-9])"#,
+        options:.caseInsensitive)
 
     private static let serviceCode:NSRegularExpression = {
         let service = #"(?:[a-z][a-z'-]{0,29} ){0,2}code"#
@@ -255,7 +273,7 @@ enum IncomingVerification {
         let thread = #"\b(?:re|fw|fwd|wrote)[ \t]*:|\b(?:forwarded|original message)\b"#
         let payment = #"\b(?:(?:credit|debit|gift|master)?cards?|cvv2?|cvc2?|payment|purchase|transaction)\b"#
         let commerce = #"\b(?:promo(?:tion(?:al)?)?|discount|coupon|voucher|redeem|referral|tracking|shipment|delivery|pickup|parcel|postal|zip|order|gift|reward|prize)\b"#
-        let stale = #"\b(?:previous|expired|invalid|revoked|cancelled|canceled|obsolete|no longer valid|not valid|old (?:verification|security|otp|code))\b"#
+        let stale = #"\b(?:previous|expired|invalid|revoked|cancelled|canceled|obsolete|no longer valid|not valid|old\s+(?:verification|security|otp|code|passcode|authentication|(?:sign|log)[\s\u2011-]?in|one[\s\u2011-]?time))\b"#
         return try! NSRegularExpression(pattern:[address,thread,payment,commerce,stale].joined(separator:"|"),
                                         options:.caseInsensitive)
     }()

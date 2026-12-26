@@ -2827,6 +2827,17 @@ do {
     expect(SharedCodeSelection(text:mail) == nil && SharedCodeSelection.labeledCode(in:mail) == nil,
            "automation support does not broaden manual Share, Paste or Review")
     let login = "Your verification code is 031459"
+    for (input,value) in [
+        ("Your Example login code is 00rT6B\r\n\r\n"+mail,"00rT6B"),
+        ("031-459 is your sign-in code.\nHello,\n\nEnter 031\u{202f}459 to sign in.\nThis code will expire in 10 minutes.\nThanks","031459"),
+        (login+"\n\nVerification code:\n031 459","031459"),
+        ("Your sign-in code is 005-201. It will expire in 1 minute. Never share it.","005201"),
+        ("Verification code:\n008124\nThis code is valid for the next 15 minutes.","008124")
+    ] {
+        expect(IncomingVerification.code(in:input)?.value == value,"recognize a single code across a mail subject and body or expiry notice")
+        expect(SharedCodeSelection(text:input) == nil && SharedCodeSelection.labeledCode(in:input) == nil,
+               "mail parsing stays out of manual sharing, pasting and review")
+    }
     for input in [
         "Hello,\n031459\nRegards", "Order number:\n031459\nThanks", "Your password is 123456.",
         "Example code: 123456", "613527 is your Example code.", "Your code is 018009. Enjoy!",
@@ -2841,6 +2852,16 @@ do {
         "Your Example code is 012345. Never share it.\nhttps://example.test",
         "Fwd: Your Example code is 012345. Never share it.",
         "OTP: 012345\n"+login, login+"\n031459", "Ticket 12\n"+login, login+"\nA1bc23",
+        "Your login code is 00RT6B\n"+mail, "Your login code is 00rT6B\n"+mail+"\nTicket 12",
+        login+"\nYour sign-in code is 031458", login+"\nYour sign-in code is 31459",
+        login+"\n\n031 459", login+"\n"+login+"\n"+login, login+"\nTicket 031459\n"+login,
+        login+"\nPayment approval\n"+login, login+"\nYour previous code\n"+login,
+        login+"\nYour old sign-in code is 031459", "Your old login code is 031459\n"+login,
+        login+"\nYour old one\u{2011}time passcode is 031459",
+        login+"\n"+login+"\n@example.test #031459", login+"\n"+login+"\nhttps://example.test",
+        login+"\n"+login+"\nExpires in 10 minutes.\nOTP: 111111",
+        login+". It will expire in 0001 minutes.", login+". It will expire in 10 minutes. Call 123456.",
+        login+". This code is valid for the next 0 minutes.", login+"\nIt will expire in 10 minutes.\n1234",
         login+"\nSecond OTP: 012 345", login+"\nIt expires in 10 minutes.\n0045",
         login+"\n@example.test #031459", login+"\nPlease visit example.test",
         "https://example.test\n"+login, login+"\nCall tel:555555", "Re: Login\n"+login,

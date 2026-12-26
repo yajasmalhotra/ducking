@@ -102,7 +102,8 @@ import WebKit
             .padding()
             .onAppear {
                 focused = !delayedFocus && scenario != "--field=signin" && scenario != "--field=webcode" &&
-                    !ProcessInfo.processInfo.arguments.contains("--share-sample")
+                    !ProcessInfo.processInfo.arguments.contains("--share-sample") &&
+                    !ProcessInfo.processInfo.arguments.contains("--wait-for-code")
             }
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--measure-presentation"),
