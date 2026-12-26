@@ -97,6 +97,11 @@ struct Personalization: View {
                         Label("Import from Apple",systemImage:"square.and.arrow.down")
                     }
                     #if os(iOS)
+                    Toggle(isOn:binding(\.suggestRecentPaste)) {
+                        Text("Suggest recent pastes")
+                        Text("With Full Access, show a shortcut for copied links and text, or a paste tip for images. Contents stay hidden.")
+                            .font(.footnote).foregroundStyle(Color.duckingDetail)
+                    }
                     NavigationLink {
                         WritingTools(settings:settings,save:{ next in update { $0 = next } })
                     } label: {

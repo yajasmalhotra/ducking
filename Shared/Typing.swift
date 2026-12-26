@@ -267,7 +267,32 @@ enum WritingSelection {
     }
 }
 
+// UIKit exposes a change number, not the time of the copy. Store only
+// that number and a fixed first-seen deadline across keyboard launches.
+struct PasteWindow:Codable,Equatable {
+    let change:Int
+    private(set) var deadline:Date
+
+    init(change:Int,now:Date) {
+        self.change = change
+        deadline = now.addingTimeInterval(60)
+    }
+    func available(_ current:Int,now:Date) -> Bool {
+        let remaining = deadline.timeIntervalSince(now)
+        return change == current && remaining > 0 && remaining <= 60
+    }
+    mutating func dismiss() { deadline = .distantPast }
+}
+
+struct RecentPaste:Equatable {
+    enum Kind { case text, link, urlOnly, image }
+    let id = UUID()
+    let kind:Kind
+}
+
 final class Typing: ObservableObject {
+    @Published var recentPaste:RecentPaste?
+    var finishPaste:(RecentPaste,String?) -> Void = { _,_ in }
     enum LetterCase:String, CaseIterable {
         case upper = "UPPERCASE", lower = "lowercase", words = "Capitalize Words", sentence = "Sentence case"
         func apply(_ text:String) -> String {

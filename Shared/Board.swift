@@ -1417,6 +1417,12 @@ struct Board: View {
                 if let offer = typing.selectionSpelling { selectedStrip(offer) }
                 else { selectionActions }
                 toolsButton
+            } else if let paste = typing.recentPaste, allowPaste, !localTrial, !typing.canUndo,
+                      typing.inlineActions.isEmpty {
+                #if os(iOS)
+                recentPasteBar(paste)
+                toolsButton
+                #endif
             } else {
                 let action = (localTrial ? SuggestionBar.Shortcut.automatic : shortcut).visible(pasteEnabled:allowPaste,
                         hasSnippets:!typing.preferences.snippets.isEmpty,canUndo:typing.canUndo,
@@ -1466,6 +1472,39 @@ struct Board: View {
     }
 
     #if os(iOS)
+    @ViewBuilder private func recentPasteBar(_ offer:RecentPaste) -> some View {
+        if offer.kind == .image {
+            // UITextDocumentProxy cannot send an attachment or invoke
+            // the host's Paste command. Never decode the image here.
+            Label("Image copied · Hold field → Paste",systemImage:"photo")
+                .font(.system(size:15)).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth:.infinity).padding(.leading,8)
+                .accessibilityLabel("Image copied. Touch and hold the field and choose Paste.")
+        } else {
+            let link = offer.kind != .text
+            Label(link ? "Link copied" : "Text copied",systemImage:link ? "link" : "doc.on.doc")
+                .font(.system(size:16)).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth:.infinity).padding(.leading,6)
+            Group {
+                if offer.kind == .urlOnly {
+                    PasteButton(payloadType:URL.self) { items in
+                        typing.finishPaste(offer,items.first?.absoluteString)
+                    }
+                } else {
+                    PasteButton(payloadType:String.self) { items in
+                        typing.finishPaste(offer,items.first)
+                    }
+                }
+            }
+            .labelStyle(.titleOnly).buttonStyle(.glassProminent).controlSize(.regular)
+            .accessibilityLabel(link ? "Paste link" : "Paste text")
+            .id(offer.id)
+        }
+        Button { typing.finishPaste(offer,nil) } label: {
+            Image(systemName:"xmark").font(.system(size:15,weight:.medium)).frame(width:44,height:44)
+        }.accessibilityLabel("Dismiss paste suggestion")
+    }
+
     private var pasteButton: some View {
         PasteButton(payloadType:String.self) { values in
             guard let first = values.first else { return }

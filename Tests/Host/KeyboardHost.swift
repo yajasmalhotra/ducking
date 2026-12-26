@@ -83,6 +83,11 @@ import WebKit
                 } else {
                     sample
                 }
+                #if targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--recent-paste") {
+                    RecentPasteSamples()
+                }
+                #endif
                 if keyboardShown {
                     Text("Keyboard visible").accessibilityIdentifier("keyboardShown")
                 }
@@ -320,6 +325,33 @@ private struct CheckoutFields:View {
         .onAppear { focus = .phone }
     }
 }
+
+#if targetEnvironment(simulator)
+private struct RecentPasteSamples:View {
+    private func copy(_ item:[String:Any]) {
+        UIPasteboard.general.setItems([item],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(60)])
+    }
+
+    var body:some View {
+        HStack {
+            Button("Copy URL") {
+                let link = "https://example.org/A%20B?q=12#part"
+                copy(["public.url":URL(string:link)!,"public.utf8-plain-text":link])
+            }
+            Button("Copy link") { copy(["public.utf8-plain-text":"https://example.org/Case?a=b&c=d"]) }
+            Button("Copy text") { copy(["public.utf8-plain-text":"teh  iOS!"]) }
+            Button("Copy PNG") {
+                let bounds = CGRect(x:0,y:0,width:32,height:64)
+                let png = UIGraphicsImageRenderer(size:bounds.size).pngData { context in
+                    UIColor.systemBlue.setFill()
+                    context.fill(bounds)
+                }
+                copy(["public.png":png])
+            }
+        }.buttonStyle(.borderless)
+    }
+}
+#endif
 
 // Keep focus changes within one host process, as on a multipage sign-in
 // form. The secure field is only focused to check the system handoff.

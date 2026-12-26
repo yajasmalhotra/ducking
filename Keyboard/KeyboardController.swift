@@ -166,6 +166,13 @@ final class KeyboardController: UIInputViewController {
     private let presses = KeyPressObserver(target:nil,action:nil)
     private var host: UIHostingController<Board>?
     private var document: UUID?
+    private var pasteDocument:UUID?
+    private var pasteAccess = false
+    private var pasteWatcher:Task<Void,Never>?
+    private var pasteWindow:PasteWindow?
+    private var pasteRequest:UUID?
+    private var pasteExpiry:Task<Void,Never>?
+    private static let pasteKey = "ducking.recentPasteWindow"
     private var codeBoxes = CodeBoxSequence()
     private var playback:PracticePlayback?
     private var replayObservation:PracticeField.Observation?
@@ -209,6 +216,14 @@ final class KeyboardController: UIInputViewController {
         // UIKit owns the mic below the keyboard on supported devices.
         // Advertising a custom dictation key would suppress that control.
         hasDictationKey = false
+        NotificationCenter.default.addObserver(self,selector:#selector(pasteboardChanged),
+                                                name:UIPasteboard.changedNotification,object:nil)
+        typing.finishPaste = { [weak self] offer,value in
+            guard let self, self.typing.recentPaste == offer else { return }
+            let allowed = self.pasteIsCurrent
+            self.dismissPaste()
+            if allowed, let value { self.typing.insertVerbatim(value) }
+        }
         typing.deferSwipeSpace = true
         typing.context = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.selectedText?.isEmpty != false else { return nil }
@@ -281,6 +296,7 @@ final class KeyboardController: UIInputViewController {
         typing.useSystemSpelling()
         typing.insert = { [weak self] text in
             guard let self else { return }
+            dismissPaste()
             let proxy = textDocumentProxy
             if typing.oneTimeCode, let document, text.utf8.count == 1,
                let key = text.first, key.isLetter || key.isNumber, !proxy.hasText {
@@ -288,9 +304,13 @@ final class KeyboardController: UIInputViewController {
             }
             proxy.insertText(text)
         }
-        typing.move = { [weak self] in self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0) }
+        typing.move = { [weak self] in
+            self?.dismissPaste()
+            self?.textDocumentProxy.adjustTextPosition(byCharacterOffset:$0)
+        }
         typing.erase = { [weak self] in
             guard let self else { return }
+            dismissPaste()
             if typing.oneTimeCode { codeBoxes.deleting() }
             textDocumentProxy.deleteBackward()
         }
@@ -310,7 +330,7 @@ final class KeyboardController: UIInputViewController {
     // SwiftUI identity when the host shows the same keyboard again.
     private func configureBoard() {
         let switchKey = needsInputModeSwitchKey
-        let paste = hasFullAccess
+        let paste = pasteAccess
         if let host, (host.rootView.switcher != nil) == switchKey, host.rootView.allowPaste == paste { return }
         let board = Board(typing:typing,
             switcher:switchKey ? AnyView(Globe(controller:self)) : nil,
@@ -351,6 +371,7 @@ final class KeyboardController: UIInputViewController {
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         typing.beginSession(settingsReader.load())
         active = true
+        pasteAccess = hasFullAccess
         presses.intensity = typing.preferences.keyImpact
         presses.prepare()
         update(starting:true)
@@ -359,6 +380,8 @@ final class KeyboardController: UIInputViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         active = false
+        pasteAccess = false
+        stopPasteSession()
         codeBoxes = .init()
         practice = nil
         updateVocabulary()
@@ -486,7 +509,109 @@ final class KeyboardController: UIInputViewController {
                               predictions:current != nil && proxy.autocorrectionType != .no,
                               starting:starting || documentChanged)
         typing.refresh(external:true)
+        updatePasteSession()
         updateVocabulary()
+    }
+
+    private func updatePasteSession() {
+        guard active, pasteAccess, let document, typing.preferences.suggestRecentPaste,
+              typing.permitsTextTools, typing.field == .normal || typing.field == .url else {
+            if pasteDocument != nil { stopPasteSession() }
+            return
+        }
+        guard pasteDocument != document else { return }
+        stopPasteSession()
+        pasteDocument = document
+        // iOS doesn't always post changedNotification across the process
+        // boundary. Check only the generation while an eligible field is
+        // visible. Don't put pasteboard IPC on the key or layout path.
+        pasteWatcher = Task { [weak self] in
+            guard !Task.isCancelled, self?.pasteDocument == document else { return }
+            self?.pasteboardChanged()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(1),tolerance:.milliseconds(200)) }
+                catch { return }
+                guard let self, self.pasteDocument == document else { return }
+                if self.pasteWindow?.change != UIPasteboard.general.changeCount { self.pasteboardChanged() }
+            }
+        }
+    }
+
+    private func stopPasteSession() {
+        pasteWatcher?.cancel()
+        pasteWatcher = nil
+        pasteDocument = nil
+        clearPaste()
+    }
+
+    private func clearPaste() {
+        pasteRequest = nil
+        pasteExpiry?.cancel()
+        pasteExpiry = nil
+        if typing.recentPaste != nil { typing.recentPaste = nil }
+    }
+
+    private func dismissPaste() {
+        guard pasteRequest != nil else { return }
+        clearPaste()
+        pasteWindow?.dismiss()
+        savePasteWindow()
+    }
+
+    private func savePasteWindow() {
+        guard let pasteWindow, let data = try? JSONEncoder().encode(pasteWindow) else { return }
+        UserDefaults.standard.set(data,forKey:Self.pasteKey)
+    }
+
+    private var pasteIsCurrent:Bool {
+        guard active, let pasteDocument, pasteDocument == document, hasFullAccess,
+              typing.permitsTextTools, typing.preferences.suggestRecentPaste else { return false }
+        let proxy = textDocumentProxy
+        let getter = #selector(getter:UITextDocumentProxy.documentIdentifier)
+        guard proxy.isSecureTextEntry != true, proxy.selectedText?.isEmpty != false,
+              (proxy.perform(getter)?.takeUnretainedValue() as? UUID) == pasteDocument else { return false }
+        if let type = proxy.textContentType ?? nil, type != .URL && type.rawValue != practice?.identifier { return false }
+        return pasteWindow?.available(UIPasteboard.general.changeCount,now:Date()) == true
+    }
+
+    @objc private func pasteboardChanged() {
+        guard active, pasteDocument != nil, hasFullAccess else { return }
+        let board = UIPasteboard.general
+        let change = board.changeCount
+        if pasteWindow == nil, let data = UserDefaults.standard.data(forKey:Self.pasteKey) {
+            pasteWindow = try? JSONDecoder().decode(PasteWindow.self,from:data)
+        }
+        if pasteWindow?.change == change && pasteRequest != nil { return }
+        clearPaste()
+        if pasteWindow?.change != change {
+            pasteWindow = PasteWindow(change:change,now:Date())
+            savePasteWindow()
+        }
+        guard pasteIsCurrent, board.numberOfItems == 1 else { return }
+        let request = UUID()
+        pasteRequest = request
+        if board.hasImages {
+            showPaste(.image,request:request)
+        } else if board.hasURLs {
+            showPaste(board.hasStrings ? .link : .urlOnly,request:request)
+        } else if board.hasStrings {
+            // The pattern result contains no URL or clipboard string.
+            board.detectPatterns(for:[\.probableWebURL]) { [weak self] result in
+                let link = (try? result.get().isEmpty) == false
+                Task { @MainActor in self?.showPaste(link ? .link : .text,request:request) }
+            }
+        } else { clearPaste() }
+    }
+
+    private func showPaste(_ kind:RecentPaste.Kind,request:UUID) {
+        guard request == pasteRequest, pasteIsCurrent, let pasteWindow else { return }
+        if typing.field == .url && (kind == .image || kind == .text) { clearPaste(); return }
+        typing.recentPaste = RecentPaste(kind:kind)
+        let seconds = max(0,pasteWindow.deadline.timeIntervalSinceNow)
+        pasteExpiry = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(seconds))
+            if !Task.isCancelled, self?.pasteRequest == request { self?.clearPaste() }
+        }
     }
 
     // A field change doesn't always cause another viewWillAppear. Only

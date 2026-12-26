@@ -200,6 +200,11 @@ struct Preferences: Codable {
     }
     var keyImpact: CGFloat? { haptics ? CGFloat(hapticStrength)/100 : nil }
     private var clicksEnabled:Bool?
+    private var recentPasteEnabled:Bool?
+    var suggestRecentPaste:Bool {
+        get { recentPasteEnabled ?? true }
+        set { recentPasteEnabled = newValue }
+    }
     private var swipeTicksEnabled:Bool?
     private var cursorTicksEnabled:Bool?
     var keyboardSounds:Bool {

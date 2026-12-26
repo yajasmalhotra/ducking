@@ -1147,6 +1147,100 @@ final class KeyboardUITests: XCTestCase {
         captureScreen("InsertedRate")
     }
 
+    // Disposable 440 pt simulator with Full Access. Each copy originates in
+    // the host while Ducking is visible. Never inject text into the field.
+    @MainActor func testRecentPaste() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--recent-paste"]
+        app.launch()
+        guard app.frame.size == CGSize(width:440,height:956) else { throw XCTSkip("Requires 440 × 956") }
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        let field = app.textFields["sample"]
+        let dismiss = app.buttons["Dismiss paste suggestion"].firstMatch
+        for (source,kind,expected) in [
+            ("URL","link","https://example.org/A%20B?q=12#part"),
+            ("link","link","https://example.org/Case?a=b&c=d"),
+            ("text","text","teh  iOS!")
+        ] {
+            app.buttons["Copy "+source].firstMatch.tap()
+            let paste = app.buttons["Paste "+kind].firstMatch
+            guard paste.waitForExistence(timeout:5), paste.wait(for:\.isEnabled,toEqual:true,timeout:3) else {
+                captureScreen("MissingRecent"+source)
+                return XCTFail("Missing recent "+source+" in Ducking with Full Access")
+            }
+            XCTAssertTrue(app.staticTexts[kind.capitalized+" copied"].firstMatch.exists)
+            expectText(field,"Write here")
+            captureScreen("Recent"+source)
+            paste.tap()
+            expectText(field,expected)
+            XCTAssertTrue(dismiss.waitForNonExistence(timeout:3))
+            app.buttons["Clear"].tap()
+            XCTAssertFalse(dismiss.exists)
+        }
+        app.buttons["Copy PNG"].tap()
+        let hint = app.descendants(matching:.any)["Image copied. Touch and hold the field and choose Paste."].firstMatch
+        guard hint.waitForExistence(timeout:5) else {
+            captureScreen("MissingRecentImage")
+            return XCTFail("Expected image paste instructions")
+        }
+        captureScreen("RecentImage")
+        dismiss.tap()
+        XCTAssertTrue(hint.waitForNonExistence(timeout:3))
+        expectText(field,"Write here")
+        app.buttons["Copy link"].tap()
+        XCTAssertTrue(dismiss.waitForExistence(timeout:5))
+        app.coordinate(withNormalizedOffset:CGVector(dx:25.0/440,dy:684.0/956)).tap()
+        expectText(field,"q",ignoreCase:true)
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout:3))
+    }
+
+    @MainActor func testRecentPasteOnFocus() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--recent-paste","--wait-for-code","--measure-switching"]
+        app.launch()
+        let field = app.textFields["sample"]
+        XCTAssertTrue(field.waitForExistence(timeout:5))
+        XCTAssertFalse(app.staticTexts["keyboardShown"].exists)
+        app.buttons["Copy link"].tap()
+        field.tap()
+        let paste = app.buttons["Paste link"].firstMatch
+        guard paste.waitForExistence(timeout:6) else {
+            captureScreen("NoLinkOnFocus")
+            return XCTFail("A new link should be offered on focus")
+        }
+        captureScreen("LinkOnFocus")
+        app.buttons["Dismiss paste suggestion"].tap()
+        app.buttons["End editing"].tap()
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForNonExistence(timeout:4))
+        field.tap()
+        XCTAssertTrue(app.buttons["Keyboard tools"].firstMatch.waitForExistence(timeout:6))
+        XCTAssertFalse(paste.waitForExistence(timeout:2))
+    }
+
+    @MainActor func testRecentPasteProtectedFields() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--field=account","--recent-paste"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["keyboardShown"].waitForExistence(timeout:8))
+        for (name,control) in [("account","Switch for AutoFill"),("verification","Verification code help")] {
+            app.textFields[name].tap()
+            let native = app.keys[name == "account" ? "@" : "1"].waitForExistence(timeout:2)
+            if !native { XCTAssertTrue(app.buttons[control].firstMatch.waitForExistence(timeout:5),"Select Ducking for "+name) }
+            app.buttons["Copy URL"].tap()
+            XCTAssertFalse(app.buttons["Dismiss paste suggestion"].waitForExistence(timeout:2))
+            XCTAssertFalse(app.buttons["Paste link"].exists)
+            captureScreen("NoRecentPaste"+name)
+        }
+        // iOS can take both fields above. Also exercise Ducking's own
+        // protected strip, using the text variant of a verification field.
+        app.launchArguments = ["--field=textcode","--recent-paste"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Verification code help"].waitForExistence(timeout:6))
+        app.buttons["Copy link"].tap()
+        XCTAssertFalse(app.buttons["Dismiss paste suggestion"].waitForExistence(timeout:2))
+        XCTAssertFalse(app.buttons["Paste link"].exists)
+    }
+
     @MainActor func testSmartPasteReference() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--paste-samples"]

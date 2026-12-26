@@ -5624,6 +5624,21 @@ do {
 }
 let legacy = try JSONDecoder().decode(Preferences.self,from:Data(#"{"words":["Xcode"],"haptics":false,"previews":true,"doubleSpace":true}"#.utf8))
 expect(legacy.keyboardSounds && legacy.swipeHaptics && legacy.cursorHaptics && legacy.swipeImpact == nil,"migrate feedback without overriding mute")
+expect(legacy.suggestRecentPaste,"default paste shortcut on upgrade")
+var pastePreferences = legacy
+pastePreferences.suggestRecentPaste = false
+let savedPaste = try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(pastePreferences))
+expect(!savedPaste.suggestRecentPaste,"persist opting out of paste shortcuts")
+do {
+    let now = Date()
+    var window = PasteWindow(change:5,now:now)
+    expect(window.available(5,now:now) && window.available(5,now:now.addingTimeInterval(59)),"new copy")
+    expect(!window.available(5,now:now.addingTimeInterval(60)) && !window.available(6,now:now),"expired or replaced copy")
+    expect(!window.available(5,now:now.addingTimeInterval(-1)),"clock moved back")
+    window.dismiss()
+    let restored = try JSONDecoder().decode(PasteWindow.self,from:JSONEncoder().encode(window))
+    expect(!restored.available(5,now:now),"dismissal survives keyboard restart")
+}
 expect(legacy.learnFromTyping && legacy.learnSwipes && legacy.preferCommon,"swipe ranking defaults on upgrade")
 expect(legacy.tapAreas == TapAreas() && legacy.tapAreas.adaptiveKeys,"older settings get full margin coverage")
 expect(legacy.words == ["Xcode"] && !legacy.haptics && legacy.deleteDelay == 575 && legacy.swipeSensitivity == .balanced,"migrate gesture defaults")
