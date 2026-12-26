@@ -3744,6 +3744,69 @@ final class KeyboardUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Personalize keyboard"].waitForExistence(timeout:6))
         XCTAssertFalse(resume.exists || skip.exists)
+
+        // Dismissing the reminder should never strand a user who opens
+        // the lesson later, even if they type with Apple's keyboard.
+        app.buttons["ducking.firstWord"].tap()
+        XCTAssertTrue(app.keys["H"].waitForExistence(timeout:6))
+        guard add.waitForExistence(timeout:4) else { return XCTFail("Missing Settings in replay") }
+        app.keys["H"].tap()
+        app.keys["i"].tap()
+        XCTAssertEqual((entry.value as? String)?.lowercased(),"hi")
+        captureScreen("ReplayWithApple")
+        add.tap()
+        XCTAssertTrue(settings.wait(for:.runningForeground,timeout:6))
+        app.activate()
+        XCTAssertTrue(app.keys["i"].waitForExistence(timeout:8))
+        XCTAssertTrue(add.waitForExistence(timeout:4))
+        XCTAssertEqual((entry.value as? String)?.lowercased(),"hi")
+        app.buttons["Dismiss keyboard"].tap()
+        XCTAssertFalse(resume.exists)
+    }
+
+    // Run on a disposable phone with Ducking selected.
+    @MainActor func testSetupHelpPreservesPractice() throws {
+        let app = try launchPractice()
+        let tip = app.descendants(matching:.any)["ducking.practiceTip"].firstMatch
+        guard tip.waitForExistence(timeout:10) else { return XCTFail("Start with Ducking selected") }
+        let entry = app.descendants(matching:.any)["ducking.practice"].firstMatch
+        let setup = app.buttons["Keyboard setup"].firstMatch
+        let close = app.buttons["Dismiss keyboard"]
+        let practice = app.buttons["ducking.openPractice"]
+        let resume = app.buttons["ducking.resumeSetup"]
+        tapCalibrationKey("h",in:app)
+        tapCalibrationKey("e",in:app)
+        XCTAssertTrue(tip.wait(for:\.label,toEqual:"Next letter L, 3 of 5",timeout:4))
+        let partial = entry.value as? String
+        XCTAssertEqual(partial?.lowercased(),"he")
+        close.tap()
+        try reveal(setup,in:app)
+        setup.tap()
+        guard practice.waitForExistence(timeout:5) else { return XCTFail("Setup help missing") }
+        captureScreen("SetupHelp")
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout:5))
+        XCTAssertEqual(entry.value as? String,partial)
+        XCTAssertFalse(close.exists || resume.exists)
+        setup.tap()
+        XCTAssertTrue(practice.waitForExistence(timeout:5))
+        practice.tap()
+        XCTAssertTrue(tip.wait(for:\.label,toEqual:"Next letter L, 3 of 5",timeout:6))
+        XCTAssertEqual(entry.value as? String,partial)
+        captureScreen("SetupResumed")
+        close.tap()
+        setup.tap()
+        XCTAssertTrue(practice.waitForExistence(timeout:5))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        let replay = app.buttons["ducking.firstWord"]
+        XCTAssertTrue(replay.waitForExistence(timeout:6))
+        XCTAssertFalse(resume.exists || practice.exists || close.exists)
+        setup.tap()
+        XCTAssertTrue(practice.waitForExistence(timeout:5))
+        practice.tap()
+        XCTAssertTrue(app.buttons["ducking.showSwipe"].waitForExistence(timeout:6))
     }
 
     // Opt in only on a fresh disposable simulator. This adds Ducking
@@ -4174,6 +4237,7 @@ final class KeyboardUITests: XCTestCase {
         globe()
         XCTAssertTrue(apple.waitForExistence(timeout:6))
         XCTAssertTrue(hint.waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["ducking.addKeyboard"].exists)
         let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         shot.name = "Switched"
         shot.lifetime = .keepAlways

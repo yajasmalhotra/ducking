@@ -545,15 +545,28 @@ struct HelloStroke:View {
     let diameter:CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress:CGFloat = 0
+    @State private var showingContact = true
     private static let letters = Array("HELO")
     private static let stroke = Layout.path("helo")
 
     var body:some View {
         GeometryReader { bounds in
             let points = Self.stroke.map { CGPoint(x:$0.x*bounds.size.width/10,y:$0.y*bounds.size.height/3) }
-            Path { $0.addLines(points) }
-                .trim(from:0,to:reduceMotion ? 1 : progress)
+            let path = Path { $0.addLines(points) }
+            path.trim(from:0,to:reduceMotion ? 1 : progress)
                 .stroke(Color.blue.opacity(0.78),style:StrokeStyle(lineWidth:diameter/6,lineCap:.round,lineJoin:.round))
+            if !reduceMotion && showingContact {
+                // Trim the same path at its leading edge. The round cap tracks
+                // the gesture through both turns without a per-frame timer.
+                let start = progress * 0.999
+                let contact = path.trim(from:start,to:start + 0.001)
+                ZStack {
+                    contact.stroke(.blue.opacity(0.24),style:StrokeStyle(lineWidth:diameter*1.5,lineCap:.round))
+                    contact.stroke(.blue,style:StrokeStyle(lineWidth:diameter*0.54,lineCap:.round))
+                    contact.stroke(.white,style:StrokeStyle(lineWidth:diameter*0.30,lineCap:.round))
+                }
+                .transition(.opacity)
+            }
             ForEach(points.indices,id:\.self) { index in
                 Text(String(Self.letters[index]))
                     .font(.system(size:diameter*0.59,weight:.semibold))
@@ -568,8 +581,11 @@ struct HelloStroke:View {
         .task(id:reduceMotion) {
             guard !reduceMotion else { return }
             progress = 0
+            showingContact = true
             do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             withAnimation(.easeInOut(duration:1.55)) { progress = 1 }
+            do { try await Task.sleep(for:.milliseconds(1550)) } catch { return }
+            withAnimation(.easeOut(duration:0.18)) { showingContact = false }
         }
     }
 }

@@ -20,6 +20,7 @@ import AuthenticationServices
     var swipe = Preferences.load().swipeSensitivity != .off
     @ObservationIgnored private var observation:PracticeField.Observation?
     var selected = false
+    private(set) var hasSeenDucking = false
     var attempt:Step = .prompt
     var step:Step { selected || attempt == .success ? attempt : .choose }
 
@@ -29,6 +30,7 @@ import AuthenticationServices
         observation = PracticeField.Observation(field) { [weak self] visible in
             guard let self else { return }
             selected = visible
+            if visible { hasSeenDucking = true }
             // Play only in response to the lesson button, once the live
             // keyboard is listening. Switching back later must stay quiet.
             if visible && previewPending {
@@ -97,6 +99,7 @@ private struct PracticeLetters:View {
     @StateObject private var speech = Dictation()
     @Environment(\.scenePhase) private var scene
     @State private var showingSettings = false
+    @State private var practiceAfterHelp = false
     @State private var route = SetupRoute.shared
     @State private var shared = false
     @State private var draft = ""
@@ -206,7 +209,7 @@ private struct PracticeLetters:View {
                 }.accessibilityIdentifier("ducking.practiceAutoFill"))
             case .choose:
                 if practicing {
-                    if setup == .practice {
+                    if !lesson.hasSeenDucking {
                         hintRow(switchHint,inline:inline,action:addKeyboard)
                     } else {
                         switchHint
@@ -350,7 +353,9 @@ private struct PracticeLetters:View {
                     }
                 }
                 Section {
-                    Button { setup = .instructions } label: {
+                    NavigationLink {
+                        KeyboardSetupHelp { practiceAfterHelp = true }
+                    } label: {
                         Label("Keyboard setup",systemImage:"keyboard")
                     }
                     if !practicing || lesson?.step != .success {
@@ -366,6 +371,14 @@ private struct PracticeLetters:View {
             .labelStyle(.titleAndIcon)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Ducking")
+            .onAppear {
+                guard practiceAfterHelp else { return }
+                practiceAfterHelp = false
+                if lesson == nil && draft.isEmpty {
+                    lesson = PracticeLesson(previewOnSelection:true)
+                }
+                practicing = true
+            }
             .toolbar {
                 if !draft.isEmpty {
                     ToolbarItem(placement:.topBarTrailing) {
@@ -392,7 +405,7 @@ private struct PracticeLetters:View {
             guard let session = lesson else { return }
             let sample = text.prefix(17)
             let word = sample.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-            if setup == .practice && !session.selected {
+            if !session.hasSeenDucking {
                 session.attempt = word.isEmpty ? .prompt : .retry
             } else if session.step == .success || sample.count > 16 || word.contains(where: { $0.isWhitespace }) {
                 lesson = nil
@@ -577,16 +590,10 @@ private struct Welcome: View {
     @State private var session = Calibration()
     @State private var resumed = false
     @State private var saveFailed = false
-    @State private var settingsUnavailable = false
-    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.scenePhase) private var scene
-    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("ducking.openedSettings") private var didOpenSettings = false
-    @State private var returned = false
-    @State private var swipeEnabled = true
-    @AccessibilityFocusState(for:.voiceOver) private var titleFocused:Bool
 
     private func finish(_ next:SetupStep) {
         Calibration.discardCheckpoint()
@@ -602,12 +609,6 @@ private struct Welcome: View {
         } catch { saveFailed = true }
     }
 
-    private func mark(_ size: CGFloat) -> some View {
-        Image("WelcomeMark").resizable().frame(width:size,height:size)
-            .clipShape(RoundedRectangle(cornerRadius:size*0.225,style:.continuous))
-            .accessibilityHidden(true)
-    }
-
     var body:some View {
         Group {
             if step == .welcome {
@@ -615,19 +616,20 @@ private struct Welcome: View {
                                     complete:save,restart:resumed ? startOver : nil)
                     .transition(reduceMotion ? .identity : .opacity)
             } else {
-                instructions.transition(reduceMotion ? .identity : .offset(y:12).combined(with:.opacity))
+                SetupInstructions(calibrated:step == .calibrated,didOpenSettings:$didOpenSettings) {
+                    didOpenSettings = false
+                    step = .practice
+                }
+                .transition(reduceMotion ? .identity : .offset(y:12).combined(with:.opacity))
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration:0.32),value:step)
         .onAppear {
-            swipeEnabled = Preferences.load().swipeSensitivity != .off
             if step == .welcome {
                 if session.count == 0, let saved = Calibration.resume() {
                     session = saved
                     resumed = true
                 }
-            } else {
-                returned = didOpenSettings
             }
         }
         .sensoryFeedback(.success,trigger:step) { _,new in new == .calibrated }
@@ -636,12 +638,6 @@ private struct Welcome: View {
                 session.breakSequence()
                 session.pause()
             }
-            if phase == .active && step != .welcome && didOpenSettings { returned = true }
-        }
-        .alert("Open Settings to add Ducking",isPresented:$settingsUnavailable) {
-            Button("OK",role:.cancel) {}
-        } message: {
-            Text("Go to General → Keyboard → Keyboards → Add New Keyboard and choose Ducking.")
         }
         .alert("Couldn’t save calibration",isPresented:$saveFailed) {
             Button("Try again",action:save)
@@ -651,10 +647,46 @@ private struct Welcome: View {
         }
     }
 
-    private var instructions:some View {
+    private func startOver() {
+        Calibration.discardCheckpoint()
+        session = Calibration()
+        resumed = false
+    }
+}
+
+// Help is a navigation visit, independent of the persisted onboarding stage.
+// Only an explicit Open Practice should focus the editor on the way back.
+private struct KeyboardSetupHelp:View {
+    let practice:()->Void
+    @State private var openedSettings = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body:some View {
+        SetupInstructions(calibrated:false,didOpenSettings:$openedSettings) {
+            practice()
+            dismiss()
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SetupInstructions:View {
+    let calibrated:Bool
+    @Binding var didOpenSettings:Bool
+    let openPractice:()->Void
+    @State private var settingsUnavailable = false
+    @State private var returned = false
+    @State private var swipeEnabled = true
+    @AccessibilityFocusState(for:.voiceOver) private var titleFocused:Bool
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:24) {
-                if step == .calibrated {
+                if calibrated {
                     Label {
                         Text(typeSize.isAccessibilitySize ? "Saved" : "Calibration saved")
                     } icon: {
@@ -663,7 +695,9 @@ private struct Welcome: View {
                     .accessibilityLabel("Calibration saved")
                     .font(.headline)
                 } else {
-                    mark(62)
+                    Image("WelcomeMark").resizable().frame(width:62,height:62)
+                        .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
+                        .accessibilityHidden(true)
                 }
                 Text(returned ? "Try Ducking" : "Add your keyboard")
                     .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
@@ -735,17 +769,18 @@ private struct Welcome: View {
             .frame(maxWidth:440).padding(.horizontal,24).padding(.vertical,10)
             .background(.bar)
         }
-    }
-
-    private func startOver() {
-        Calibration.discardCheckpoint()
-        session = Calibration()
-        resumed = false
-    }
-
-    private func openPractice() {
-        didOpenSettings = false
-        step = .practice
+        .onAppear {
+            swipeEnabled = Preferences.load().swipeSensitivity != .off
+            returned = didOpenSettings
+        }
+        .onChange(of:scene) { _,phase in
+            if phase == .active && didOpenSettings { returned = true }
+        }
+        .alert("Open Settings to add Ducking",isPresented:$settingsUnavailable) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Go to General → Keyboard → Keyboards → Add New Keyboard and choose Ducking.")
+        }
     }
 
     private func openSettings() {
