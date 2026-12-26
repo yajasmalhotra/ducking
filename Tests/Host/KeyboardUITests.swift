@@ -2161,23 +2161,71 @@ final class KeyboardUITests: XCTestCase {
         let picker = app.segmentedControls["ducking.automationSource"]
         let filter = app.descendants(matching:.any)["ducking.automationFilter"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout:4))
+        let prompt = app.staticTexts["ducking.templateText"].firstMatch
+        let copy = app.buttons["ducking.copyTemplate"].firstMatch
+        let mail = app.buttons["ducking.templateMail"].firstMatch
+        let manual = app.buttons["Set up manually"].firstMatch
+        func checkTemplate(_ expected:[String]) throws {
+            try reveal(copy,in:app)
+            XCTAssertTrue(prompt.exists)
+            let text = prompt.label
+            for phrase in expected + ["Suggest Sign-In Code","Message text","as a variable","Run immediately"] {
+                XCTAssertTrue(text.contains(phrase),"Missing \(phrase)")
+            }
+            XCTAssertFalse(text.contains(where:{ $0.isNumber }))
+            XCTAssertFalse(text.lowercased().contains("clipboard"))
+            XCTAssertEqual(copy.label,"Copy template")
+            copy.tap()
+            XCTAssertEqual(copy.label,"Template copied")
+        }
+        func revealManual(expand:Bool = false) throws {
+            try reveal(manual,in:app)
+            if expand { manual.tap() }
+            app.swipeUp()
+            try reveal(filter,in:app)
+        }
+        func revealPicker() {
+            for _ in 0..<4 {
+                if picker.exists && picker.isHittable { return }
+                app.swipeDown()
+            }
+        }
+        captureScreen("TemplateDefault")
+        try checkTemplate(["Messages and Gmail","Message contains","Notification’s Body"])
+        XCTAssertTrue(mail.waitForExistence(timeout:3))
+        mail.tap()
+        app.buttons["Mail"].firstMatch.tap()
+        try checkTemplate(["Messages and Mail","Message contains","Notification’s Body"])
+        try revealManual(expand:true)
         let alertFilter = app.descendants(matching:.any)["ducking.alertFilter"].firstMatch
         let input = app.descendants(matching:.any)["ducking.automationInput"].firstMatch
         XCTAssertTrue(filter.label.contains("Messages") && filter.label.contains("Gmail"))
         XCTAssertTrue(alertFilter.label.contains("Message") && alertFilter.label.contains("code"))
         XCTAssertTrue(input.label.contains("Body"))
         captureScreen("AlertSetup")
+        revealPicker()
         picker.buttons["Message"].tap()
+        try checkTemplate(["any sender","Message contains","incoming message’s text"])
+        XCTAssertFalse(mail.exists)
+        try revealManual()
         XCTAssertTrue(filter.label.contains("Sender") && filter.label.contains("Message"))
         XCTAssertTrue(filter.label.contains("contains") && filter.label.contains("code"))
         XCTAssertFalse(alertFilter.exists)
         captureScreen("MessageSetup")
+        revealPicker()
         picker.buttons["Email"].tap()
+        try checkTemplate(["any sender","Subject contains","email’s Subject"])
+        try revealManual()
         XCTAssertTrue(filter.label.contains("Sender") && filter.label.contains("Subject"))
         XCTAssertTrue(filter.label.contains("contains") && filter.label.contains("code"))
         captureScreen("EmailSetup")
+        revealPicker()
         picker.buttons["Alerts"].tap()
+        try checkTemplate(["Messages and Mail","Notification’s Body"])
+        try revealManual()
         XCTAssertTrue(alertFilter.waitForExistence(timeout:2))
+        revealPicker()
+        if !app.buttons["ducking.automationDemo"].isHittable { app.swipeDown() }
         app.buttons["ducking.automationDemo"].tap()
         XCTAssertTrue(app.buttons["ducking.codeDemo"].waitForExistence(timeout:4))
         try await IntentDefinitions(bundleIdentifier:bundle).intents["OpenDuckingAutoFill"].makeIntent().run()

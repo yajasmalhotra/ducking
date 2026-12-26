@@ -221,6 +221,32 @@ The picker requests PG-rated results directly from GIPHY in pages of 12, in prov
 
 On iOS 27 one [Shortcuts automation](https://support.apple.com/en-om/guide/shortcuts/apdfbdbd7123/10.0/ios/27) can filter notifications from several apps. You choose the apps and the text passed to Ducking. No sender list or keyboard Full Access is needed. Ducking cannot read your inbox or Apple’s own AutoFill suggestions.
 
+#### Copy a setup template
+
+Open **Ducking → AutoFill & codes → Suggest codes in Ducking**. Choose **Alerts** and pick Gmail or Mail. Tap **Copy template**. On compatible devices, tap **Create in Shortcuts** and [paste the description into Shortcuts](https://support.apple.com/en-ae/guide/shortcuts/apd84c576f8c/ios), or [ask Siri to create the shortcut](https://support.apple.com/en-sa/149045) on iOS 27.3. Only the setup instructions are copied. Never paste a real code into the shortcut editor or Siri.
+
+Check the generated shortcut before enabling it. It should contain the selected apps, a filter for “code”, and only Ducking’s **Suggest Sign-In Code** action with the incoming text variable. If the automation or variable is missing, expand **Set up manually** in Ducking. Pick one setup per source to avoid duplicates. **Message** and **Email** are alternatives if the notification text is unavailable. The Email template uses the subject, so switch the input to the body if that’s where the code appears.
+
+**Messages and Gmail** (replace Gmail with Mail for Apple Mail)
+
+```text
+Create a shortcut in Shortcuts. Use one Notification automation for Messages and Gmail. Filter where Message contains “code”. Run immediately. Use only Ducking’s “Suggest Sign-In Code” action. Set “Message text” to the triggering Notification’s Body as a variable. Run in the background.
+```
+
+**Messages only**
+
+```text
+Create a shortcut in Shortcuts. Use a Message automation from any sender where Message contains “code”. Run immediately. Use only Ducking’s “Suggest Sign-In Code” action. Set “Message text” to the incoming message’s text as a variable. Run in the background.
+```
+
+**Apple Mail subject only**
+
+```text
+Create a shortcut in Shortcuts. Use an Email automation from any sender where Subject contains “code”. Run immediately. Use only Ducking’s “Suggest Sign-In Code” action. Set “Message text” to the incoming email’s Subject as a variable. Run in the background.
+```
+
+#### Set up manually
+
 1. Open **Ducking → AutoFill & codes → Suggest codes in Ducking → Alerts** and tap **Create in Shortcuts**. If you see **Editor**, tap it. Choose **Automation → Notification**.
 2. Tap **App** and choose **Messages**. Use the **+** beside it to add your mail app, such as Mail or Gmail, if available.
 3. Tap **Add Filter**. Change **Title** to **Message** and enter **code** as the text to match. This shares matching notification bodies with Ducking, including unrelated text containing that word. Leave your iPhone unlocked during sign-in.

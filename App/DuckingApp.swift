@@ -1539,11 +1539,60 @@ private struct ShortcutEditorButton:View {
 // notifications or reads an inbox. The user chooses the trigger and input.
 private struct CodeAutomationGuide:View {
     private enum Source { case alerts, message, email }
+    private enum MailApp:String { case gmail = "Gmail", mail = "Mail" }
+    @State private var mailApp:MailApp = .gmail
+    @State private var copied = false
+    @State private var manual = false
     @State private var source:Source = {
         if #available(iOS 27.0, *) { return .alerts }
         return .message
     }()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // Only fixed setup text goes on the clipboard. No example values, inbox
+    // content or active offer should ever be included in a generation request.
+    private var template:String {
+        let trigger:String
+        let variable:String
+        switch source {
+        case .alerts:
+            trigger = "Use one Notification automation for Messages and \(mailApp.rawValue). Filter where Message contains “code”."
+            variable = "the triggering Notification’s Body"
+        case .message:
+            trigger = "Use a Message automation from any sender where Message contains “code”."
+            variable = "the incoming message’s text"
+        case .email:
+            trigger = "Use an Email automation from any sender where Subject contains “code”."
+            variable = "the incoming email’s Subject"
+        }
+        return "Create a shortcut in Shortcuts. \(trigger) Run immediately. Use only Ducking’s “Suggest Sign-In Code” action. Set “Message text” to \(variable) as a variable. Run in the background."
+    }
+
+    private var templateControls:some View {
+        Group {
+            if source == .alerts {
+                Picker("Mail app",selection:$mailApp) {
+                    Text("Gmail").tag(MailApp.gmail)
+                    Text("Mail").tag(MailApp.mail)
+                }
+                .accessibilityIdentifier("ducking.templateMail")
+            }
+            Text(template)
+                .font(.callout)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("ducking.templateText")
+            Button {
+                UIPasteboard.general.setItems([["public.utf8-plain-text":template]],options:[.localOnly:true])
+                copied = true
+            } label: {
+                Label(copied ? "Template copied" : "Copy template",systemImage:copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            }
+            .accessibilityIdentifier("ducking.copyTemplate")
+            ShortcutEditorButton().accessibilityIdentifier("ducking.createAutomation")
+        }
+        .onChange(of:template) { copied = false }
+    }
 
     private var trigger:LocalizedStringKey {
         if #available(iOS 27.0, *) {
@@ -1599,25 +1648,25 @@ private struct CodeAutomationGuide:View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("ducking.automationSource")
-                Label(trigger,systemImage:"1.circle")
-                Label(filter,systemImage:"2.circle")
-                    .accessibilityIdentifier("ducking.automationFilter")
-                if source == .alerts {
-                    Label("Tap **Add Filter**. Change **Title** to **Message** and enter **code** under **contains**.",systemImage:"3.circle")
-                        .accessibilityIdentifier("ducking.alertFilter")
-                }
-                Label("Add Ducking’s **Suggest Sign-In Code** action.",systemImage:source == .alerts ? "4.circle" : "3.circle")
-                Label(input,systemImage:source == .alerts ? "5.circle" : "4.circle")
-                    .accessibilityIdentifier("ducking.automationInput")
                 if #available(iOS 27.0, *) {
-                    ShortcutEditorButton().accessibilityIdentifier("ducking.createAutomation")
+                    templateControls
+                } else {
+                    manualSteps
                 }
             } header: {
-                Text("Set up in Shortcuts")
+                if #available(iOS 27.0, *) { Text("Siri & Shortcuts template") }
+                else { Text("Set up in Shortcuts") }
             } footer: {
-                Text("For help in Shortcuts, say “Siri, explain code setup in Ducking.”")
+                if #available(iOS 27.0, *) {
+                    Text("With Apple Intelligence, paste into Describe a Shortcut or ask Siri on iOS 27.3 or later. Before saving, check the trigger, filter and input variable. Never paste a real code into Siri.")
+                } else {
+                    Text("For help in Shortcuts, say “Siri, explain code setup in Ducking.”")
+                }
             }
             Section {
+                if #available(iOS 27.0, *) {
+                    DisclosureGroup("Set up manually",isExpanded:$manual) { manualSteps }
+                }
                 DisclosureGroup("Already set up a sender?") {
                     Text("Edit your existing Message or Email automation. Remove the Sender condition and keep just Message contains code or Subject contains code. Disable duplicate automations.")
                 }
@@ -1635,6 +1684,19 @@ private struct CodeAutomationGuide:View {
         .navigationTitle("Code suggestions")
         .navigationBarTitleDisplayMode(.inline)
         .animation(reduceMotion ? nil : .smooth(duration:0.2),value:source)
+    }
+
+    @ViewBuilder private var manualSteps:some View {
+        Label(trigger,systemImage:"1.circle")
+        Label(filter,systemImage:"2.circle")
+            .accessibilityIdentifier("ducking.automationFilter")
+        if source == .alerts {
+            Label("Tap **Add Filter**. Change **Title** to **Message** and enter **code** under **contains**.",systemImage:"3.circle")
+                .accessibilityIdentifier("ducking.alertFilter")
+        }
+        Label("Add Ducking’s **Suggest Sign-In Code** action.",systemImage:source == .alerts ? "4.circle" : "3.circle")
+        Label(input,systemImage:source == .alerts ? "5.circle" : "4.circle")
+            .accessibilityIdentifier("ducking.automationInput")
     }
 }
 
