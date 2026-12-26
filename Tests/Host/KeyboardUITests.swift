@@ -1197,6 +1197,7 @@ final class KeyboardUITests: XCTestCase {
     }
 
     @MainActor func testSharedMailLine() throws { try checkSharedLine("mail",expected:"00rT6B") }
+    @MainActor func testSharedSignInPrompt() throws { try checkSharedLine("prompt",expected:"00xT7Q") }
     @MainActor func testSharedMailExpiry() throws { try checkSharedLine("expiry",expected:"00aB07") }
     @MainActor func testSharedSMSLine() throws { try checkSharedLine("sms",expected:"001521") }
 
@@ -2012,7 +2013,8 @@ final class KeyboardUITests: XCTestCase {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
         try await actions["OfferCodeIntent"].makeIntent(code:"004379").run()
-        for input in ["031459","Your verification code is 010234 or 014321","OTP: 031459\n@example.test #031459"] {
+        for input in ["031459","Your verification code is 010234 or 014321","OTP: 031459\n@example.test #031459",
+                      "Expired OTP: 031459","Your Mastercard security code is 1234"] {
             let intent = try actions["ReviewCodeIntent"].makeIntent(excerpt:input)
             do {
                 try await intent.run()
@@ -2033,7 +2035,7 @@ final class KeyboardUITests: XCTestCase {
     @MainActor func testReviewedCodeHandoff() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let actions = IntentDefinitions(bundleIdentifier:"com.yajasmalhotra.ducking").intents
-        try await actions["ReviewCodeIntent"].makeIntent(excerpt:"Use 031 459 to sign in to Example.\nValid for 5 minutes.\nNever share this code.").run()
+        try await actions["ReviewCodeIntent"].makeIntent(excerpt:"Enter 031 459 to verify your phone number.\nValid for 5 minutes.\nNever share this OTP.").run()
         let (host,_,_) = try typingFixture("code")
         let offer = host.buttons["Insert code ending in 59"]
         XCTAssertTrue(offer.waitForExistence(timeout:5))

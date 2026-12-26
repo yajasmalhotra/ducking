@@ -169,23 +169,32 @@ struct SharedCodeSelection:Sendable {
         let serviceName = name + "(?: " + name + "){0,2}"
         let service = "(?: for " + serviceName + ")?"
         let heading = sender + label + service
-        let excludeCards = #"(?![^\r\n]*\b(?:(?:credit|debit|gift)?cards?|cvv|cvc)\b)"#
+        // Sender and service names are free-form. Check the whole excerpt,
+        // including the line after a wrapped code, for conflicting labels.
+        let conflict = #"(?![\s\S]*\b(?:(?:credit|debit|gift)?cards?|cvv2?|cvc2?|previous|expired|invalid|revoked|cancelled|canceled)\b)"#
+        let oldLabel = #"(?![\s\S]*\bold "# + label + #"\b)"#
+        // A card issuer can also send an explicit sign-in code.
+        let cardSecurity = #"(?!(?=[\s\S]*\b(?:master ?card|visa|amex|american express)\b)[\s\S]*\b(?:security|verification) code\b)"#
         let token = #"([0-9]{3}[ -][0-9]{3}|[A-Za-z0-9]{4,8})"#
         // Permit one blank line before a standalone code or known notice.
         // Never join lines inside a token, service name or warning.
         let wrapped = #"[ \t]*(?:\r?\n[ \t]*){1,2}"#
         let forward = heading + #"(?: is:? +|: *|(?: is)?:?"# + wrapped + ")" + token
         let reverse = token + " is " + heading
-        let instruction = "use " + token + " (?:as your " + label + service +
-            "|to (?:sign|log) in to " + serviceName + ")"
+        let purpose = "(?:(?:sign|log) in(?: to " + serviceName + ")?|verify your (?:email(?: address)?|phone number|identity))"
+        let instruction = "(?:use|enter) " + token + " (?:as your " + label + service + "|to " + purpose + ")"
+        let prompt = "(?:use|enter) (?:the following|this) code to " + purpose +
+            "(?:: *|:?" + wrapped + ")" + token
         // At most one of each fixed notice, in either order. Never admit
         // arbitrary text or a second candidate after the captured token.
         let separator = #"(?:[.!] +|[.!]?"# + wrapped + ")"
         let expiry = separator + #"(?:(?:it |this code )?expires in|(?:(?:it|this code) is )?valid for) [1-9][0-9]? minutes?"#
-        let warning = separator + #"(?:do not|don't|never) share (?:it|this code)(?: with anyone)?"#
+        let secrecy = #"(?:do not|don't|never) share (?:it|this code|this otp)(?: with anyone)?"#
+        let unsolicited = #"if you (?:did not|didn't) request (?:this|this code),? (?:you can )?(?:safely )?ignore this (?:email|message)"#
+        let warning = separator + "(?:" + secrecy + "|" + unsolicited + ")"
         let notice = "(?:" + expiry + "(?:" + warning + ")?|" + warning + "(?:" + expiry + ")?)?[.!]?"
-        let body = "(?:" + forward + "|" + reverse + "|" + instruction + ")"
-        return try! NSRegularExpression(pattern:#"\A"# + excludeCards + body + notice + #"\z"#,
+        let body = "(?:" + forward + "|" + reverse + "|" + instruction + "|" + prompt + ")"
+        return try! NSRegularExpression(pattern:#"\A"# + conflict + oldLabel + cardSecurity + body + notice + #"\z"#,
                                         options:.caseInsensitive)
     }()
 }

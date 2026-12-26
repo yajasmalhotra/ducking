@@ -227,7 +227,9 @@ Switching layouts leaves the code unused and keeps its original deadline. Number
 
 The [iOS Action extension](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Action.html) checks one plain text selection on the device. If you include surrounding text, select one code with a recognized English label such as “verification code”, “sign-in code” or “OTP”. The sheet shows **From your selection** and the last two characters. Only the confirmed code goes into Keychain. Ducking doesn’t fetch email or SMS, keep the surrounding text or send it to an agent. For longer messages, links, multiple codes or unsupported wording, select just the code.
 
-Share, Paste and Review Verification Text also recognize “Use 031459 as your verification code”, “Use 001 521 to sign in to Example” and “Your one-time password for Example Mail is 00aB07.” A short expiry such as “Valid for 10 minutes” and a warning such as “Never share this code” can follow in either order, including on separate lines. The parser rejects labeled card security codes.
+Share, Paste and Review Verification Text recognize short instructions such as “Use 001 521 to sign in to Example” and “Enter 031459 to verify your phone number.” You can also select a prompt such as “Enter this code to verify your email address” with the code on the next line. A short expiry such as “Valid for 10 minutes” and a warning such as “Never share this code” or “If you didn’t request this code, ignore this email” can follow in either order, including on separate lines.
+
+Ducking rejects excerpts with conflicting labels such as “Expired OTP” or “Mastercard security code.” It can’t verify that an unlabeled number is a valid sign-in code. Check the sender and destination before you fill.
 
 Under **Ducking → AutoFill & codes → Share a code with Ducking**, tap the six boxes to practice on the keyboard. Tap **031459** above Ducking or type the sample digits. This lesson uses a fixed example and leaves pending offers alone.
 
@@ -238,7 +240,7 @@ For a custom workflow, choose the Shortcuts action that matches your input. Both
 | **Offer Verification Code** | `031 459` | Offers the code immediately. Use this only with a code you have isolated. |
 | **Review Verification Text** | `Your verification code is 031459` | Checks one labeled excerpt on your device and asks you to confirm. The offer starts after confirmation. |
 
-Review accepts short selections of up to 240 UTF-8 bytes using the same labels as Share. A number alone, multiple codes, links and domain-bound SMS payloads are rejected. Canceling or letting the one-minute review expire leaves an existing offer alone. Use a variable for the text so you don’t save real codes in the shortcut. Ducking returns no text to later actions.
+Review accepts short selections of up to 240 UTF-8 bytes using the same labels and instructions as Share. A number alone, multiple codes, links and domain-bound SMS payloads are rejected. Canceling or letting the one-minute review expire leaves an existing offer alone. Use a variable for the text so you don’t save real codes in the shortcut. Ducking returns no text to later actions.
 
 To create your own [Share Sheet shortcut](https://support.apple.com/guide/shortcuts/apd163eb9f95/ios) on iOS 27, follow these steps.
 

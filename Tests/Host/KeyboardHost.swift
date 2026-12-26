@@ -167,7 +167,7 @@ import WebKit
                         case "Trip": "Booking ID: AB01234. Arrive on January 14, 2027."
                         case "Bare": "007 341"
                         case "SMS": "Use 001 521 to sign in to Example.\nDon't share it."
-                        case "Mail": "Your sign-in code is:\r\n\r\n  00rT6B\r\nValid for 10 minutes."
+                        case "Mail": "Enter this code to verify your email address:\r\n\r\n  00rT6B\r\nValid for 10 minutes.\r\nIf you didn’t request this code, you can safely ignore this email."
                         default: "Verification code: 123456 or 654321"
                         }
                         UIPasteboard.general.setItems([["public.utf8-plain-text":sample]],
@@ -175,6 +175,9 @@ import WebKit
                     }.frame(minWidth:60,minHeight:44)
                 }
             }.buttonStyle(.borderless)
+        } else if ProcessInfo.processInfo.arguments.contains("--share-prompt") {
+            ShareLink("Share sign-in prompt",item:"Use the following code to sign in to Example Mail:\n\n00xT7Q\nIf you didn't request this, ignore this email.")
+                .accessibilityIdentifier("shareSample")
         } else if ProcessInfo.processInfo.arguments.contains("--share-wrapped") {
             ShareLink("Share email excerpt",item:"Your sign-in code is:\r\n\r\n  00rT6B")
                 .accessibilityIdentifier("shareSample")

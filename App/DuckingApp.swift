@@ -891,7 +891,7 @@ struct OfferCodeIntent:AppIntent {
 // the masked preview goes into the snippet. No code in the spoken dialog.
 struct ReviewCodeIntent:AppIntent {
     static let title:LocalizedStringResource = "Review Verification Text"
-    static let description = IntentDescription("Check a short verification line from Mail or Messages on this device. Confirm before offering the code on Ducking for one minute.")
+    static let description = IntentDescription("Check a short selection from Mail or Messages for one labeled sign-in code. Confirm before offering it on Ducking for one minute.")
     static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static let supportedModes:IntentModes = .background
     @Parameter(title:"Verification text") var excerpt:String
@@ -903,7 +903,7 @@ struct ReviewCodeIntent:AppIntent {
         case invalid, expired
         var errorDescription:String? {
             switch self {
-            case .invalid: "Choose one short line with a label like “Verification code” or “OTP”. Leave out links. For a code alone, use Offer Verification Code."
+            case .invalid: "Select one sign-in code with its label or instructions. Leave out links and other text. For a code alone, use Offer Verification Code."
             case .expired: "The review timed out. Run the shortcut again with a current code."
             }
         }
@@ -1088,14 +1088,14 @@ private struct PasteCodeRow:View {
             guard token == session, visible, scene == .active, review == nil else { return }
             reset()
             guard values.count == 1, let selected = SharedCodeSelection(text:values[0]) else {
-                problem = "Copy one code or a short verification line without links."
+                problem = "Copy one sign-in code with or without its label. Leave out links and other text."
                 return
             }
             review = Review(code:selected.code,previous:CodeHandoff.preview()?.id)
         }
         .buttonStyle(.glass).buttonBorderShape(.capsule).frame(minHeight:44)
         .accessibilityIdentifier("ducking.pasteCode")
-        .accessibilityHint("Review one copied code or verification line from Mail or Messages.")
+        .accessibilityHint("Review one copied sign-in code from Mail or Messages.")
         .id(token)
     }
 }
@@ -1185,7 +1185,7 @@ private struct AutoFillGuide:View {
             } header: {
                 Text("From Mail or Messages")
             } footer: {
-                Text("You can paste a code or a short verification line here without Full Access. Ducking can’t read your inbox or password vault.")
+                Text("Paste one code, with or without its label. No Full Access needed. Ducking can’t read your inbox or password vault.")
             }
             Section("Help") {
                 DisclosureGroup("Choose a password manager") {
@@ -1428,7 +1428,7 @@ private struct CodeSharingGuide:View {
         List {
             Section { sample }
             Section {
-                Label("Select the code or its verification line and tap Share.",systemImage:"1.circle")
+                Label("Select the code, with or without its label, and tap Share.",systemImage:"1.circle")
                 Label("Choose Offer Code in Ducking. Check the ending and tap Offer for 60 seconds.",systemImage:"2.circle")
                 Label("Return to the sign-in screen. Tap the empty field, then the code above Ducking.",systemImage:"3.circle")
             } header: {
@@ -1451,7 +1451,7 @@ private struct CodeSharingGuide:View {
                     Text(verbatim:reviewText ? "Your verification code is 031459" : "031459")
                         .monospacedDigit().foregroundStyle(.secondary)
                     Text(reviewText
-                        ? "Choose one short line from Mail or Messages. Check the masked code before you continue."
+                        ? "Include the label, even if the code is on the next line. Leave out links. Check the last two characters before you continue."
                         : "Select just the code. Running the shortcut makes it available in Ducking immediately.")
                         .font(.subheadline)
                 }
