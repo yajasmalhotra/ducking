@@ -624,6 +624,7 @@ struct Board: View {
     @State private var writingChoice:WritingChoice?
     @State private var toolsOpen = false
     @State private var selectionActive = false
+    @State private var showingActionsFor:UUID?
     @State private var showingGIFs = false
     var searchHeader: AnyView? = nil
     @State private var choosingShortcut = false
@@ -1249,6 +1250,53 @@ struct Board: View {
         }
     }
 
+    private func selectedWords(_ offer:Typing.SelectionSpelling) -> some View {
+        SuggestionColumns(centerSecond:false) {
+            ForEach(offer.words,id:\.self) { word in
+                let best = word == offer.words.first
+                Button {
+                    if typing.replaceSelection(with:word,id:offer.id) { selectionFeedback() }
+                } label: {
+                    Text(verbatim:word)
+                        .font(.system(size:18,weight:best ? .medium : .regular))
+                        .foregroundStyle(ink.opacity(best ? 1 : 0.8))
+                        .lineLimit(1).fixedSize(horizontal:true,vertical:false)
+                        .padding(.horizontal,12)
+                        .frame(minWidth:0,maxWidth:.infinity,maxHeight:.infinity)
+                        .background {
+                            if best {
+                                SuggestionHighlight(colors:colors,leadingEdge:false,animateEntry:true)
+                                    .frame(maxWidth:offer.words.count == 1 ? 200 : .infinity)
+                            }
+                        }
+                }
+                .buttonStyle(SuggestionPress())
+                .accessibilityLabel("Replace with "+word)
+                .accessibilityHint("Replaces the selected word. Delete restores the original.")
+                .overlay(alignment:.leading) {
+                    if !best { Divider().frame(height:22).allowsHitTesting(false) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func selectedStrip(_ offer:Typing.SelectionSpelling) -> some View {
+        let actions = showingActionsFor == offer.id
+        HeaderIcon(symbol:actions ? "text.badge.checkmark" : "textformat",
+                   label:actions ? "Spelling suggestions" : "Selection actions") {
+            showingActionsFor = actions ? nil : offer.id
+        }
+        if actions {
+            selectionActions
+        } else {
+            ViewThatFits(in:.horizontal) {
+                selectedWords(offer)
+                ScrollView(.horizontal,showsIndicators:false) { selectedWords(offer) }
+                    .scrollEdgeEffectHidden().id(offer.id)
+            }
+        }
+    }
+
     private var strip: some View {
         HStack(spacing:0) {
             if calibrating {
@@ -1306,7 +1354,8 @@ struct Board: View {
                     Image(systemName:"xmark").frame(width:44,height:44)
                 }.accessibilityLabel("Dismiss dictation")
             } else if typing.showsSelectionActions {
-                selectionActions
+                if let offer = typing.selectionSpelling { selectedStrip(offer) }
+                else { selectionActions }
                 toolsButton
             } else {
                 let action = shortcut.visible(pasteEnabled:allowPaste,
@@ -2272,6 +2321,7 @@ struct ReviewPreview: View {
 }
 
 private struct SuggestionColumns: SwiftUI.Layout {
+    var centerSecond = true
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         if let width = proposal.width, width.isFinite {
             return CGSize(width:width,height:SuggestionBar.height)
@@ -2282,7 +2332,8 @@ private struct SuggestionColumns: SwiftUI.Layout {
 
     func placeSubviews(in bounds:CGRect, proposal:ProposedViewSize, subviews:Subviews, cache:inout ()) {
         let ideal = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
-        let widths = SuggestionBar.columnWidths(available:bounds.width,ideal:ideal)
+        let widths = centerSecond ? SuggestionBar.columnWidths(available:bounds.width,ideal:ideal)
+                                  : SuggestionBar.widths(available:bounds.width,ideal:ideal)
         var x = bounds.minX
         for (view,width) in zip(subviews,widths) {
             view.place(at:CGPoint(x:x,y:bounds.midY),anchor:.leading,
