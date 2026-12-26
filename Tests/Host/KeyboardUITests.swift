@@ -1986,6 +1986,38 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertFalse(offer.exists)
     }
 
+    // Run only on the disposable simulator described in the README. The
+    // harness delivers synthetic notifications through simctl. This test
+    // deliberately never invokes Ducking's action or writes the handoff.
+    @MainActor func testNotificationTrigger() throws {
+        guard ProcessInfo.processInfo.environment["DUCKING_NOTIFICATION_FIXTURE"] == "1" else {
+            throw XCTSkip("Requires a filtered Shortcuts automation on a dedicated simulator")
+        }
+        let (host,_,_) = try typingFixture("code")
+        let field = host.textFields["sample"]
+        let discard = host.buttons["Discard code"]
+        XCTAssertTrue(host.buttons["Verification code help"].waitForExistence(timeout:6))
+        if discard.exists { discard.tap() }
+        XCTAssertTrue(discard.waitForNonExistence(timeout:4))
+        print("READY_FOR_PROMOTION")
+        XCTAssertFalse(discard.waitForExistence(timeout:5))
+        for (source,expected) in [("MESSAGES","024389"),("SECOND","613527")] {
+            print("READY_FOR_\(source)")
+            let button = host.buttons["Insert code ending in \(expected.suffix(2))"]
+            guard button.waitForExistence(timeout:15) else {
+                captureScreen("Missing"+source)
+                return XCTFail("No suggestion from "+source)
+            }
+            XCTAssertEqual(host.state,.runningForeground)
+            expectText(field,"Write here")
+            captureScreen("Received"+source)
+            button.tap()
+            expectText(field,expected)
+            XCTAssertTrue(discard.waitForNonExistence(timeout:4))
+            host.buttons["Clear"].tap()
+        }
+    }
+
     @MainActor func testAutomaticCodeSuggestion() async throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires AppIntentsTesting") }
         let (host,_,tap) = try typingFixture("code")
@@ -2018,10 +2050,22 @@ final class KeyboardUITests: XCTestCase {
         host.buttons["Clear"].tap()
         XCTAssertTrue(offer.waitForNonExistence(timeout:3))
         for text in ["001521","Order number: 001521","OTP: 001521 or 881221",
+                     "Your tracking code is 120421. Never share it.",
+                     "225138 is your promo code. Do not share it.",
                      "Security code: 001521\n@example.test #001521"] {
             try await receive(text)
         }
         XCTAssertFalse(host.buttons["Discard code"].waitForExistence(timeout:1))
+        // The same action can receive messages from unrelated services.
+        // Neither a sender name nor a contact list is an input.
+        let second = host.buttons["Insert code ending in 27"]
+        try await receive("613527 is your Sample Cloud code. Do not share it.")
+        XCTAssertTrue(second.waitForExistence(timeout:4))
+        expectText(field,"Write here")
+        second.tap()
+        expectText(field,"613527")
+        host.buttons["Clear"].tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout:3))
         tap(74,684)
         expectText(field,"1")
         try await receive("OTP: 001521")
@@ -2074,11 +2118,23 @@ final class KeyboardUITests: XCTestCase {
         let picker = app.segmentedControls["ducking.automationSource"]
         let filter = app.descendants(matching:.any)["ducking.automationFilter"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout:4))
-        XCTAssertTrue(filter.label.contains("Message Contains"))
+        let alertFilter = app.descendants(matching:.any)["ducking.alertFilter"].firstMatch
+        let input = app.descendants(matching:.any)["ducking.automationInput"].firstMatch
+        XCTAssertTrue(filter.label.contains("Messages") && filter.label.contains("Gmail"))
+        XCTAssertTrue(alertFilter.label.contains("Message") && alertFilter.label.contains("code"))
+        XCTAssertTrue(input.label.contains("Body"))
+        captureScreen("AlertSetup")
+        picker.buttons["Message"].tap()
+        XCTAssertTrue(filter.label.contains("Sender") && filter.label.contains("Message"))
+        XCTAssertTrue(filter.label.contains("contains") && filter.label.contains("code"))
+        XCTAssertFalse(alertFilter.exists)
         captureScreen("MessageSetup")
         picker.buttons["Email"].tap()
-        XCTAssertTrue(filter.label.contains("Subject Contains"))
+        XCTAssertTrue(filter.label.contains("Sender") && filter.label.contains("Subject"))
+        XCTAssertTrue(filter.label.contains("contains") && filter.label.contains("code"))
         captureScreen("EmailSetup")
+        picker.buttons["Alerts"].tap()
+        XCTAssertTrue(alertFilter.waitForExistence(timeout:2))
         app.buttons["ducking.automationDemo"].tap()
         XCTAssertTrue(app.buttons["ducking.codeDemo"].waitForExistence(timeout:4))
         try await IntentDefinitions(bundleIdentifier:bundle).intents["OpenDuckingAutoFill"].makeIntent().run()

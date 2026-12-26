@@ -2802,6 +2802,9 @@ do {
     for (input,value) in [
         (mail,"00rT6B"),
         ("OTP: 0004","0004"),
+        ("Your verification code is: 043562. Do not share this code with anyone.","043562"),
+        ("Your Example login code is 038214. It expires in 5 minutes. Do not share this code.","038214"),
+        ("Use 012345 to sign in to Example.","012345"),
         ("Your Example sign-in code is 001\u{202f}742. Never share it.","001742"),
         ("Use 034-067 to log in to Example. It expires in 5 minutes.","034067"),
         ("Welcome!\n\n001234 is your verification code.\nNever share this code.\nIt expires in 5 minutes.\n— Example","001234"),
@@ -2810,11 +2813,33 @@ do {
     ] {
         expect(IncomingVerification.code(in:input)?.value == value,"one labeled code in the automation input")
     }
+    for (input,value) in [
+        ("613527 is your Example code. Do not share it.","613527"),
+        ("Example code: 012345. Use this code to sign in.","012345"),
+        ("Your Example Mail code is 001-543.\r\nDon’t share this code with anyone!","001543"),
+        ("007\u{202f}418 is your Example Mail code.\nNever share it.","007418"),
+        ("Your code is: 018009. Enter it to log in.","018009")
+    ] {
+        expect(IncomingVerification.code(in:input)?.value == value,"require independent sign-in or secrecy wording")
+        expect(SharedCodeSelection(text:input) == nil && SharedCodeSelection.labeledCode(in:input) == nil,
+               "automation-only service messages stay out of manual flows")
+    }
     expect(SharedCodeSelection(text:mail) == nil && SharedCodeSelection.labeledCode(in:mail) == nil,
            "automation support does not broaden manual Share, Paste or Review")
     let login = "Your verification code is 031459"
     for input in [
         "Hello,\n031459\nRegards", "Order number:\n031459\nThanks", "Your password is 123456.",
+        "Example code: 123456", "613527 is your Example code.", "Your code is 018009. Enjoy!",
+        "Example code: 123456. Expires in 5 minutes.", "Your Example code is 0034. Never share it.",
+        "Your Example code is SAVE50. Never share it.", "013456 is your promo code. Do not share it.",
+        "Your discount code is 123456. Do not share it.", "Your order verification code is 013456.",
+        "Tracking code: 001345. Do not share it.", "Your parcel security code is 001345.",
+        "Use this coupon\n"+login, login+"\nTrack your shipment", "Your pickup code is 013456. Never share it.",
+        "Your Visa code is 012345. Never share it.", "Your old Example code is 012345. Never share it.",
+        "Your Example code is 012345. Never share it.\nOTP: 000045",
+        "Your Example code is 012345.\nDo not share it.\n@example.test #012345",
+        "Your Example code is 012345. Never share it.\nhttps://example.test",
+        "Fwd: Your Example code is 012345. Never share it.",
         "OTP: 012345\n"+login, login+"\n031459", "Ticket 12\n"+login, login+"\nA1bc23",
         login+"\nSecond OTP: 012 345", login+"\nIt expires in 10 minutes.\n0045",
         login+"\n@example.test #031459", login+"\nPlease visit example.test",

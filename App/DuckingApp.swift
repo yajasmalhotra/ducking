@@ -531,7 +531,7 @@ private struct PracticeLetters:View {
                 Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. The GIF picker sends searches and media requests to GIPHY. Search tools sends a query only when you choose an online service. Smart Paste extracts fields on device. Ask sends submitted questions to your provider. Edits labeled “On device” stay on this device. Provider actions send your selected or pasted text, instructions and applicable style preferences to the named provider. Voice cleanup sends the draft when you request a preview. Ducking never automatically sends the surrounding message. Ducking never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
                 Text("Ducking uses the vocabulary iOS makes available while the keyboard is open. In Personalize → Import from Apple, you can turn this off or choose names and text replacements to keep on this device. Only the entries you approve are copied. Removing them leaves the originals on your Apple devices.")
                 Text("With Full Access, tap Paste on the keyboard to insert text. Otherwise, use the app’s Paste menu. Ducking keeps only snippets you save in Personalize keyboard.")
-                Text("Choose your password provider in Settings → General → AutoFill & Passwords. For sign-in codes, open AutoFill & codes → Suggest codes in Ducking to set up a shortcut for a trusted sender.")
+                Text("Choose your password provider in Settings → General → AutoFill & Passwords. For sign-in codes, open AutoFill & codes → Suggest codes in Ducking. Set up a filter once, without adding individual senders.")
                 Text("iOS can suggest verification codes from Messages and Apple Mail. For Gmail, add your Google account in Settings → Apps → Mail → Mail Accounts → Add Account and enable Mail. Ducking has no direct inbox access. If you connect an AI agent, its own permissions apply.")
             }
             Section("Vocabulary") {
@@ -1064,17 +1064,17 @@ struct DuckingReminder:AppIntent {
     }
 }
 
-// An explicit Shortcuts automation supplies one trusted sender's message.
+// A user-configured Shortcuts filter supplies text from any matching sender.
 // Never return the message or code to a subsequent action. The only way to
 // insert a suggestion is the user's tap in an empty verification field.
 struct SuggestSignInCodeIntent:AppIntent {
     static let title:LocalizedStringResource = "Suggest Sign-In Code"
-    static let description = IntentDescription("Suggest one labeled code from a trusted Message or Email automation in Ducking for one minute. Tap the code to fill it. Use a variable for the message text.")
+    static let description = IntentDescription("Check incoming text on this iPhone for a sign-in code. Use the text variable from a filtered automation. Tap the suggestion in Ducking to fill it within one minute.")
     static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     static let supportedModes:IntentModes = .background
     @Parameter(title:"Message text") var message:String
     static var parameterSummary:some ParameterSummary {
-        Summary("Suggest a sign-in code in Ducking") { \.$message }
+        Summary("Suggest a sign-in code from \(\.$message)")
     }
 
     func perform() async throws -> some IntentResult {
@@ -1378,7 +1378,7 @@ private struct AutoFillGuide:View {
                     Label {
                         VStack(alignment:.leading,spacing:3) {
                             Text("Suggest codes in Ducking")
-                            Text("Set up Shortcuts for Mail or Messages.")
+                            Text("Set up once across senders.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }.padding(.vertical,3)
                     } icon: { Image(systemName:"keyboard") }
@@ -1511,16 +1511,54 @@ private struct ShortcutEditorButton:View {
     }
 }
 
-// This picker changes the instructions only. The user creates and controls
-// the automation in Shortcuts. Ducking has no access to the sender list.
+// These are alternative Shortcuts filters. The app never subscribes to
+// notifications or reads an inbox. The user chooses the trigger and input.
 private struct CodeAutomationGuide:View {
-    @State private var email = false
+    private enum Source { case alerts, message, email }
+    @State private var source:Source = {
+        if #available(iOS 27.0, *) { return .alerts }
+        return .message
+    }()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var trigger:LocalizedStringKey {
+        if #available(iOS 27.0, *) {
+            switch source {
+            case .alerts: return "In Shortcuts, tap **Editor** if shown. Choose **Automation → Notification**."
+            case .message: return "In Shortcuts, tap **Editor** if shown. Choose **Automation → Message**."
+            case .email: return "In Shortcuts, tap **Editor** if shown. Choose **Automation → Email**."
+            }
+        }
+        return source == .email ? "Open **Shortcuts → Automation → + → Email**."
+                                : "Open **Shortcuts → Automation → + → Message**."
+    }
+
+    private var filter:LocalizedStringKey {
+        if #available(iOS 27.0, *) {
+            switch source {
+            case .alerts: return "Choose **Messages**. Tap **+** beside it to add **Mail** or **Gmail** if available."
+            case .message: return "Tap the first **Sender** and change it to **Message**. Set **contains** to **code**."
+            case .email: return "Tap the first **Sender** and change it to **Subject**. Set **contains** to **code**."
+            }
+        }
+        return source == .email ? "Leave Sender empty. Enter **code** in **Subject Contains**."
+                                : "Leave Sender empty. Enter **code** in **Message Contains**."
+    }
+
+    private var input:LocalizedStringKey {
+        switch source {
+        case .alerts: "Tap **Message text → Select Variable → Notification**. Tap the blue **Notification** variable, choose **Body** and save."
+        case .message: "For **Message text**, choose the incoming message’s text variable. Save."
+        case .email: "For **Message text**, choose the incoming email’s subject or body variable containing the code. Save."
+        }
+    }
 
     var body:some View {
         List {
             Section {
-                Text("Stay on the sign-in screen. When a code arrives, tap the matching suggestion above Ducking in the empty code field.")
+                Text(source == .alerts
+                     ? "Set up once for all senders. Shortcuts shares any matching alert text with Ducking on this iPhone. Tap a suggested code to fill it."
+                     : "Set up once for this source. Codes from any sender can appear above Ducking for you to tap.")
                     .padding(.vertical,4)
                 NavigationLink {
                     CodeSharingGuide()
@@ -1530,29 +1568,22 @@ private struct CodeAutomationGuide:View {
                 .accessibilityIdentifier("ducking.automationDemo")
             }
             Section {
-                Picker("Trigger",selection:$email) {
-                    Text("Message").tag(false)
-                    Text("Email").tag(true)
+                Picker("Trigger",selection:$source) {
+                    if #available(iOS 27.0, *) { Text("Alerts").tag(Source.alerts) }
+                    Text("Message").tag(Source.message)
+                    Text("Email").tag(Source.email)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("ducking.automationSource")
-                if #available(iOS 27.0, *) {
-                    Label(email
-                        ? "Create a shortcut. Choose Edit → Automation → Email."
-                        : "Create a shortcut. Choose Edit → Automation → Message.",systemImage:"1.circle")
-                } else {
-                    Label(email
-                        ? "In Shortcuts, open Automation. Tap + and choose Email."
-                        : "In Shortcuts, open Automation. Tap + and choose Message.",systemImage:"1.circle")
-                }
-                Label(email
-                    ? "Choose a trusted sender. In Subject Contains, enter a specific phrase like “Your sign-in code”."
-                    : "Choose a trusted sender. In Message Contains, enter a specific phrase like “Your verification code”.",systemImage:"2.circle")
+                Label(trigger,systemImage:"1.circle")
+                Label(filter,systemImage:"2.circle")
                     .accessibilityIdentifier("ducking.automationFilter")
-                Label("Choose Run Immediately if available. Add Ducking’s **Suggest Sign-In Code** action.",systemImage:"3.circle")
-                Label(email
-                    ? "For Message text, use the email subject or body variable containing the labeled code, if available. Save the shortcut."
-                    : "For Message text, use the incoming message’s text variable, if available. Save the shortcut.",systemImage:"4.circle")
+                if source == .alerts {
+                    Label("Tap **Add Filter**. Change **Title** to **Message** and enter **code** under **contains**.",systemImage:"3.circle")
+                        .accessibilityIdentifier("ducking.alertFilter")
+                }
+                Label("Add Ducking’s **Suggest Sign-In Code** action.",systemImage:source == .alerts ? "4.circle" : "3.circle")
+                Label(input,systemImage:source == .alerts ? "5.circle" : "4.circle")
                     .accessibilityIdentifier("ducking.automationInput")
                 if #available(iOS 27.0, *) {
                     ShortcutEditorButton().accessibilityIdentifier("ducking.createAutomation")
@@ -1560,20 +1591,25 @@ private struct CodeAutomationGuide:View {
             } header: {
                 Text("Set up in Shortcuts")
             } footer: {
-                Text("Leave your iPhone unlocked during sign-in. Use only the incoming text variable. Never save a real code in a shortcut or send it to an AI service.")
+                Text("Any sender can match this filter. Only tap a code you requested for the site you’re on. Keep your iPhone unlocked during sign-in.")
             }
             Section {
+                DisclosureGroup("Already set up a sender?") {
+                    Text("Edit your existing Message or Email automation. Remove the Sender condition and keep just Message contains code or Subject contains code. Disable duplicate automations.")
+                }
                 DisclosureGroup("How suggestions work") {
-                    Text("Ducking checks only the text Shortcuts passes to it, on this iPhone. One labeled code can appear for 60 seconds. It won’t replace an existing offer. Check the site before tapping.")
+                    Text("Shortcuts passes matching text to Ducking on this iPhone. One code can appear for 60 seconds. Ducking can’t verify the sender or the site. It won’t replace a pending code or send the text to AI.")
                 }
                 DisclosureGroup("No code appeared?") {
-                    Text("Check the sender and filter in Shortcuts. If the text variable is missing or the app doesn’t mark the code field, copy just the code and use the field’s Paste menu.")
+                    Text(source == .alerts
+                         ? "Keep Ducking selected. The filter matches “code” in the alert body. Hidden previews, shortened alerts and subject-only codes can be missed. For Mail, try the Email trigger instead."
+                         : "Choose Run Immediately if offered. Check that the filtered text includes “code” and the variable includes the labeled code. Keep Ducking selected in an empty verification field.")
                 }
             }
         }
         .navigationTitle("Code suggestions")
         .navigationBarTitleDisplayMode(.inline)
-        .animation(reduceMotion ? nil : .smooth(duration:0.2),value:email)
+        .animation(reduceMotion ? nil : .smooth(duration:0.2),value:source)
     }
 }
 

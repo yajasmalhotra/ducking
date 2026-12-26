@@ -221,8 +221,29 @@ enum IncomingVerification {
             let excerpt = lines[start...last].joined(separator:"\n")
             if let code = SharedCodeSelection.labeledCode(in:excerpt) { return code }
         }
-        return nil
+
+        // A service name followed by "code" is ambiguous across senders.
+        // Require a second sentence about sign-in or secrecy and match the
+        // entire short message, never a substring or a bare number.
+        guard message.utf8.count <= 240,
+              let match = serviceCode.firstMatch(in:message,range:NSRange(message.startIndex...,in:message)),
+              let capture = [1,2].lazy.map({ match.range(at:$0) }).first(where:{ $0.location != NSNotFound }),
+              let range = Range(capture,in:message) else { return nil }
+        return VerificationCode(String(message[range]))
     }
+
+    private static let serviceCode:NSRegularExpression = {
+        let service = #"(?:[a-z][a-z'-]{0,29} ){0,2}code"#
+        let token = #"([0-9]{3}[ \u00a0\u2009\u202f\u2011-]?[0-9]{3})"#
+        let forward = "(?:your )?" + service + #"(?: is:? +|: *)"# + token
+        let reverse = token + " is your " + service
+        let warning = #"(?:do not|don['’]t|never) share (?:it|this code)(?: with anyone)?"#
+        let signIn = #"(?:use|enter) (?:it|this code) to (?:sign|log) in"#
+        let separator = #"(?:[.!] +|[.!]?[ \t]*\n[ \t]*)"#
+        let body = "(?:" + forward + "|" + reverse + ")" + separator + "(?:" + warning + "|" + signIn + ")"
+        return try! NSRegularExpression(pattern:#"\A\s*(?!.*\b(?:old|visa|amex|american express)\b)"# + body + #"[.!]?\s*\z"#,
+                                        options:.caseInsensitive)
+    }()
 
     // Limit digits to ASCII, including in the surrounding prose. Refuse
     // hidden direction changes, quote markers, URLs and domain-bound SMS.
@@ -233,8 +254,9 @@ enum IncomingVerification {
         let address = #"[a-z0-9-]\.[a-z0-9-]|\b(?:mailto|tel|sms|https?):"#
         let thread = #"\b(?:re|fw|fwd|wrote)[ \t]*:|\b(?:forwarded|original message)\b"#
         let payment = #"\b(?:(?:credit|debit|gift|master)?cards?|cvv2?|cvc2?|payment|purchase|transaction)\b"#
+        let commerce = #"\b(?:promo(?:tion(?:al)?)?|discount|coupon|voucher|redeem|referral|tracking|shipment|delivery|pickup|parcel|postal|zip|order|gift|reward|prize)\b"#
         let stale = #"\b(?:previous|expired|invalid|revoked|cancelled|canceled|obsolete|no longer valid|not valid|old (?:verification|security|otp|code))\b"#
-        return try! NSRegularExpression(pattern:[address,thread,payment,stale].joined(separator:"|"),
+        return try! NSRegularExpression(pattern:[address,thread,payment,commerce,stale].joined(separator:"|"),
                                         options:.caseInsensitive)
     }()
 }
