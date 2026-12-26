@@ -297,14 +297,37 @@ private struct LetterFaces: View, Equatable {
 }
 
 #if os(iOS)
+// This lives entirely in the bar. Asking for help must neither switch
+// keyboards nor put any text in the current field.
+private struct CodeHelp:View {
+    let compact:Bool
+    @Binding var expanded:Bool
+    var body:some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            HStack(spacing:7) {
+                Image(systemName:expanded ? "xmark" : "info.circle")
+                if !compact && !expanded {
+                    Text("Verification code").lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+            .frame(minWidth:44,maxWidth:compact || expanded ? 44 : .infinity,minHeight:44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Verification code help")
+        .accessibilityHint(expanded ? "Close the hint." : "Show how to fill a code here.")
+    }
+}
+
 // Mounted only in a oneTimeCode field. The host provides the document
 // identity so a pending Paste callback cannot follow focus to a new field.
 private struct VerificationBar:View {
-    let switcher:((Bool) -> AnyView)?
     let paste:Bool
     let allowLetters:Bool
-    let showLetters:(()->Void)?
-    let submit:(()->String?)->Void
+    let submit:((()->String?)->Void)?
+    @State private var helping = false
     @State private var code:VerificationCode?
     // A pasted line belongs only to the current empty-field session.
     // Never write it to Keychain or replace a pending Share Sheet offer.
@@ -315,7 +338,7 @@ private struct VerificationBar:View {
         return code
     }
     private func label(_ text:Text,for preview:VerificationCode.Preview) -> some View {
-        let title = text.monospacedDigit().lineLimit(1)
+        let title = text.font(.headline).monospacedDigit().lineLimit(1)
         return ViewThatFits(in:.horizontal) {
             HStack(spacing:8) {
                 title.fixedSize()
@@ -327,20 +350,31 @@ private struct VerificationBar:View {
         .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
     }
     var body:some View {
-        let needsABC = showLetters != nil && code?.requiresLetters == true
-        let compact = compatible != nil || needsABC || pasteError != nil || pasted != nil
+        let compact = compatible != nil || pasteError != nil || pasted != nil
         HStack(spacing:0) {
-            // Keep the same UIKit input-mode control mounted, even if an
-            // offer arrives or expires during a press on the keyboard switch.
-            switcher?(compact).frame(minWidth:44,maxWidth:compact ? 44 : .infinity,minHeight:44)
-            if let pasteError {
+            CodeHelp(compact:compact,expanded:$helping)
+            if helping {
+                Group {
+                    if submit == nil { Text("Clear the field to see suggestions.") }
+                    else if compatible != nil || pasted != nil { Text("Check the site, then tap the code.") }
+                    else if paste { Text("Copy your code, then tap Paste.") }
+                    else { Text("Hold the code field, then tap Paste.") }
+                }
+                .font(.subheadline).lineLimit(2).minimumScaleFactor(0.75)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .accessibilityIdentifier("ducking.codeHintBar")
+                .task {
+                    try? await Task.sleep(for:.seconds(5))
+                    if !Task.isCancelled { helping = false }
+                }
+            } else if let pasteError {
                 Text(pasteError).font(.subheadline)
                     .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity)
                     .task {
                         try? await Task.sleep(for:.seconds(2))
                         if !Task.isCancelled { self.pasteError = nil }
                     }
-            } else if let candidate = pasted {
+            } else if let candidate = pasted, let submit {
                 Button {
                     guard pasted?.id == candidate.id else { return }
                     pasted = nil
@@ -359,21 +393,7 @@ private struct VerificationBar:View {
                 Button { pasted = nil } label: {
                     Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Cancel pasted code")
-            } else if needsABC, let code, let showLetters {
-                // Switching pages is never permission to insert the offer.
-                Button {
-                    let latest = CodeHandoff.keyboardOffer()
-                    self.code = latest
-                    if latest?.id == code.id { showLetters() }
-                } label: {
-                    label(Text("Show code on ABC"),for:code.preview)
-                        .padding(.trailing,paste ? 0 : 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Show code on ABC")
-                .accessibilityHint("Switch to letters to review the code before filling.")
-                .id(code.id)
-            } else if let code = compatible {
+            } else if let code = compatible, let submit {
                 Button {
                     submit { CodeHandoff.redeem(code.id,allowLetters:allowLetters) }
                     self.code = CodeHandoff.keyboardOffer()
@@ -391,7 +411,7 @@ private struct VerificationBar:View {
                 }.accessibilityLabel("Discard code")
                 .id("discard-"+code.id.uuidString)
             }
-            if paste && pasted == nil {
+            if paste && pasted == nil && !helping, let submit {
                 PasteButton(payloadType:String.self) { items in
                     guard items.count == 1, let selection = SharedCodeSelection(text:items[0]) else {
                         pasteError = allowLetters ? "Copy only the code" : "Copy 4–8 digits"
@@ -399,7 +419,7 @@ private struct VerificationBar:View {
                     }
                     let selected = selection.code
                     guard allowLetters || !selected.requiresLetters else {
-                        pasteError = showLetters == nil ? "Copy 4–8 digits" : "Switch to ABC, then paste"
+                        pasteError = "Copy 4–8 digits"
                         return
                     }
                     pasteError = nil
@@ -413,13 +433,17 @@ private struct VerificationBar:View {
                         if let code { CodeHandoff.discardIfMatching(code.id,value:selected.value) }
                         return selected.value
                     }
-                }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width:44,height:44)
+                }.labelStyle(CodePasteLabel(compact:compact)).buttonStyle(.plain).frame(minWidth:44,minHeight:44)
                 .accessibilityLabel("Paste verification code")
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .frame(height:44)
+        .onChange(of:code?.id) { _,id in
+            if id != nil { helping = false; pasteError = nil }
+        }
         .task {
+            guard submit != nil else { return }
             let changes = CodeHandoff.changes()
             code = CodeHandoff.keyboardOffer()
             for await _ in changes {
@@ -438,6 +462,16 @@ private struct VerificationBar:View {
             if !Task.isCancelled && pasted?.id == preview.id { pasted = nil }
         }
         .onDisappear { code = nil; pasted = nil }
+    }
+}
+
+private struct CodePasteLabel:LabelStyle {
+    let compact:Bool
+    func makeBody(configuration:Configuration) -> some View {
+        HStack(spacing:5) {
+            configuration.icon
+            if !compact { configuration.title.lineLimit(1) }
+        }
     }
 }
 #endif
@@ -1201,10 +1235,11 @@ struct Board: View {
     @ViewBuilder private var autoFillBar:some View {
         #if os(iOS)
         if let session = typing.codeSession {
-            VerificationBar(switcher:autoFillSwitch,paste:allowPaste,allowLetters:typing.acceptsCodeLetters,
-                            showLetters:typing.canShowCodeLetters ? { typing.showCodeLetters(session:session) } : nil) { read in
+            VerificationBar(paste:allowPaste,allowLetters:typing.acceptsCodeLetters) { read in
                 typing.insertCode(session:session,read:read)
             }.id(session)
+        } else if typing.oneTimeCode {
+            VerificationBar(paste:false,allowLetters:false,submit:nil)
         } else {
             autoFillSwitch?(false).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
@@ -1848,7 +1883,6 @@ struct Board: View {
                 if let practicePlayback {
                     // The sample has no access to VerificationBar,
                     // pending handoffs, Paste or the document.
-                    autoFillSwitch?(true).frame(width:44,height:44)
                     Button {
                         practicePlayback.field.replay()
                     } label: {

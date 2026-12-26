@@ -342,7 +342,7 @@ final class Typing: ObservableObject {
     @Published var shift = true
     @Published var symbols = false {
         didSet {
-            // ABC changes which codes a punctuation field accepts. Invalidate
+            // A page change ends the current bar's interaction. Invalidate
             // pending Paste callbacks even for a quick ABC → 123 → ABC trip.
             if oldValue != symbols, field == .numbersAndPunctuation, codeSession != nil {
                 codeSession = UUID()
@@ -402,13 +402,9 @@ final class Typing: ObservableObject {
     var protectedInput:Bool { field == .credential || autoFillPurpose != .none }
     var oneTimeCode:Bool { autoFillPurpose == .code }
     var acceptsCodeLetters:Bool {
-        oneTimeCode && (field == .credential || (field == .numbersAndPunctuation && !symbols))
-    }
-    var canShowCodeLetters:Bool { oneTimeCode && field == .numbersAndPunctuation && symbols }
-    func showCodeLetters(session:UUID) {
-        guard session == codeSession, canShowCodeLetters, emptyCodeField() else { return }
-        alternate = false
-        symbols = false
+        // A punctuation field supports letters even when it opens on 123.
+        // True number and decimal pads remain restricted to digits.
+        oneTimeCode && (field == .credential || field == .numbersAndPunctuation)
     }
     var emailKeys:Bool { field == .email || autoFillPurpose == .emailLogin }
     @Published private(set) var codeSession:UUID?

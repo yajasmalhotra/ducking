@@ -2796,6 +2796,36 @@ do {
     }
     for bare in ["031459","000 234","003-971","00aB07"] {
         expect(SharedCodeSelection.labeledCode(in:bare) == nil,"review requires a sign-in label")
+        expect(IncomingVerification.code(in:bare) == nil,"incoming messages require a sign-in label")
+    }
+    let mail = "Hello Taylor,\r\n\r\nEnter this code to verify your email address:\r\n\r\n  00rT6B\r\nValid for 10 minutes.\r\nIf you didn’t request this, ignore this email.\r\n\r\nThanks,\r\nExample Mail"
+    for (input,value) in [
+        (mail,"00rT6B"),
+        ("OTP: 0004","0004"),
+        ("Your Example sign-in code is 001\u{202f}742. Never share it.","001742"),
+        ("Use 034-067 to log in to Example. It expires in 5 minutes.","034067"),
+        ("Welcome!\n\n001234 is your verification code.\nNever share this code.\nIt expires in 5 minutes.\n— Example","001234"),
+        ("Hello there,\nYour sign-in code:\n00aB3X\n\nThanks for signing in.","00aB3X"),
+        ("Hello,\nOTP:\n\n  004-572\n\n"+String(repeating:"Please do not reply to this message. ",count:10),"004572")
+    ] {
+        expect(IncomingVerification.code(in:input)?.value == value,"one labeled code in the automation input")
+    }
+    expect(SharedCodeSelection(text:mail) == nil && SharedCodeSelection.labeledCode(in:mail) == nil,
+           "automation support does not broaden manual Share, Paste or Review")
+    let login = "Your verification code is 031459"
+    for input in [
+        "Hello,\n031459\nRegards", "Order number:\n031459\nThanks", "Your password is 123456.",
+        "OTP: 012345\n"+login, login+"\n031459", "Ticket 12\n"+login, login+"\nA1bc23",
+        login+"\nSecond OTP: 012 345", login+"\nIt expires in 10 minutes.\n0045",
+        login+"\n@example.test #031459", login+"\nPlease visit example.test",
+        "https://example.test\n"+login, login+"\nCall tel:555555", "Re: Login\n"+login,
+        "Fwd: Sign in\n"+login, "On Monday, Sam wrote:\n"+login, "-----Original Message-----\n"+login,
+        "> "+login, "Forwarded message\n"+login, "Expired\n"+login, login+"\nThis code is no longer valid.",
+        "Your credit card\nSecurity code: 1234", "Purchase approval\nOTP: 012345", login+"\nCVV",
+        login+"\n\u{202e}Hidden", login+"\n１２３４", "OTP:\n\n\n004572", "OTP:\n004\n572",
+        login+"\n"+String(repeating:"a",count:4096), String(repeating:"\n",count:64)+login
+    ] {
+        expect(IncomingVerification.code(in:input) == nil,"reject ambiguous or unsafe automation input")
     }
     for selection in [
         "Your code is 903814", "Order number: 001234", "Your postal code is 12345", "Discount code: SALE123",
@@ -2953,35 +2983,41 @@ do {
     editor.configureField(.credential,capitalization:.none,autoFill:.none,predictions:true)
     editor.insertCode(session:second,read:redeem)
     expect(output.isEmpty && editor.codeSession == nil,"no code handoff to unrelated credentials")
-    for layout in [Field.number,.decimal,.numbersAndPunctuation] {
+    for layout in [Field.number,.decimal] {
         editor.configureField(layout,capitalization:.none,autoFill:.code,predictions:true)
         editor.refresh(external:true)
         let id = editor.codeSession!
         editor.insertCode(session:id) { "0b4AQ7" }
         expect(!editor.acceptsCodeLetters && output.isEmpty && editor.codeSession == id,
                "incompatible code leaves numeric receiver available")
-        expect(editor.canShowCodeLetters == (layout == .numbersAndPunctuation),
-               "only a punctuation layout offers an ABC switch")
-        if layout.numeric {
-            editor.showCodeLetters(session:id)
-            expect(!editor.acceptsCodeLetters && editor.codeSession == id,"number pad stays numeric")
-        }
     }
+    editor.configureField(.numbersAndPunctuation,capitalization:.none,autoFill:.code,predictions:true)
+    for alternate in [false,true] {
+        editor.alternate = alternate
+        editor.refresh(external:true)
+        let current = editor.codeSession!
+        expect(editor.symbols && editor.acceptsCodeLetters,"mixed offers are available on 123 and #+=")
+        editor.insertCode(session:current) { "00s8Tf" }
+        expect(output == "00s8Tf" && editor.codeSession == nil && !editor.canUndo && !editor.predictions,
+               "a single tap inserts a mixed code literally from the punctuation pages")
+        expect(editor.symbols && editor.alternate == alternate,"mixed insertion keeps the current page")
+        editor.insertCode(session:current) { fatalError("one-time code was consumed twice") }
+        output = ""
+    }
+    editor.refresh(external:true)
     let digits = editor.codeSession!
-    editor.alternate = true
     output = "1"
-    editor.showCodeLetters(session:digits)
-    expect(editor.symbols && editor.alternate && output == "1","partial input blocks a delayed page switch")
+    editor.insertCode(session:digits) { fatalError("partial input cannot consume a delayed code") }
+    expect(editor.symbols && editor.alternate && output == "1","partial entry stays untouched")
     output = ""
-    editor.showCodeLetters(session:digits)
+    editor.alternate = false
+    editor.symbols = false
     let abc = editor.codeSession!
-    expect(editor.acceptsCodeLetters && !editor.canShowCodeLetters && !editor.symbols && !editor.alternate &&
-           output.isEmpty && abc != digits,"showing ABC does not consume a code")
+    expect(editor.acceptsCodeLetters && output.isEmpty && abc != digits,"showing ABC does not consume a code")
     editor.insertCode(session:digits) { fatalError("123 callback followed focus to ABC") }
     editor.symbols = true
     editor.insertCode(session:abc) { fatalError("ABC callback consumed an offer after returning to 123") }
-    editor.showCodeLetters(session:digits)
-    expect(editor.symbols && !editor.acceptsCodeLetters,"stale switch cannot force letters")
+    expect(editor.symbols && editor.acceptsCodeLetters,"mixed codes remain available after returning to 123")
     editor.symbols = false
     editor.insertCode(session:abc) { fatalError("revisiting ABC restored a stale callback") }
     let freshABC = editor.codeSession!

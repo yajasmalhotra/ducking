@@ -11,6 +11,13 @@ import AuthenticationServices
         var id:String { rawValue }
     }
     var page:Page?
+    // A second invocation can arrive while the guide is several screens
+    // deep. Reset only its navigation, leaving the editor behind it alone.
+    var autoFillVisit = UUID()
+    func openAutoFill() {
+        if page == .autoFill { autoFillVisit = UUID() }
+        page = .autoFill
+    }
 }
 
 @MainActor @Observable private final class PracticeLesson {
@@ -183,6 +190,7 @@ private struct PracticeLetters:View {
                     }
                 }
         }
+        .id(page == .autoFill ? route.autoFillVisit : nil)
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--ducking-guide-large-text") {
             content.dynamicTypeSize(.accessibility5)
@@ -523,7 +531,7 @@ private struct PracticeLetters:View {
                 Text("The keyboard keeps tap statistics, up to 128 correction preferences and 64 swipe examples on this device. It also keeps up to 1,024 frequency counts for words and short phrases you tap. It uses keyed fingerprints for these counts, corrected and rejected words, up to two preceding words entered with Ducking, and approximate swipe shapes. It doesn’t save raw swipe paths or a text history of edits. Saved words and calibration stay on this device. Full Access is optional and permits network access. The GIF picker sends searches and media requests to GIPHY. Search tools sends a query only when you choose an online service. Smart Paste extracts fields on device. Ask sends submitted questions to your provider. Edits labeled “On device” stay on this device. Provider actions send your selected or pasted text, instructions and applicable style preferences to the named provider. Voice cleanup sends the draft when you request a preview. Ducking never automatically sends the surrounding message. Ducking never records audio in the keyboard or monitors the clipboard. Apple handles system dictation.")
                 Text("Ducking uses the vocabulary iOS makes available while the keyboard is open. In Personalize → Import from Apple, you can turn this off or choose names and text replacements to keep on this device. Only the entries you approve are copied. Removing them leaves the originals on your Apple devices.")
                 Text("With Full Access, tap Paste on the keyboard to insert text. Otherwise, use the app’s Paste menu. Ducking keeps only snippets you save in Personalize keyboard.")
-                Text("Choose Apple Passwords or another provider in Settings → General → AutoFill & Passwords. iOS uses its own keyboard in secure fields. If AutoFill isn’t visible, hold the globe or Switch for AutoFill and choose Apple’s keyboard.")
+                Text("Choose your password provider in Settings → General → AutoFill & Passwords. For sign-in codes, open AutoFill & codes → Suggest codes in Ducking to set up a shortcut for a trusted sender.")
                 Text("iOS can suggest verification codes from Messages and Apple Mail. For Gmail, add your Google account in Settings → Apps → Mail → Mail Accounts → Add Account and enable Mail. Ducking has no direct inbox access. If you connect an AI agent, its own permissions apply.")
             }
             Section("Vocabulary") {
@@ -906,6 +914,32 @@ struct DuckingReminder:AppIntent {
     }
 }
 
+// An explicit Shortcuts automation supplies one trusted sender's message.
+// Never return the message or code to a subsequent action. The only way to
+// insert a suggestion is the user's tap in an empty verification field.
+struct SuggestSignInCodeIntent:AppIntent {
+    static let title:LocalizedStringResource = "Suggest Sign-In Code"
+    static let description = IntentDescription("Suggest one labeled code from a trusted Message or Email automation in Ducking for one minute. Tap the code to fill it. Use a variable for the message text.")
+    static let authenticationPolicy:IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    static let supportedModes:IntentModes = .background
+    @Parameter(title:"Message text") var message:String
+    static var parameterSummary:some ParameterSummary {
+        Summary("Suggest a sign-in code in Ducking") { \.$message }
+    }
+
+    func perform() async throws -> some IntentResult {
+        guard let code = IncomingVerification.code(in:message) else { return .result() }
+        try Task.checkCancellation()
+        // Clear expired offers first. A concurrent offer always wins the
+        // conditional Keychain insert, even when the two endings match.
+        if CodeHandoff.preview() == nil {
+            do { try CodeHandoff.offer(code.value,destination:.reviewed(nil)) }
+            catch CodeHandoff.Failure.changed { return .result() }
+        }
+        return .result()
+    }
+}
+
 struct OfferCodeIntent:AppIntent {
     static let title:LocalizedStringResource = "Offer Verification Code"
     static let description = IntentDescription("Offer one code for a minute. Select 4–8 digits or 6–8 letters and digits together. Never pass a message.")
@@ -975,7 +1009,7 @@ struct ExplainDuckingCodes:AppIntent {
     static let supportedModes:IntentModes = .background
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        let steps = String(localized:"Tap the empty code field. Hold the globe or the key icon and choose Apple’s keyboard. Tap the code suggested from Messages or Mail. If you don’t see it, copy just the code and paste it into the field.")
+        let steps = String(localized:"Tap the empty code field. If you requested the code and trust the site, tap the matching suggestion above Ducking. If it’s missing, copy just the code from Messages or Mail and paste it into the field.")
         return .result(value:steps,dialog:IntentDialog(full:"\(steps)",systemImageName:"key.fill"))
     }
 }
@@ -984,7 +1018,7 @@ struct OpenDuckingAutoFill:AppIntent {
     static let title:LocalizedStringResource = "Open AutoFill Guide"
     static let supportedModes:IntentModes = .foreground
     @MainActor func perform() async throws -> some IntentResult {
-        SetupRoute.shared.page = .autoFill
+        SetupRoute.shared.openAutoFill()
         return .result()
     }
 }
@@ -1188,9 +1222,18 @@ private struct AutoFillGuide:View {
                 }
             }
             Section {
-                Text("Hold \(Image(systemName:"key.fill")) **Switch for AutoFill** or the globe \(Image(systemName:"globe")) and choose Apple’s keyboard. Tap the suggested password or code from Messages or Mail.")
-                    .accessibilityLabel("Hold Switch for AutoFill or the globe and choose Apple’s keyboard. Tap the suggested password or code from Messages or Mail.")
-                    .fixedSize(horizontal:false,vertical:true).padding(.vertical,6)
+                NavigationLink {
+                    CodeAutomationGuide()
+                } label: {
+                    Label {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("Suggest codes in Ducking")
+                            Text("Set up Shortcuts for Mail or Messages.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.padding(.vertical,3)
+                    } icon: { Image(systemName:"keyboard") }
+                }
+                .accessibilityIdentifier("ducking.codeAutomation")
                 Button {
                     Task {
                         do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
@@ -1211,7 +1254,7 @@ private struct AutoFillGuide:View {
                     Label {
                         VStack(alignment:.leading,spacing:3) {
                             Text("Share a code with Ducking")
-                            Text("Try a sample or set up Shortcuts.")
+                            Text("Try a sample or use the Share Sheet.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }.padding(.vertical,3)
                     } icon: { Image(systemName:"square.and.arrow.up") }
@@ -1233,7 +1276,7 @@ private struct AutoFillGuide:View {
                     Text("Tap the first empty box, then tap the code. If the app accepts only one digit, type the rest. To see a pending offer again after typing, clear all the boxes and tap the first one.")
                 }
                 DisclosureGroup("Paste directly on the keyboard") {
-                    Text("With Full Access, tap Paste on Ducking in an empty verification field. A code by itself fills immediately. If you copy a line like “Your verification code is 031459”, check the preview and tap it to fill. It expires in 60 seconds. For letters, switch to ABC first. Without Full Access, copy just the code and use the app’s Paste menu.")
+                    Text("With Full Access, tap Paste above the keys in an empty verification field. A code by itself fills immediately. For a copied line like “Your verification code is 031459”, tap the preview to fill within 60 seconds. Without Full Access, copy just the code and use the field’s Paste menu.")
                 }
                 DisclosureGroup("Siri & Shortcuts") {
                     siriExample("“Siri, how do I fill a code with Ducking?”",
@@ -1298,6 +1341,92 @@ private struct AutoFillGuide:View {
     }
 }
 
+private struct ShortcutEditorButton:View {
+    @Environment(\.openURL) private var openURL
+    @State private var unavailable = false
+
+    var body:some View {
+        Button {
+            guard let url = URL(string:"shortcuts://create-shortcut") else { return }
+            openURL(url) { unavailable = !$0 }
+        } label: {
+            Label("Create in Shortcuts",systemImage:"plus")
+                .frame(maxWidth:.infinity,minHeight:44)
+        }
+        .alert("Couldn’t open Shortcuts",isPresented:$unavailable) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Check that Apple’s Shortcuts app is installed. Open it and tap + to start.")
+        }
+    }
+}
+
+// This picker changes the instructions only. The user creates and controls
+// the automation in Shortcuts. Ducking has no access to the sender list.
+private struct CodeAutomationGuide:View {
+    @State private var email = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body:some View {
+        List {
+            Section {
+                Text("Stay on the sign-in screen. When a code arrives, tap the matching suggestion above Ducking in the empty code field.")
+                    .padding(.vertical,4)
+                NavigationLink {
+                    CodeSharingGuide()
+                } label: {
+                    Label("Try a sample code",systemImage:"play.circle")
+                }
+                .accessibilityIdentifier("ducking.automationDemo")
+            }
+            Section {
+                Picker("Trigger",selection:$email) {
+                    Text("Message").tag(false)
+                    Text("Email").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("ducking.automationSource")
+                if #available(iOS 27.0, *) {
+                    Label(email
+                        ? "Create a shortcut. Choose Edit → Automation → Email."
+                        : "Create a shortcut. Choose Edit → Automation → Message.",systemImage:"1.circle")
+                } else {
+                    Label(email
+                        ? "In Shortcuts, open Automation. Tap + and choose Email."
+                        : "In Shortcuts, open Automation. Tap + and choose Message.",systemImage:"1.circle")
+                }
+                Label(email
+                    ? "Choose a trusted sender. In Subject Contains, enter a specific phrase like “Your sign-in code”."
+                    : "Choose a trusted sender. In Message Contains, enter a specific phrase like “Your verification code”.",systemImage:"2.circle")
+                    .accessibilityIdentifier("ducking.automationFilter")
+                Label("Choose Run Immediately if available. Add Ducking’s **Suggest Sign-In Code** action.",systemImage:"3.circle")
+                Label(email
+                    ? "For Message text, use the email subject or body variable containing the labeled code, if available. Save the shortcut."
+                    : "For Message text, use the incoming message’s text variable, if available. Save the shortcut.",systemImage:"4.circle")
+                    .accessibilityIdentifier("ducking.automationInput")
+                if #available(iOS 27.0, *) {
+                    ShortcutEditorButton().accessibilityIdentifier("ducking.createAutomation")
+                }
+            } header: {
+                Text("Set up in Shortcuts")
+            } footer: {
+                Text("Leave your iPhone unlocked during sign-in. Use only the incoming text variable. Never save a real code in a shortcut or send it to an AI service.")
+            }
+            Section {
+                DisclosureGroup("How suggestions work") {
+                    Text("Ducking checks only the text Shortcuts passes to it, on this iPhone. One labeled code can appear for 60 seconds. It won’t replace an existing offer. Check the site before tapping.")
+                }
+                DisclosureGroup("No code appeared?") {
+                    Text("Check the sender and filter in Shortcuts. If the text variable is missing or the app doesn’t mark the code field, copy just the code and use the field’s Paste menu.")
+                }
+            }
+        }
+        .navigationTitle("Code suggestions")
+        .navigationBarTitleDisplayMode(.inline)
+        .animation(reduceMotion ? nil : .smooth(duration:0.2),value:email)
+    }
+}
+
 // Reject an incorrect edit before UIKit can keep it behind the boxes.
 private struct SampleCodeField:UIViewRepresentable {
     let field:PracticeField
@@ -1355,8 +1484,6 @@ private struct SampleCodeField:UIViewRepresentable {
 // as a real code receiver or put its contents in the handoff store.
 private struct CodeSharingGuide:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
-    @State private var editorUnavailable = false
     @State private var reviewText = false
     @State private var field = PracticeField()
     @State private var visibility:PracticeField.Observation?
@@ -1499,14 +1626,7 @@ private struct CodeSharingGuide:View {
                 Label(reviewText
                     ? "Expand the action, hold Verification text and choose Shortcut Input. Go back to save."
                     : "Hold Code and choose Shortcut Input. Go back to save.",systemImage:"4.circle")
-                Button {
-                    guard let url = URL(string:"shortcuts://create-shortcut") else { return }
-                    openURL(url) { editorUnavailable = !$0 }
-                } label: {
-                    Label("Create in Shortcuts",systemImage:"plus")
-                        .frame(maxWidth:.infinity,minHeight:44)
-                }
-                .accessibilityIdentifier("ducking.createCodeShortcut")
+                ShortcutEditorButton().accessibilityIdentifier("ducking.createCodeShortcut")
             } header: {
                 Text("Optional shortcut")
             } footer: {
@@ -1514,10 +1634,5 @@ private struct CodeSharingGuide:View {
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration:0.22),value:reviewText)
-        .alert("Couldn’t open Shortcuts",isPresented:$editorUnavailable) {
-            Button("OK",role:.cancel) {}
-        } message: {
-            Text("Check that Apple’s Shortcuts app is installed. Open it and tap + to start.")
-        }
     }
 }

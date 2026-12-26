@@ -204,7 +204,23 @@ The picker requests PG-rated results directly from GIPHY in pages of 12, in prov
 - In **Personalize keyboard → Saved snippets**, save up to 16 reusable replies of 1,024 UTF-8 bytes each. Tap a saved reply to edit it or the trash icon to delete it. Reopen the keyboard and choose **Keyboard tools → Snippets**. These replies stay in the protected shared preferences file and work without Full Access. Do not store secrets here.
 - [Choose your password provider in iOS](https://support.apple.com/en-gb/guide/iphone/iphf9219d8c9/ios) under **Settings → General → AutoFill & Passwords**. The host and iOS supply AutoFill. Secure fields switch to the system keyboard. iOS may also keep its keyboard for usernames and verification fields during sign-in. When Ducking is visible in an [email username field](https://developer.apple.com/documentation/security/enabling-password-autofill-on-a-text-input-view), it keeps the @ and period keys. Numeric logins keep the number pad. Ducking disables predictions, learning, Ask and general clipboard tools in marked sign-in fields. If necessary, hold the globe and select Apple’s keyboard. Ducking has no credential store or direct access to vaults.
 
-- In a field marked for a verification code, Ducking honors the layout requested by the app. This can be a number pad, the **123** page or the letter keyboard. Tap **Switch for AutoFill** for the next keyboard, or hold it to choose Apple’s keyboard. When a shared code appears, the key icon at the left still switches keyboards. Switching leaves the code unused until it expires or you discard it. If the app hasn’t marked the field, hold the globe. iOS can suggest codes from [Messages](https://support.apple.com/guide/iphone/iphc89a3a3af/ios) and [Apple Mail](https://www.apple.com/mideast/ios/ios-17/a/pdf/iOS_All_New_Features.pdf#page=6) in supported apps and websites. For Gmail, [add your Google account to Apple Mail](https://support.apple.com/guide/iphone/ipha0d932e96/ios) and enable Mail. Ducking cannot read your inbox, your messages or the system’s AutoFill suggestions.
+- In an empty field marked for a verification code, tap the matching code above Ducking. Tap **Verification code** for help when there’s no offer. With Full Access, you can also use **Paste** here. Without it, copy just the code and use the sign-in field’s Paste menu. This also works for fields the app hasn’t marked.
+
+### Suggest sign-in codes from Messages or Mail
+
+Set this up once per trusted sender if you want to stay on the sign-in screen. You choose which incoming text Apple Shortcuts passes to Ducking. Ducking has no inbox access and can’t see Apple’s own AutoFill suggestions. The automation works without keyboard Full Access.
+
+1. Open **Ducking → AutoFill & codes → Suggest codes in Ducking**. Choose **Message** or **Email** to see the steps. **Try a sample code** lets you practice filling the code without connecting a sender.
+2. On iOS 27, tap **Create in Shortcuts**, then choose **Edit → Automation** and your [trigger](https://support.apple.com/guide/shortcuts/add-automations-apdfbdbd7123/10.0/ios/27). On iOS 26, open **Shortcuts → Automation → +** and choose **Message** or **Email**.
+3. Select a trusted sender and add a [specific filter](https://support.apple.com/guide/shortcuts/communication-triggers-apdd711f9dff/9.0/ios/26) under **Message Contains** or **Subject Contains**. Choose a phrase your sender uses, such as “Your verification code”. Use **Run Immediately** if offered. Leave your iPhone unlocked during sign-in.
+4. Add Ducking’s **Suggest Sign-In Code** action. Expand it, hold **Message text** and choose the [variable](https://support.apple.com/guide/shortcuts/use-variables-apdd02c2780c/10.0/ios/27) for the trigger input. Use the incoming message text, email subject or email body containing one labeled code. Save the shortcut. If Shortcuts doesn’t offer the relevant variable, use Paste or Share. Never type a real code into the shortcut or send the text to an AI service.
+5. Keep the empty verification field open. Check that you requested the code and trust the site, then tap the matching suggestion. It’s available once for up to 60 seconds. Ducking can’t verify the sender or destination. The action won’t replace an existing offer or insert anything by itself.
+
+Use the shortest available plain text that includes the label and code, such as an email subject reading “Your verification code is 031459”. The automation checks up to 4,096 UTF-8 bytes and 64 lines. It skips bare numbers, unrelated digits, links, quoted threads and domain-bound SMS. If the body includes a footer with a link, use the labeled subject when possible or copy just the code and use Paste.
+
+Suggest accepts up to 4 KiB and 64 lines of plain text. It looks for a single labeled English code, allowing a greeting, a recognized expiry notice and a plain signature. Use the email subject if it contains the code and the body includes a link or extra numbers. Forwarded threads, multiple codes and [domain-bound SMS](https://developer.apple.com/documentation/security/enabling-autofill-for-domain-bound-sms-codes) don’t qualify. Leave domain matching to iOS.
+
+For Gmail, [add your Google account to Apple Mail](https://support.apple.com/guide/iphone/ipha0d932e96/ios) and enable Mail. If iOS displays its own keyboard, it can suggest codes from [Messages](https://support.apple.com/guide/iphone/iphc89a3a3af/ios) and [Apple Mail](https://www.apple.com/mideast/ios/ios-17/a/pdf/iOS_All_New_Features.pdf#page=6) in supported apps and websites.
 
 ### Verification codes, Share Sheet and Shortcuts
 
@@ -223,9 +239,9 @@ If AutoFill isn’t available and the app supports sharing selected text, use **
 
 1. Select just the code, or a short line such as “Your verification code is 031459” or “001 521 is your sign-in code.” The code can also sit on the next line below its label, with up to one blank line between them. Keep any leading zeros and the original letter case.
 2. Check the last two characters in Ducking’s confirmation sheet, then tap **Offer for 60 seconds**. The countdown shows how long you have to confirm. The selection expires after a minute. Cancelling leaves an earlier offer alone. Confirming replaces it and starts a new one-minute timer.
-3. Return to the trusted app and tap its empty verification field. For a mixed code on the **123** or **#+=** layout, tap **Show code on ABC** or switch to **ABC** yourself. Check the complete code shown on the keyboard and tap it to fill.
+3. Return to the trusted app and tap its empty verification field. Check the complete code shown on the keyboard and tap it to fill.
 
-Switching layouts leaves the code unused and keeps its original deadline. Number and decimal pads without **ABC** never show mixed offers. If you have already typed part of the code, you can finish typing or clear the field to see the offer. To paste a mixed code with Ducking, switch to **ABC** before tapping Paste.
+In fields that accept letters, you can fill a mixed code on **123**, **#+=** or **ABC**. Number and decimal pads accept digits only. Changing layouts keeps the original deadline. If you have already typed part of the code, finish typing or clear the field to see the offer.
 
 The [iOS Action extension](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Action.html) checks one plain text selection on the device. If you include surrounding text, select one code with a recognized English label such as “verification code”, “sign-in code” or “OTP”. The sheet shows **From your selection** and the last two characters. Only the confirmed code goes into Keychain. Ducking doesn’t fetch email or SMS, keep the surrounding text or send it to an agent. For longer messages, links, multiple codes or unsupported wording, select just the code.
 
@@ -235,16 +251,17 @@ Ducking rejects excerpts with conflicting labels such as “Expired OTP” or �
 
 Under **Ducking → AutoFill & codes → Share a code with Ducking**, tap the six boxes to practice on the keyboard. Tap **031459** above Ducking or type the sample digits. This lesson uses a fixed example and leaves pending offers alone.
 
-For a custom workflow, choose the Shortcuts action that matches your input. Both require local device authentication.
+Choose the Shortcuts action that matches your input. All three require local device authentication.
 
 | Shortcut action | Example input | What happens |
 |---|---|---|
 | **Offer Verification Code** | `031 459` | Offers the code immediately. Use this only with a code you have isolated. |
 | **Review Verification Text** | `Your verification code is 031459` | Checks one labeled excerpt on your device and asks you to confirm. The offer starts after confirmation. |
+| **Suggest Sign-In Code** | `Your verification code is 031459` | Checks text from an opt-in automation on your device. Only a tap on the keyboard fills the suggested code. |
 
 Review accepts short selections of up to 240 UTF-8 bytes using the same labels and instructions as Share. A number alone, multiple codes, links and domain-bound SMS payloads are rejected. Canceling or letting the one-minute review expire leaves an existing offer alone. Use a variable for the text so you don’t save real codes in the shortcut. Ducking returns no text to later actions.
 
-To create your own [Share Sheet shortcut](https://support.apple.com/guide/shortcuts/apd163eb9f95/ios) on iOS 27, follow these steps.
+To create your own [Share Sheet shortcut](https://support.apple.com/guide/shortcuts/apd163eb9f95/ios) with Offer or Review on iOS 27, follow these steps.
 
 1. Tap **Create in Shortcuts** in the guide. This opens [Apple’s shortcut editor](https://support.apple.com/guide/shortcuts/apda283236d7/ios). Tap **Editor** if it appears, search for Ducking and add your chosen action.
 2. Tap the info button at the bottom, enable **Show in Share Sheet** and confirm.
@@ -253,11 +270,11 @@ To create your own [Share Sheet shortcut](https://support.apple.com/guide/shortc
 
 In an app that supports sharing selected text, highlight the code or labeled line and choose the matching shortcut from Share.
 
-Apple also offers [Email and Message triggers](https://support.apple.com/guide/shortcuts/apdd711f9dff/ios). If you set up a personal automation, limit it to a trusted sender and a specific subject or message filter. Pass only a short labeled verification line to **Review Verification Text**. Ducking cannot verify who sent it or which site is requesting it. Ducking doesn’t install automations or access your inbox. Never dictate codes to Siri.
+To disable automatic suggestions, open the shortcut in Shortcuts and remove its automation trigger. Ducking doesn’t install automations or read your inbox. Never dictate codes to Siri.
 
 Return to a trusted app with an empty, marked verification field. If the keyboard closed while sharing, tap the field again.
 
-For a row of boxes, start in the first one. Ducking inserts the code once. The app must distribute the digits to the other boxes. If it only accepts one digit, type the rest manually. When you type a character yourself and the form immediately advances, Ducking hides the whole-code offer and code paste button in the next box. The AutoFill switch stays available in marked fields. To use a pending offer instead, clear all the boxes and tap the first one.
+For a row of boxes, start in the first one. Ducking inserts the code once. The app must distribute the digits to the other boxes. If it only accepts one digit, type the rest manually. When you type a character yourself and the form immediately advances, Ducking hides the whole-code offer and code paste button in the next box. To use a pending offer instead, clear all the boxes and tap the first one.
 
 The keyboard offer appears only when Ducking is visible. If there’s room, a countdown next to the full code shows how long Ducking will hold it. When iOS supplies its own keyboard, use the system code suggestion or enter the code there. The keyboard shows the full value, including leading zeros and original case. The Share Sheet and settings show only the last two characters. If you’ve already typed part of the code, clear the field to see the offer. Moving the cursor to the start won’t treat a filled field as empty. Ducking cannot authenticate the requesting site. Dismiss the offer with × or open **AutoFill & codes**. While an offer is active, the guide shows the last two characters, time remaining and a **Discard code** button at the top. Reopening the guide keeps the original deadline. The timer tracks Ducking’s offer. The service that sent the code sets its own expiry. Share and Shortcuts use one pending [Keychain item](https://developer.apple.com/documentation/security/updating-and-deleting-keychain-items). Each replacement changes its identifier, even when the masked endings match. The offer stays on this device, expires after 60 seconds and is deleted on use, replacement, dismissal or the first check after expiry. No code is sent to an agent, spoken back, or used for typing predictions.
 
@@ -345,7 +362,7 @@ Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand
 
 ## Reopen a configured local iPhone
 
-For verification text, run `testCodeReviewGuide`, `testInvalidReviewPreservesOffer`, `testReviewedCodeHandoff` and `testShortcutCode` with Ducking selected. These cover both input modes, rejecting ambiguous or domain-bound text, leading zeros and single use. The intent test runner proceeds through confirmation automatically.
+For verification text, run `testCodeReviewGuide`, `testInvalidReviewPreservesOffer`, `testReviewedCodeHandoff` and `testShortcutCode` with Ducking selected. These cover the Share Sheet guide’s two input modes, rejecting ambiguous or domain-bound text, leading zeros and single use. The intent test runner proceeds through confirmation automatically.
 
 To check the actual confirmation on a disposable simulator, open a blank shortcut, add **Review Verification Text**, expand it and type the synthetic line `OTP: 031459`. Run a separate **Offer Verification Code** action with `004379` to seed a pending offer. Run the review and check that the system sheet displays only the ending **59**. Cancel and verify that the keyboard still offers the earlier code. Run the review again, choose Continue and tap the keyboard offer in the test host. It should insert `031459` once. Use only synthetic inputs for this check.
 
@@ -373,11 +390,13 @@ Run `testInPlaceCodeHelp` with Full Access off to compare the background intent�
 
 Use `testPracticeCodeOnKeyboard` and `testTypeSampleCode` for the guided sample, wrong digits and pending offer isolation. Run `testMarkedCodeBoxes`, `testEditCodeBoxes` and `testWebMarkedCodeBoxes` to check manual corrections and automatic focus changes.
 
-With just Ducking and English enabled, run `testCodeRoundTrip` to switch to Apple’s keyboard during a verification request. A newer synthetic offer must replace the old one, preserve leading zeros and wait for a tap. A partial entry made on Apple’s keyboard must suppress the offer until the field is cleared.
+Run `testAutomaticCodeSuggestion` and `testAutomaticEmailSuggestion` with Full Access off. The test host stays in front as synthetic messages reach the App Intent. Check that the field stays empty until a tap and a second automation cannot overwrite a pending offer. Run `testAutomationGuide` to check both trigger guides and their practice link. These tests invoke the action directly. They don’t trigger a real incoming message or configure an automation.
+
+With just Ducking and English enabled, run `testCodeRoundTrip` to use the system globe during a verification request. A newer manual offer must replace the old one, preserve leading zeros and wait for a tap. A partial entry made on Apple’s keyboard must suppress the offer until the field is cleared.
 
 Run `testHeightAfterSearch` to confirm that searching, inserting a Maps link locally and clearing the field preserve the current keyboard height. Run `testKeyboardHeights` in light appearance on the same 3× simulator. It measures the host app’s keyboard layout guide and compares four rendered key rows with Apple’s keyboard through two switches, typing and reopening. On iOS 27.3, the initial height and Apple’s height were 347 pt. After switching back, the host reported 364 pt while the extension stayed at 272 pt and the rows stayed aligned. The test records that specific 17 pt gap as an expected failure on iOS 27. Other height differences and changes in the key positions fail the test.
 
-Run `testMixedCodeOnABC` to check partial entry across an app switch, offer replacement in the background, and both ways to switch to letters. Run `testMixedCodeFields`, `testMixedSharedOffer` and `testMixedSharedOfferOnABC` for case-sensitive codes through WebKit and the native Share Sheet. `testMixedCodeDeadline` switches pages after 45 seconds and waits for the original offer to expire. Run `testReplacingPressedOffer` and `testConcurrentCodeOffers` to replace a code during a press and check overlapping Shortcut requests.
+Run `testMixedCodeOnABC` to check partial entry across an app switch, offer replacement in the background, and mixed codes on **123** and **#+=** without changing layouts. Run `testMixedCodeFields`, `testMixedSharedOffer` and `testMixedSharedOfferOnABC` for case-sensitive codes through WebKit and the native Share Sheet. `testMixedCodeDeadline` switches pages after 45 seconds and waits for the original offer to expire. Run `testReplacingPressedOffer` and `testConcurrentCodeOffers` to replace a code during a press and check overlapping Shortcut requests.
 
 Use `testCheckoutFields` to keep a synthetic code pending through phone, cardholder, card number, expiration, security and notes fields. It checks the system keypad handoff and verifies that only the final marked verification field can insert the offer. Run `testNumericInputs` for number, verification and decimal pads on an English (US) simulator.
 

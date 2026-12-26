@@ -199,6 +199,46 @@ struct SharedCodeSelection:Sendable {
     }()
 }
 
+// A Shortcuts automation supplies the selected message text, not an inbox.
+// Keep this separate from the stricter, user-selected Share and Paste paths.
+enum IncomingVerification {
+    static func code(in text:String) -> VerificationCode? {
+        guard text.utf8.count <= 4096 else { return nil }
+        let message = text.replacingOccurrences(of:"\r\n",with:"\n")
+        guard message.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              conflict.firstMatch(in:message,range:NSRange(message.startIndex...,in:message)) == nil else { return nil }
+        let lines = message.components(separatedBy:"\n")
+        guard lines.count <= 64 else { return nil }
+        func hasDigit(_ line:String) -> Bool { line.utf8.contains { (48...57).contains($0) } }
+        guard let first = lines.firstIndex(where:hasDigit),
+              let last = lines.lastIndex(where:hasDigit) else { return nil }
+
+        // Every digit must fall inside ONE complete, recognized selection.
+        // This permits a known expiry notice but never picks the first of
+        // several numbers, even if the others are in an unrelated footer.
+        // Only look back to allow a heading and at most one blank line.
+        for start in stride(from:first,through:max(0,first-2),by:-1) {
+            let excerpt = lines[start...last].joined(separator:"\n")
+            if let code = SharedCodeSelection.labeledCode(in:excerpt) { return code }
+        }
+        return nil
+    }
+
+    // Limit digits to ASCII, including in the surrounding prose. Refuse
+    // hidden direction changes, quote markers, URLs and domain-bound SMS.
+    private static let allowed = CharacterSet(charactersIn:
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \n\t.,:;'!?-()&" +
+        "’–—\u{00a0}\u{202f}\u{2009}\u{2011}")
+    private static let conflict:NSRegularExpression = {
+        let address = #"[a-z0-9-]\.[a-z0-9-]|\b(?:mailto|tel|sms|https?):"#
+        let thread = #"\b(?:re|fw|fwd|wrote)[ \t]*:|\b(?:forwarded|original message)\b"#
+        let payment = #"\b(?:(?:credit|debit|gift|master)?cards?|cvv2?|cvc2?|payment|purchase|transaction)\b"#
+        let stale = #"\b(?:previous|expired|invalid|revoked|cancelled|canceled|obsolete|no longer valid|not valid|old (?:verification|security|otp|code))\b"#
+        return try! NSRegularExpression(pattern:[address,thread,payment,stale].joined(separator:"|"),
+                                        options:.caseInsensitive)
+    }()
+}
+
 #if os(iOS)
 import Security
 import notify
@@ -223,7 +263,7 @@ struct CodeCountdown:View {
 extension VerificationCode.Preview {
     var insertionHint:LocalizedStringResource {
         requiresLetters
-            ? "Return to the app and tap the empty code field. If you see “Show code on ABC”, tap it first. Then tap the matching code."
+            ? "Return to the app and tap the empty code field. If it accepts letters, tap the matching code above Ducking."
             : "Return to the app that requested the code. Tap the empty code field, then tap the matching code above Ducking."
     }
 }
