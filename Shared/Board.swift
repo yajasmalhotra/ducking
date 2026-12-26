@@ -677,6 +677,7 @@ struct Board: View {
     @State private var writingChoice:WritingChoice?
     @State private var toolsOpen = false
     @State private var selectionActive = false
+    @State private var sentenceAvailable = false
     @State private var showingActionsFor:UUID?
     @State private var showingGIFs = false
     var searchHeader: AnyView? = nil
@@ -1255,8 +1256,13 @@ struct Board: View {
         stopGestures()
         choosingShortcut = false
         toolNotice = nil
-        selectionActive = typing.hasSelection
+        refreshWritingTarget()
         toolsOpen = true
+    }
+
+    private func refreshWritingTarget() {
+        selectionActive = typing.hasSelection
+        sentenceAvailable = !selectionActive && typing.canWriteSentence && typing.sentenceDocumentIsCurrent()
     }
 
     private var toolsButton:some View {
@@ -1556,7 +1562,7 @@ struct Board: View {
             VStack(spacing:0) {
                 HStack {
                     HeaderIcon(symbol:"chevron.left",label:"Back to tools") {
-                        selectionActive = typing.hasSelection
+                        refreshWritingTarget()
                         toolNotice = nil
                     }
                     Text(info.title).font(.headline).frame(maxWidth:.infinity)
@@ -1589,10 +1595,14 @@ struct Board: View {
                 }
                 #if os(iOS)
                 if !choosingShortcut && typing.permitsTextTools {
-                    Button(selectionActive ? "Write" : "Ask") { writingChoice = nil; typing.openAgent() }
+                    Button(selectionActive || sentenceAvailable ? "Write" : "Ask") {
+                        writingChoice = nil
+                        typing.openAgent()
+                    }
                         .font(.system(size:15,weight:.semibold))
                         .frame(width:44,height:44).contentShape(Rectangle())
-                        .accessibilityLabel(selectionActive ? "Edit selection" : "Ask your agent")
+                        .accessibilityLabel(selectionActive ? "Edit selection" :
+                                            sentenceAvailable ? "Write last sentence" : "Ask your agent")
                 }
                 #endif
                 if choosingShortcut {
@@ -1842,8 +1852,20 @@ struct Board: View {
     @ViewBuilder private var otherTools:some View {
         #if os(iOS)
         if let session = typing.agentSession, typing.permitsTextTools {
+            // A search or Ask request must never inherit a draft.
+            let sentence = sentenceAvailable && !palette && !selectionActive
             AgentPanel(fullAccess:allowPaste,settings:typing.preferences,
-                       writingFirst:palette,preferred:writingChoice,close:typing.closeAgent,
+                       writingFirst:palette,preferred:writingChoice,close:{
+                           typing.closeAgent()
+                           refreshWritingTarget()
+                       },
+                       sentence:sentence ? { typing.writingSentence(session:session) } : nil,
+                       replaceSentence:{ answer,source in
+                           guard typing.replaceSentence(answer,session:session,replacing:source) else { return false }
+                           toolsOpen = false
+                           writingChoice = nil
+                           return true
+                       },
                        selection:{ typing.agentSelection(session:session,onDevice:$0) }) { answer,selection,local in
                 guard typing.agentSession == session else { return }
                 palette = false

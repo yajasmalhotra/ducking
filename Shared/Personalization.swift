@@ -427,15 +427,15 @@ struct AgentSettings:View {
                     Link(destination:url) {
                         Label("Open Ducking Settings",systemImage:"gear")
                     }
-                    Text("For \(saved.provider.name), choose Keyboards and turn on Allow Full Access. Return to your text, select a passage, then tap Keyboard tools → Write.")
+                    Text("For \(saved.provider.name), choose Keyboards and turn on Allow Full Access. At the end of a short sentence or with text selected, tap Keyboard tools → Write.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 DisclosureGroup("Use Ask on the keyboard") {
-                    Text("Enable Full Access to contact your provider. Open Keyboard tools → Ask. To switch providers for one question, tap the arrows beside the provider.")
-                    Text("You can also edit a selection on supported devices with Apple Intelligence when no provider is connected. On-device edits work without a key or Full Access.")
+                    Text("Enable Full Access to contact your provider. Open Keyboard tools → Ask, or choose Ask a question instead in Write. To switch providers for one question, tap the arrows beside the provider.")
+                    Text("Finish sentence works on your iPhone without a key or Full Access. With no active provider, supported devices also offer edits with Apple Intelligence.")
                 }
                 DisclosureGroup("What gets sent?") {
-                    Text("Ask sends your question. Provider actions send the text you select or paste, the instructions and any applicable writing style. Edits labeled “On device” stay on your device. An API key alone gives no access to mail or messages. A connected agent may use its own tools when you submit.")
+                    Text("Ask sends your question. A provider action sends the sentence, selection or pasted text shown in the preview, the instructions and any applicable writing style. Edits labeled “On device” stay on your device. An API key alone gives no access to mail or messages. A connected agent may use its own tools when you submit.")
                 }
             } footer: {
                 Text("Use a dedicated API key with a spending limit. A chat subscription is separate from API access.")

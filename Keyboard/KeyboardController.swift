@@ -232,6 +232,25 @@ final class KeyboardController: UIInputViewController {
             guard let self, self.hasFullAccess else { return nil }
             return self.typing.localSelection()
         }
+        typing.sentenceDocumentIsCurrent = { [weak self] in
+            guard let self, self.active, let document = self.document else { return false }
+            let proxy = self.textDocumentProxy
+            let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
+            guard proxy.isSecureTextEntry != true,
+                  (proxy.perform(getter)?.takeUnretainedValue() as? UUID) == document,
+                  proxy.selectedText?.isEmpty != false,
+                  proxy.documentContextAfterInput?.isEmpty != false else { return false }
+            // Restrict implicit previews to ordinary prose. A selected
+            // passage still has its own explicit editing path.
+            if let kind = proxy.textContentType ?? nil {
+                guard kind.rawValue == self.practice?.identifier else { return false }
+            }
+            switch proxy.keyboardType {
+            case nil: return true
+            case .default, .asciiCapable, .twitter: return true
+            default: return false
+            }
+        }
         typing.hostHasText = { [weak self] in self?.textDocumentProxy.hasText ?? false }
         typing.startsNamePart = { [weak self] in
             guard let proxy = self?.textDocumentProxy, proxy.isSecureTextEntry != true,

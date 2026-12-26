@@ -40,6 +40,11 @@ private final class Stub:URLProtocol {
         precondition(DeviceWriting.supports(nil) && DeviceWriting.supports(.builtIn(.reply)))
         precondition(!DeviceWriting.supports(.custom("Shorten")) && !DeviceWriting.supports(.builtIn(.english)))
         for command in DeviceWriting.actions {
+            let short = try await DeviceWriting.rewrite(command,selection:"How are you",sentence:true) { instructions,source in
+                precondition(instructions.contains(command.sentenceLimit) && source == "How are you")
+                return "How are you?"
+            }
+            precondition(short == "How are you?")
             let result = try await DeviceWriting.rewrite(command,selection:"Selected words") { instructions,source in
                 precondition(source == "Selected words" && !instructions.contains(source))
                 return "  Preview\n"
@@ -124,6 +129,11 @@ private final class Stub:URLProtocol {
             precondition(reply == "Track 9")
             for command in AgentCommand.allCases {
                 let prompt = command.prompt("IG I'll be 5 min late.")!
+                let sentence = command.prompt("My last sentence",sentence:true)!
+                precondition(sentence.contains(command.sentenceLimit) && sentence.hasSuffix("\n\nDraft:\nMy last sentence"))
+                precondition(command.prompt(String(repeating:"x",count:400)) != nil)
+                precondition(!prompt.contains(command.sentenceLimit))
+                precondition((try? connection.request(sentence)) != nil)
                 precondition(prompt.hasSuffix("IG I'll be 5 min late."))
                 precondition((try? connection.request(prompt)) != nil)
                 precondition(command.prompt("   ") == nil && command.prompt(String(repeating:"x",count:401)) == nil)

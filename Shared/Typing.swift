@@ -186,6 +186,68 @@ enum SelectionFormat:String,CaseIterable {
 }
 
 enum WritingSelection {
+    static func finishSentence(_ source:String) -> String {
+        let clean = SelectionFormat.clean.apply(source).trimmingCharacters(in:.whitespacesAndNewlines)
+        var result = clean
+        let opening = clean.prefix(while:\.isLetter)
+        if let first = opening.first, first.isLowercase, opening.allSatisfy(\.isLowercase),
+           !Predictor.shorthand.contains(String(opening)) {
+            result = first.uppercased() + clean.dropFirst()
+        }
+        if let last = result.last, last.isLetter || last.isNumber {
+            result = SentenceReview.questionPunctuation(result,dictionary:[]) ?? (result + ".")
+        }
+        return result
+    }
+
+    // The extension has a 96-character window. At the cutoff only a
+    // boundary inside that window can prove the first word is complete.
+    static func lastSentence(in text:String) -> String? {
+        guard text.utf8.count <= 2048, text.count <= 96,
+              let end = text.lastIndex(where:{ !$0.isWhitespace }),
+              !text[end...].contains(where:\.isNewline),
+              privateText.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)) == nil else { return nil }
+        var start = text.startIndex
+        for i in text[..<end].indices.reversed() where text[i].isWhitespace {
+            if !text[i].isNewline {
+                // A period only ends a sentence before whitespace. Avoid
+                // cutting at decimal points, initials and common titles.
+                let left = text[..<i].reversed().drop(while:{ "\"'”’)]".contains($0) })
+                guard let mark = left.first, ".!?".contains(mark) else { continue }
+                if mark == "." {
+                    let word = String(left.dropFirst().prefix(while:\.isLetter).reversed()).lowercased()
+                    if word.count == 1 || ["mr","mrs","ms","dr","prof","sr","jr"].contains(word) { continue }
+                }
+            }
+            start = text.index(after:i)
+            break
+        }
+        guard start != text.startIndex || text.count < 96,
+              let first = text[start...].firstIndex(where:{ !$0.isWhitespace }),
+              (3...90).contains(text[first...end].count),
+              text[first...end].contains(where:\.isLetter) else { return nil }
+        return String(text[first...])
+    }
+
+    // An inferred source needs stricter boundaries than a deliberate
+    // selection. A code or credential can follow its label on a new line.
+    private static let privateText = try! NSRegularExpression(
+        pattern:#"@|://|[a-z0-9-]\.[a-z]{2,}\b|\b(?:password|passcode|otp|pin|cvv|cvc|api[ _-]?key|verification code|security code|sign[ -]?in code|one[ -]?time code)\b|\bcode\b[\s\S]*\d|\d[\s\S]*\bcode\b|\d{3}[ -]?\d{3}|\p{Bidi_Control}"#,
+        options:.caseInsensitive)
+
+    static func sentenceReplacement(_ answer:String, for source:String) -> String? {
+        guard answer.utf8.count <= 8192 else { return nil }
+        let value = replacement(answer,for:source)
+        // The first scalar must not join the preceding separator when
+        // inserted. Keep the result on one line and fully visible to Undo.
+        guard value.utf8.count <= 2048, value.count <= 96, !value.contains(where:\.isNewline),
+              value.unicodeScalars.contains(where:{ !$0.properties.isDefaultIgnorableCodePoint && !$0.properties.isWhitespace }),
+              !value.unicodeScalars.contains(where:{
+                  $0.properties.isBidiControl || ($0.properties.generalCategory == .control && $0 != "\t")
+              }), (" "+value).count == value.count+1 else { return nil }
+        return value
+    }
+
     // Swift equality treats different Unicode encodings as equivalent.
     // Replacing text requires the exact bytes that appeared in the preview.
     static func matches(_ source:String?, current:String?, onDevice:Bool) -> Bool {
@@ -322,6 +384,48 @@ final class Typing: ObservableObject {
     }
     @Published var options = [String]()
     @Published private(set) var agentSession:UUID?
+    var sentenceDocumentIsCurrent:()->Bool = { true }
+    private var sentencePreview:(before:String, source:String)?
+    private var permitsSentence:Bool {
+        field == .normal && predictions && !protectedInput && inputLayout != .webSearch
+    }
+    var canWriteSentence:Bool {
+        permitsSentence && snapshot.flatMap(WritingSelection.lastSentence) != nil
+    }
+    func writingSentence(session:UUID) -> String? {
+        guard session == agentSession, permitsSentence, let snapshot,
+              sentenceDocumentIsCurrent(), localSelection()?.isEmpty != false,
+              afterCursor().isEmpty, canReplace(), let before = context(),
+              before.utf8.elementsEqual(snapshot.utf8) else { return nil }
+        if let preview = sentencePreview {
+            return before.utf8.elementsEqual(preview.before.utf8) ? preview.source : nil
+        }
+        guard let source = WritingSelection.lastSentence(in:before) else { return nil }
+        sentencePreview = (before,source)
+        return source
+    }
+    @discardableResult func replaceSentence(_ answer:String, session:UUID, replacing expected:String) -> Bool {
+        guard let preview = sentencePreview, preview.source.utf8.elementsEqual(expected.utf8),
+              let result = WritingSelection.sentenceReplacement(answer,for:expected), result != expected,
+              writingSentence(session:session) != nil else { return false }
+        let edited = preview.before.dropLast(expected.count) + result
+        // Proxy updates may lag. Submit one bounded edit, never retry a
+        // delete, and grant Undo only for a byte-identical host echo.
+        endSession()
+        for _ in expected { erase() }
+        insert(result)
+        refresh()
+        // A shorter edit in a clipped window may reveal earlier text.
+        // Compare every visible character we can verify, never just the answer.
+        let visible = edited.suffix(96)
+        if let snapshot, snapshot.suffix(visible.count).utf8.elementsEqual(visible.utf8),
+           snapshot.count == visible.count || (preview.before.count == 96 && snapshot.count == 96),
+           afterCursor().isEmpty, sentenceDocumentIsCurrent() {
+            undo = (expected,result,"",result)
+            sentenceUndo = true
+        }
+        return true
+    }
     var permitsTextTools:Bool { !protectedInput && !field.numeric && field != .numbersAndPunctuation }
     var readSelection:()->String? = { nil }
     func agentSelection(session:UUID, onDevice:Bool = false) -> String? {
@@ -331,9 +435,11 @@ final class Typing: ObservableObject {
     }
     func openAgent() {
         guard permitsTextTools else { return }
+        sentencePreview = nil
         agentSession = UUID()
     }
     func closeAgent() {
+        sentencePreview = nil
         if agentSession != nil { agentSession = nil }
     }
     func insertAnswer(_ answer:String, session:UUID, replacing expected:String? = nil, onDevice:Bool = false) {
@@ -663,8 +769,9 @@ final class Typing: ObservableObject {
     private var memory: EditMemory
     private var recent = [String]()
     private var undo: (original:String, replacement:String, from:String, edit:String)? {
-        didSet { priorSwipeMemory = nil; selectionUndoSuffix = nil }
+        didSet { priorSwipeMemory = nil; selectionUndoSuffix = nil; sentenceUndo = false }
     }
+    private var sentenceUndo = false
     private var selectionUndoSuffix:String?
     private var priorSwipeMemory: EditMemory?
     // Delete can be the start of erasing the whole word. Keep a rejection
@@ -1668,6 +1775,10 @@ final class Typing: ObservableObject {
     @discardableResult func undoLast() -> Bool { undoLast(fromDelete:false) }
     private func undoLast(fromDelete:Bool) -> Bool {
         guard let old = undo, let current = context(), let snapshot, current == snapshot else { return false }
+        if sentenceUndo {
+            guard permitsSentence, sentenceDocumentIsCurrent(), localSelection()?.isEmpty != false,
+                  afterCursor().isEmpty, current.utf8.elementsEqual(snapshot.utf8) else { return false }
+        }
         if let suffix = selectionUndoSuffix {
             // A selection can include the space immediately before another
             // word. Only this undo may cross that already verified boundary.

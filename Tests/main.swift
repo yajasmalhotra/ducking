@@ -408,6 +408,132 @@ do {
     expect(inserted == " raw\n","plain answer insertion remains verbatim")
 }
 do {
+    let editor = Typing(url:nil,defaults:nil)
+    var host = "", after = ""
+    var selection:String?
+    var reads = 0, erases = 0
+    var current = true, replaceable = true
+    for (source,finished) in [
+        ("how   are you","How are you?"), ("hey how are you","Hey, how are you?"),
+        ("Meet  at  3.45 ","Meet at 3.45."), ("iPhone test","iPhone test."),
+        ("idk what to do","idk what to do."), ("Are you sure?!","Are you sure?!"),
+        ("NASA news","NASA news."), ("Good morning 😊","Good morning 😊")
+    ] {
+        expect(WritingSelection.finishSentence(source) == finished,"finish locally: "+source)
+    }
+    editor.context = { reads += 1; return String(host.suffix(96)) }
+    editor.localSelection = { reads += 1; return selection }
+    editor.afterCursor = { reads += 1; return after }
+    editor.canReplace = { reads += 1; return replaceable }
+    editor.sentenceDocumentIsCurrent = { reads += 1; return current }
+    editor.erase = { erases += 1; if !host.isEmpty { host.removeLast() } }
+    editor.insert = { host += $0 }
+    func begin(_ text:String) -> UUID {
+        host = text
+        editor.refresh(external:true)
+        editor.openAgent()
+        return editor.agentSession!
+    }
+    for (text,expected) in [
+        ("Earlier.   how are you?  ","how are you?  "),
+        ("One!\r\n\tSee Dr. Lee at 3.45 today.","See Dr. Lee at 3.45 today."),
+        ("First? Are we still on?!","Are we still on?!"),
+        ("“Done.” I love this 👩🏽‍💻","I love this 👩🏽‍💻"),
+        ("Last line\n  great news\t","great news\t"),
+        (String(repeating:"a",count:110)+". Next thought","Next thought")
+    ] {
+        let id = begin(text)
+        reads = 0
+        expect(editor.canWriteSentence && reads == 0,"sentence affordance uses cached context only")
+        let source = editor.writingSentence(session:id)
+        expect(source == expected,"capture only the last sentence and its exact separators")
+        let result = WritingSelection.sentenceReplacement("  New plan.\n",for:expected)!
+        erases = 0
+        expect(editor.replaceSentence("  New plan.\n",session:id,replacing:expected),"commit a previewed sentence")
+        expect(host == String(text.dropLast(expected.count))+result && erases == expected.count,
+               "one bounded sentence edit keeps earlier sentences")
+        expect(editor.agentSession == nil && !editor.replaceSentence("twice",session:id,replacing:expected),
+               "a preview is single use")
+        expect(editor.deleteRestoresEdit && editor.undoLast() && host.utf8.elementsEqual(text.utf8),
+               "a confirmed host echo gives an exact one-step Undo")
+        expect(!editor.undoLast(),"no second undo")
+    }
+    for blocked in ["", "12", "Hi", "123.45", "Earlier.\n  ", String(repeating:"x",count:91),
+                    String(repeating:"x",count:100)+" tail", "Email foo@bar.org", "Visit https://example.org",
+                    "Read example.org today", "Your verification code is 014 529", "OTP: 1234", "0341 is your code",
+                    "My password is secret", "Call 5550123", "Hi \u{202e}there"] {
+        let id = begin(blocked)
+        expect(!editor.canWriteSentence && editor.writingSentence(session:id) == nil,
+               "decline incomplete or sensitive unselected context")
+    }
+    let text = "Café. Ready now "
+    let id = begin(text)
+    erases = 0
+    expect(!editor.replaceSentence("go",session:id,replacing:"Ready now "),"require preview before commit")
+    let source = editor.writingSentence(session:id)!
+    func blocked(_ reason:String) {
+        expect(editor.writingSentence(session:id) == nil &&
+               !editor.replaceSentence("no",session:id,replacing:source) && erases == 0,reason)
+    }
+    host = "Cafe\u{301}. Ready now "
+    blocked("even a canonically equivalent prefix must match in bytes")
+    host = "Other. Ready now "
+    editor.refresh(external:true)
+    blocked("a refreshed snapshot cannot silently recapture the new sentence")
+    host = text
+    editor.refresh(external:true)
+    selection = "new"
+    blocked("refuse a late selection")
+    selection = nil
+    current = false
+    blocked("refuse a changed document")
+    current = true
+    after = " later"
+    blocked("a punctuation or word boundary is not the end of the field")
+    after = ""
+    replaceable = false
+    blocked("host no longer permits replacement")
+    replaceable = true
+    editor.predictions = false
+    blocked("recheck prediction policy")
+    editor.predictions = true
+    editor.inputLayout = .webSearch
+    blocked("exclude web search")
+    editor.inputLayout = .standard
+    for invalid in ["", " \n ", "Ready now", "Two\nlines", String(repeating:"a",count:96), "\u{301}accent",
+                    "\u{200b}", "Go\u{0}", "\u{202e}direction"] {
+        expect(!editor.replaceSentence(invalid,session:id,replacing:source) && erases == 0,
+               "do not erase for invalid, boundary-changing, oversized or unchanged answers")
+    }
+    expect(!editor.replaceSentence("go",session:id,replacing:"Ready now"),"require the exact preview")
+    editor.closeAgent()
+    editor.openAgent()
+    blocked("dismissed preview cannot edit a later session")
+    let fresh = editor.agentSession!
+    expect(editor.writingSentence(session:fresh) == source &&
+           editor.replaceSentence("Go",session:fresh,replacing:source) && host == "Café. Go ",
+           "a fresh preview works")
+    current = false
+    expect(!editor.undoLast() && host == "Café. Go ","Undo checks document identity")
+    current = true
+    after = "changed"
+    expect(!editor.undoLast() && host == "Café. Go ","Undo checks trailing context")
+    after = ""
+    editor.backspace()
+    expect(host == text && !editor.canUndo,"Delete restores only the rewritten sentence")
+    let lagged = begin("First. Text")
+    _ = editor.writingSentence(session:lagged)
+    editor.insert = { _ in }
+    expect(editor.replaceSentence("Else",session:lagged,replacing:"Text") && !editor.canUndo,
+           "never manufacture Undo without a host echo")
+    for purpose in [Typing.AutoFillPurpose.login,.emailLogin,.payment,.phone,.code] {
+        editor.configureField(.normal,capitalization:.none,autoFill:purpose,predictions:true)
+        reads = 0
+        expect(!editor.canWriteSentence && editor.writingSentence(session:lagged) == nil && reads == 0,
+               "protected fields never read sentence context")
+    }
+}
+do {
     for format in SelectionFormat.allCases {
         for blank in ["", "  \t", "\r\n \t \n\u{a0}\r"] {
             expect(format.apply(blank).utf8.elementsEqual(blank.utf8),"formatting leaves blank selections intact")

@@ -3205,7 +3205,7 @@ final class KeyboardUITests: XCTestCase {
     // Use a clean fixture with Full Access off. No provider keys are needed.
     @MainActor func testWritingSetupHint() throws {
         let (app,enter,_) = try typingFixture()
-        enter("hello")
+        enter("hi")
         app.buttons["Keyboard tools"].firstMatch.tap()
         app.buttons["Ask your agent"].firstMatch.tap()
         let hint = app.staticTexts["ducking.writingSetupHint"].firstMatch
@@ -3214,7 +3214,94 @@ final class KeyboardUITests: XCTestCase {
         captureScreen("WritingSetupHint")
         app.buttons["Back to tools"].firstMatch.tap()
         app.buttons["Back to keyboard"].firstMatch.tap()
-        expectText(app.textFields["sample"],"hello",ignoreCase:true)
+        expectText(app.textFields["sample"],"hi",ignoreCase:true)
+    }
+
+    // Exercise the real keyboard and text proxy. No provider or language
+    // model is needed for the local punctuation action.
+    @MainActor func testWriteLastSentence() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        let replace = app.buttons["Replace sentence"]
+        func preview(_ text:String) throws {
+            app.buttons["Keyboard tools"].firstMatch.tap()
+            let write = app.buttons["Write last sentence"]
+            guard write.waitForExistence(timeout:4) else {
+                captureScreen("NoSentenceAction")
+                throw NSError(domain:"Missing sentence action",code:1)
+            }
+            write.tap()
+            let finish = app.buttons.matching(NSPredicate(format:"label IN %@",["Finish sentence","Finish sentence on device"])).firstMatch
+            guard finish.waitForExistence(timeout:4) else {
+                captureScreen("MissingFinish")
+                throw NSError(domain:"Unable to finish a sentence",code:1)
+            }
+            XCTAssertTrue(app.staticTexts[text].firstMatch.exists)
+            captureScreen("SentenceSource")
+            finish.tap()
+            guard replace.waitForExistence(timeout:4) else {
+                captureScreen("MissingSentencePreview")
+                throw NSError(domain:"Missing replacement",code:1)
+            }
+        }
+        enter("hello")
+        try preview("Hello")
+        expectText(field,"Hello")
+        replace.tap()
+        expectText(field,"Hello.")
+        enter(" how are you")
+        expectText(field,"Hello. How are you")
+        try preview("How are you")
+        XCTAssertTrue(app.staticTexts["Original"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["How are you"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Suggestion"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["How are you?"].firstMatch.exists)
+        captureScreen("SentencePreview")
+        expectText(field,"Hello. How are you")
+        replace.tap()
+        expectText(field,"Hello. How are you?")
+        tap(408,797)
+        expectText(field,"Hello. How are you")
+        try preview("How are you")
+        app.buttons["Clear"].tap()
+        if replace.exists { replace.tap() }
+        expectText(field,"Write here")
+    }
+
+    @MainActor func testDeviceSentence() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("please let me know if you can come")
+        let original = "Please let me know if you can come"
+        expectText(field,original)
+        app.buttons["Keyboard tools"].firstMatch.tap()
+        let write = app.buttons["Write last sentence"]
+        guard write.waitForExistence(timeout:4) else { return XCTFail("Missing Write") }
+        write.tap()
+        guard app.staticTexts["On device"].firstMatch.waitForExistence(timeout:4) else {
+            throw XCTSkip("Requires an available on-device model and no active provider")
+        }
+        let shorten = app.buttons["Shorten"].firstMatch
+        XCTAssertTrue(shorten.waitForExistence(timeout:4))
+        shorten.tap()
+        let replace = app.buttons["Replace sentence"]
+        guard replace.waitForExistence(timeout:25) else {
+            captureScreen("DeviceSentenceResult")
+            return XCTFail("No shorter version available")
+        }
+        expectText(field,original)
+        captureScreen("DeviceSentencePreview")
+        replace.tap()
+        XCTAssertTrue(replace.waitForNonExistence(timeout:4))
+        let edited = field.value as? String ?? ""
+        XCTAssertFalse(edited.isEmpty || edited == original || edited == "Write here")
+        XCTAssertLessThan(edited.count,original.count)
+        XCTAssertFalse(edited.lowercased().contains("i can"),"Shorten answered the invitation")
+        XCTAssertTrue(edited.contains("?") || edited.lowercased().contains("let me know") ||
+                      edited.lowercased().contains("confirm") || edited.lowercased().contains("rsvp"),
+                      "Shorten lost the request")
+        tap(408,797)
+        expectText(field,original)
     }
 
     @MainActor func testDeviceWriting() throws {

@@ -133,6 +133,15 @@ Open the four squares and tap **Tools**. The three layout buttons move the portr
 - Tap a named service to send a lookup. Apple Maps shows place names and available addresses. Wikipedia shows article titles. Tap a result to insert its name and link. Back returns to the search without changing your draft. You can also insert a Google or Maps search link without making a request. [Open-Meteo](https://open-meteo.com/) receives the city name and the coordinates of its first match for current temperature. To see Exchange, enter an amount and two different currency codes, such as `25 USD EUR` or `25usd to eur`. [Frankfurter](https://frankfurter.dev/) receives only the currency codes. The estimate uses a dated reference rate.
 - In Apple Shortcuts, add Ducking’s **Create Calendar Event** or **Create Reminder** action. Review the confirmation before saving. Calendar uses write-only permission. Reminders requires full permission and the action saves to the default list.
 
+### Edit the last sentence on iPhone
+
+At the end of a short draft, open **Keyboard tools → Write**. Ducking shows the last sentence before you choose an action. For example, type **Hello. How are you**, tap **Finish locally** (or **Finish sentence**), then compare the original with **How are you?**. Tap **Replace sentence** to apply it. The first sentence stays intact. To restore the original, press Delete immediately or tap Undo when offered.
+
+- Finishing a sentence cleans up spacing, capitalization and punctuation locally, with no API key, Apple Intelligence or Full Access required.
+- With Apple Intelligence or a connected provider, try **Shorten**, **Friendly** or another writing action. Check the destination above the source text. An online action sends the displayed sentence with its instructions and applicable style settings. Earlier sentences and the rest of your draft stay out of the request. Choose **Ask a question instead** to start a separate question with a connected provider.
+- This shortcut requires predictions and a regular text field with the cursor at the end. It uses the text the app makes available, up to 90 characters in the sentence. It skips recognized private fields, possible credentials, links and ambiguous text at the edge of the keyboard’s context. Check the preview before sending or replacing. For longer passages, multiline changes or a different range, select the text explicitly.
+- Ducking checks that the field, text and cursor still match before replacing. A sentence replacement must fit on one line and within the 96-character context, including trailing spaces. Undo is available when the app reports the expected result back to the keyboard.
+
 ### Edit a selection on iPhone
 
 Selecting a phrase often includes the space after it. Ducking preserves the selection’s outer spaces, tabs and line breaks when you replace it. If you change the selected text during a rewrite, reselect it and start a new edit.
@@ -153,7 +162,7 @@ Ducking is free and has no AI subscription. Bring an API key from one or more pr
 | Custom | HTTPS Chat Completions with bearer authentication | Your model or agent ID | Your agent provider |
 
 1. In **Ducking → Personalize keyboard → AI agent**, choose a provider. Check the model, enter a dedicated key with a spending limit, and tap **Save connection**. For Custom, enter the full HTTPS endpoint including its path. Saving makes no network request.
-2. Enable **Allow Full Access** for Ducking in iOS Keyboard settings to use Ask. Open **Keyboard tools → Ask**. Check the destination above the question. If you have several connections, use the arrows to switch for this session. Type a question and tap send. Review the answer before tapping **Insert**.
+2. Enable **Allow Full Access** for Ducking in iOS Keyboard settings to use Ask. Open **Keyboard tools → Ask**. If Write appears, open it and choose **Ask a question instead**. Check the destination above the question. If you have several connections, use the arrows to switch for this session. Type a question and tap send. Review the answer before tapping **Insert**.
 3. Select up to 400 characters and open **Keyboard tools → Write**, or open **Tools → Writing actions** and paste text. If you found an action through search, tap it again in the preview to send the displayed input. Review the text and provider before choosing an action. You can fix grammar, change tone, shorten, summarize, translate, clean dictation or pick a suggested reply. Review the result before inserting it or replacing the selection. In Replies, tap **Back** from the preview to compare another suggestion from the same request. **Voice draft** also offers cleanup with the preferred provider.
 4. In **Writing & shortcuts**, save a language pair, custom instructions and optional style guidance. Tapping an action sends the displayed input and its instructions, including your style guidance except for translation. The combined request must fit 600 characters.
 
@@ -363,6 +372,8 @@ Run `bash test.sh` on macOS for synthetic paths, completion, editing and context
 Engine/model.tsv contains counts from The Adventures of Sherlock Holmes and War and Peace in [Peter Norvig’s big.txt](https://norvig.com/big.txt), plus heavily weighted sample phrases in training.txt. Rebuild with `python3 train.py /path/to/big.txt`. The model uses word counts, adjacent word counts, edit distance and sampled gesture geometry. The separate sentence review feature uses Apple Foundation Models only on request. The demo phrase is in training data. The tests measure regression cases. Real-world accuracy needs separate measurement. Expect gaps with names, slang, fast overlapping taps, unusual punctuation, and languages other than English.
 
 ## Reproducible checks
+
+On the configured 440 × 956 pt iPhone simulator, run `testWriteLastSentence` in KeyboardUITests to check the local finish action, preservation of earlier text, Delete to undo, and cancellation after a host edit. With Apple Intelligence available and no active API provider, `testDeviceSentence` and `testDeviceWriting` exercise on-device generation for a draft and an explicit selection. The Swift suite uses local test responses for remote providers.
 
 Run `bash benchmark.sh` from the project root for the synthetic swipe, shorthand, sentence repair, undo and touch benchmarks. See [the benchmark report](Benchmarks/Results.md) for baseline reproduction, interpretation and limitations.
 
