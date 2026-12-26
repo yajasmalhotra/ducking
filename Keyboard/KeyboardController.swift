@@ -222,6 +222,12 @@ final class KeyboardController: UIInputViewController {
                   (proxy.perform(getter)?.takeUnretainedValue() as? UUID) == document else { return nil }
             return proxy.selectedText
         }
+        typing.selectionContext = { [weak self] in
+            guard let proxy = self?.textDocumentProxy, proxy.isSecureTextEntry != true,
+                  (proxy.textContentType ?? nil) != .oneTimeCode else { return nil }
+            return (String((proxy.documentContextBeforeInput ?? "").suffix(96)),
+                    String((proxy.documentContextAfterInput ?? "").prefix(32)))
+        }
         typing.readSelection = { [weak self] in
             guard let self, self.hasFullAccess else { return nil }
             return self.typing.localSelection()

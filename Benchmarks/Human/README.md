@@ -2461,6 +2461,33 @@ python3 Benchmarks/Human/mobile.py --contextual "$mobile" "$d/mobile.74" "$d/mob
 python3 Benchmarks/Human/mobile.py --openings "$mobile" "$d/start.74" "$d/start.104" "$d/start.105"
 ```
 
+## Correcting a selected word
+
+Use the [iOS spelling agreement](#ios-spelling-agreement) setup and the pinned Typing37k data. Compile the current editor with the selection replay enabled. The reference editor uses the standard replay without this flag. Each query first types the word and presses Space. For unchanged results the harness simulates selecting just the word, tapping each available option separately and pressing Delete. Only the scorer sees the expected spellings.
+
+```sh
+mkdir -p "$d/159"
+git archive f395d39 Engine Shared/Typing.swift Shared/Transfer.swift | tar -C "$d/159" -xf -
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 "$d/159"/Engine/*.swift "$d/159"/Shared/*.swift Benchmarks/Human/Space.swift -o "$d/ios159"
+xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target arm64-apple-ios26.0-simulator -O -j 2 -D DUCKING_SELECTED Engine/*.swift Shared/Typing.swift Shared/Transfer.swift Benchmarks/Human/Space.swift -o "$d/ios160"
+for f in five long start; do
+    case "$f" in
+        five) args="--contextual --five-only"; mode= ;;
+        long) args=--contextual; mode= ;;
+        start) args=--openings; mode=--sentence ;;
+    esac
+    python3 Benchmarks/Human/mobile.py $args "$mobile" > "$d/$f"
+    xcrun simctl spawn "$id" "$d/ios159" "$PWD/Engine/model.tsv" "$d/$f" --record-highlight $mode > "$d/$f.159"
+    xcrun simctl spawn "$id" "$d/ios160" "$PWD/Engine/model.tsv" "$d/$f" --selected $mode > "$d/$f.160"
+    cut -f1-6 "$d/$f.159" > "$d/baseline"
+    cut -f1-6 "$d/$f.160" | cmp - "$d/baseline"
+    python3 Benchmarks/Human/mobile.py $args --selected "$mobile" "$d/$f.160"
+done
+```
+
+Run the shell loop in Bash for argument splitting. On a configured 440 × 956 simulator run `testSelectedSpelling`, `testSelectedMiddleWord` and `testSelectedFormatting` to verify the actual selection and the switch between spelling and formatting actions.
+
 ## Repeated letters and five-letter words
 
 Use the [iOS spelling agreement](#ios-spelling-agreement) setup with reference `8e906bb`, the current `Space.swift` and tags 158 and 159. Use Python 3.10 or later. Generate all files before launching either replay.

@@ -108,7 +108,9 @@ Under **Personalize keyboard → Keyboard colors**, choose a suggestion highligh
 
 The four-square button opens Keyboard tools. The plain keyboard icon returns to typing. The pin chooses a shortcut. The best suggestion keeps its full touch target even where the colored glass is inset from the top corner.
 
-Select text to reveal **Case**, **Format** and **Write** above the keys. Case and Format work on device without Full Access or an API key. For text longer than 8 KiB, select a shorter passage.
+Double-tap a misspelled word, such as **reciever**. If Ducking finds a close spelling, tap **receiver** above the keys to replace just that word. Ducking keeps the surrounding spaces. Press Delete immediately to undo. Tap **Aa** to switch to **Case**, **Format** and **Write**, then tap the spelling icon to return. Selecting a phrase opens the editing tools directly.
+
+Spelling, Case and Format work on device without Full Access or an API key. Spelling uses the English dictionary in ordinary text fields where predictions are enabled. It skips all-caps and mixed-case tokens, saved spellings, and supported shorthand. You can also select a contraction like **Im** to restore its apostrophe. Selection edits do not train the typing model. For formatting text longer than 8 KiB, select a shorter passage.
 
 - **Case** previews uppercase, lowercase, capitalized words and sentence case. Tap a preview to apply it.
 - **Format** cleans spacing, joins wrapped lines, adds bullets or numbers, or removes list markers. Check the preview and tap **Replace selection** to apply it.

@@ -8,6 +8,8 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("data", type=Path)
 parser.add_argument("runs", nargs="*", type=Path)
+parser.add_argument("--selected", action="store_true",
+                    help="Measure manual spelling offers on a selected word after Space abstains")
 parser.add_argument("--audit-highlights", action="store_true",
                     help="Group unapplied highlights by edit type and count the cost of accepting them")
 parser.add_argument("--two-keys", action="store_true", help="Also report two-letter input metrics")
@@ -21,6 +23,8 @@ mode.add_argument("--suggestions", action="store_true", help="Score two alternat
 args = parser.parse_args()
 if args.five_only and not args.contextual:
     parser.error("--five-only requires --contextual")
+if args.selected and (not args.runs or not (args.contextual or args.openings) or args.audit_highlights):
+    parser.error("--selected needs --contextual or --openings and selected-word replay output")
 word_lengths = range(5, 6) if args.five_only else range(6, 15)
 if args.audit_highlights and (not args.runs or not (args.contextual or args.openings)):
     parser.error("--audit-highlights needs --contextual or --openings and a --record-highlight replay")
@@ -90,6 +94,35 @@ if args.practice:
         for label in ["correct pick", "valid input", "other or ambiguous"]:
             print(file.name, label, counts[label, "total"], "picked", counts[label, "picked"],
                   "different", counts[label, "different"])
+    raise SystemExit
+
+if args.selected:
+    for file in args.runs:
+        counts = Counter()
+        with file.open() as source:
+            for line, key in zip(source, queries, strict=True):
+                tag, blank, raw, previous, highlight, answer, offered, reversible = line.rstrip().split("\t")
+                assert tag == "mobile" and blank == "_" and (raw, previous) == key and reversible == "true"
+                choices = [] if offered == "_" else offered.lower().split("|")
+                assert len(choices) <= 2 and raw.lower() not in choices
+                if answer.lower() != raw.lower():
+                    assert not choices
+                    continue
+                for (_, gold), count in queries[key].items():
+                    if raw.lower() in gold:
+                        counts["valid"] += count
+                        counts["valid with offer"] += count * bool(choices)
+                        continue
+                    counts["untouched typos"] += count
+                    if choices:
+                        counts["shown"] += count
+                        counts["correct first"] += count * (choices[0] in gold)
+                        counts["correct available"] += count * bool(gold.intersection(choices))
+                    if highlight.lower() in gold:
+                        counts["correct highlight before Space"] += count
+                        counts["available on selection"] += count * bool(gold.intersection(choices))
+                        counts["first on selection"] += count * bool(choices and choices[0] in gold)
+        print(file.name, dict(counts))
     raise SystemExit
 
 runs = []

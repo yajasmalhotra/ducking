@@ -60,7 +60,29 @@ import UIKit
         precondition(!editor.options.isEmpty)
         let recordTaps = CommandLine.arguments.contains("--record-taps")
         let recordHighlight = CommandLine.arguments.contains("--record-highlight")
-        precondition(!recordHighlight || !recordTaps)
+        let selected = CommandLine.arguments.contains("--selected")
+        precondition(!recordTaps || (!recordHighlight && !selected))
+        #if DUCKING_SELECTED
+        var selection:(before:String,word:String)?
+        if selected {
+            // The proxy hides the prefix while a word is selected and
+            // replaces that selection atomically on the next insertion.
+            editor.context = { selection == nil ? text : nil }
+            editor.localSelection = { selection?.word }
+            editor.selectionContext = { selection.map { ($0.before,"") } }
+            editor.canReplace = { selection == nil }
+            editor.insert = { value in
+                if let previous = selection { text = previous.before; selection = nil }
+                text += value
+            }
+            editor.erase = {
+                if let previous = selection { text = previous.before; selection = nil }
+                else { text.removeLast() }
+            }
+        }
+        #else
+        precondition(!selected,"Compile with -D DUCKING_SELECTED to test selected spelling")
+        #endif
         let timing = CommandLine.arguments.contains("--timing")
         let timeLetters = CommandLine.arguments.contains("--time-letters")
         var letterTimes = [UInt64]()
@@ -123,7 +145,7 @@ import UIKit
                 }
             }
             let preview = editor.displayedOptions
-            let highlight = recordHighlight ? editor.highlightedOption : nil
+            let highlight = recordHighlight || selected ? editor.highlightedOption : nil
             let typed = text
             clock += 0.10
             let start = timing ? DispatchTime.now().uptimeNanoseconds : 0
@@ -132,6 +154,38 @@ import UIKit
             precondition(text.hasPrefix(prefix) && text.last == " ")
             let word = String(text.dropFirst(prefix.count).dropLast())
             var reversible = true
+            #if DUCKING_SELECTED
+            if selected {
+                // No gold labels reach the editor. Emit one row even for
+                // unchanged valid words, missing highlights and Space fixes.
+                var choices = [String]()
+                if text == typed+" " {
+                    func selectWord() {
+                        text = typed
+                        selection = (prefix,word)
+                        editor.refresh(external:true)
+                    }
+                    selectWord()
+                    choices = editor.selectionSpelling?.words ?? []
+                    for (index,choice) in choices.enumerated() {
+                        // Each replacement consumes its own selection ID.
+                        if index > 0 { selectWord() }
+                        guard let offer = editor.selectionSpelling,
+                              editor.replaceSelection(with:choice,id:offer.id),
+                              selection == nil, text.utf8.elementsEqual((prefix+choice).utf8) else {
+                            reversible = false
+                            continue
+                        }
+                        editor.backspace()
+                        if !text.utf8.elementsEqual(typed.utf8) { reversible = false }
+                    }
+                    selection = nil
+                }
+                print(line,highlight ?? "_",word,choices.isEmpty ? "_" : choices.joined(separator:"|"),
+                      reversible,separator:"\t")
+                continue
+            }
+            #endif
             if text != typed+" " {
                 editor.backspace()
                 reversible = text == typed

@@ -236,6 +236,58 @@ final class Typing: ObservableObject {
         let source:String
     }
     var localSelection:()->String? = { nil }
+    var selectionContext:()->(before:String,after:String)? = { nil }
+    struct SelectionSpelling {
+        let id = UUID()
+        let words:[String]
+        fileprivate let source:String, before:String, after:String
+        fileprivate func matches(_ text:String, _ context:(before:String,after:String)) -> Bool {
+            source.utf8.elementsEqual(text.utf8) && before.utf8.elementsEqual(context.before.utf8)
+                && after.utf8.elementsEqual(context.after.utf8)
+        }
+    }
+    @Published private(set) var selectionSpelling:SelectionSpelling?
+    private func selectedWord(_ text:String) -> String? {
+        guard field == .normal, predictions, permitsTextTools, text.utf8.count <= 24 else { return nil }
+        let word = text.trimmingCharacters(in:CharacterSet(charactersIn:" "))
+        guard (2...16).contains(word.utf8.count), word.allSatisfy({ $0.isASCII && $0.isLetter }),
+              !Predictor.protectedCase(word), !protectsSpelling(word), !draft.contains(word),
+              personal[Self.normalized(word)] == nil, expansion(word) == nil else { return nil }
+        return word
+    }
+
+    private func spellingOffer(for text:String) -> SelectionSpelling? {
+        guard let model, let word = selectedWord(text), let bounds = selectionContext() else { return nil }
+        if let offer = selectionSpelling, offer.matches(text,bounds) { return offer }
+        // The host may select one component of a handle, URL or a longer
+        // word. A period followed by another letter can be a domain.
+        let right = bounds.after
+        guard text.first == " " || Self.startsWord(bounds.before[...]) else { return nil }
+        if text.last != " ", let next = right.first {
+            guard Self.endsWord(next), next != "." || right.dropFirst().first?.isLetter != true
+            else { return nil }
+        }
+        let left = Self.repairContext(bounds.before,word:word).last ?? ""
+        let words = model.selectedSpellings(word,after:left,accepts:systemRecognizes)
+        guard !words.isEmpty else { return nil }
+        return SelectionSpelling(words:words,source:text,before:bounds.before,after:right)
+    }
+
+    @discardableResult func replaceSelection(with word:String,id:UUID) -> Bool {
+        guard let offer = selectionSpelling, offer.id == id, offer.words.contains(word),
+              selectedWord(offer.source) != nil, let bounds = selectionContext(),
+              let text = localSelection(), offer.matches(text,bounds) else { return false }
+        let replacement = WritingSelection.replacement(word,for:text)
+        insertVerbatim(replacement)
+        // Arm Delete only after the host echoes the exact replacement.
+        // No tap, rejection or vocabulary learning from selected host text.
+        if let snapshot, snapshot.utf8.elementsEqual((bounds.before+replacement).suffix(96).utf8),
+           afterCursor().utf8.elementsEqual(bounds.after.utf8) {
+            undo = (text,replacement,"",word)
+            selectionUndoSuffix = bounds.after
+        }
+        return true
+    }
     @Published private(set) var selectionEdit:SelectionEdit?
     @Published private(set) var showsSelectionActions = false
     var hasSelection:Bool { permitsTextTools && localSelection()?.isEmpty == false }
@@ -412,7 +464,10 @@ final class Typing: ObservableObject {
     private var lastPredictions = true
     var midWord: Bool { !committed && !typed.isEmpty }
     @Published var systemVocabulary = SystemVocabulary() {
-        didSet { updateSystemCompletion() }
+        didSet {
+            updateSystemCompletion()
+            if let offer = selectionSpelling, selectedWord(offer.source) == nil { selectionSpelling = nil }
+        }
     }
     private var importedVocabulary = SystemVocabulary()
     private func protectsSpelling(_ word:String) -> Bool {
@@ -609,8 +664,9 @@ final class Typing: ObservableObject {
     private var memory: EditMemory
     private var recent = [String]()
     private var undo: (original:String, replacement:String, from:String, edit:String)? {
-        didSet { priorSwipeMemory = nil }
+        didSet { priorSwipeMemory = nil; selectionUndoSuffix = nil }
     }
+    private var selectionUndoSuffix:String?
     private var priorSwipeMemory: EditMemory?
     // Delete can be the start of erasing the whole word. Keep a rejection
     // provisional until the restored spelling survives the edit.
@@ -806,6 +862,7 @@ final class Typing: ObservableObject {
         habits.finishWrites()
         cancelSelectionEdit()
         if showsSelectionActions { showsSelectionActions = false }
+        if selectionSpelling != nil { selectionSpelling = nil }
         addressSession &+= 1
         if codeSession != nil { codeSession = nil }
         closeAgent()
@@ -902,8 +959,13 @@ final class Typing: ObservableObject {
     private func refresh(_ current:String?, external:Bool = false) {
         // Only a hidden prefix can indicate a selection. Don't read the
         // document proxy during ordinary typing or SwiftUI body updates.
-        let selected = current == nil && hasSelection
+        let selection = current == nil && permitsTextTools ? localSelection() : nil
+        let selected = selection?.isEmpty == false
         if showsSelectionActions != selected { showsSelectionActions = selected }
+        if selected || selectionSpelling != nil {
+            let next = selection.flatMap(spellingOffer)
+            if selectionSpelling?.id != next?.id { selectionSpelling = next }
+        }
         if field == .email || field == .url || current?.last == "=" || !inlineActions.isEmpty ||
             (!preferences.snippets.isEmpty && current?.suffix(17).contains("/") == true) {
             let actions = availableActions(current)
@@ -1596,8 +1658,16 @@ final class Typing: ObservableObject {
     }
     @discardableResult func undoLast() -> Bool { undoLast(fromDelete:false) }
     private func undoLast(fromDelete:Bool) -> Bool {
-        guard let old = undo, let current = context(), current == snapshot,
-              old.replacement.isEmpty || (current.hasSuffix(old.replacement) && canReplace()) else { return false }
+        guard let old = undo, let current = context(), let snapshot, current == snapshot else { return false }
+        if let suffix = selectionUndoSuffix {
+            // A selection can include the space immediately before another
+            // word. Only this undo may cross that already verified boundary.
+            guard current.utf8.elementsEqual(snapshot.utf8), current.hasSuffix(old.replacement),
+                  afterCursor().utf8.elementsEqual(suffix.utf8),
+                  old.replacement.last == " " || canReplace() else { return false }
+        } else if !old.replacement.isEmpty && !(current.hasSuffix(old.replacement) && canReplace()) {
+            return false
+        }
         lastSpace = -.infinity
         if let priorSwipeMemory { memory.restoreSwipes(from:priorSwipeMemory) }
         for _ in old.replacement { erase() }

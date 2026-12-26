@@ -1,5 +1,20 @@
 # Ducking keyboard benchmarks
 
+## Build 160 · Correcting a selected word
+
+The [selection replay](Human/README.md#correcting-a-selected-word) types the same 26,835 unique Typing37k inputs as build 159. It selects the word when Space leaves it unchanged. The columns below count observations by frequency. The original highlight and Space result matched build 159 for every input.
+
+| Input | Correct highlight left literal | Correct first choice on selection | Valid inputs with a spelling offer |
+|---|---:|---:|---:|
+| Five letters after a word | 891 | 665 | 0 / 124,624 |
+| Six to fourteen letters after a word | 3,886 | 3,028 | 84 / 260,639 |
+| Sentence openings | 1,210 | 608 | 0 / 139,073 |
+| Total | 5,987 | 4,301 | 84 / 524,336 |
+
+Double-tapping exposed the intended spelling first for 71.8% of these previously highlighted misses. The offer still requires a tap. Across all 15,333 typos left unchanged, including cases without a correct highlight, 4,883 had the right spelling among the available choices. No valid input was changed on Space. The first prototype offered alternatives on 1,359 valid occurrences. Preferring the closest spellings and restricting capitalized inputs reduced that to 84.
+
+The replay applied 6,121 displayed choices across 4,822 distinct inputs. Immediate Delete restored the original text for each. This is an editor check with simulated selections and UIKit spelling checks. It cannot establish how often people notice or choose a correction. These samples informed development.
+
 ## Build 159 · Repeated letters and five-letter words
 
 Compared with [build 158](https://github.com/yajasmalhotra/ducking/commit/8e906bb) using the [iOS editor replay](Human/README.md#repeated-letters-and-five-letter-words). These Typing37k counts weight each observation by frequency. The last column counts wrong replacements of mistyped words in each build.
@@ -10,7 +25,7 @@ Compared with [build 158](https://github.com/yajasmalhotra/ducking/commit/8e906b
 | Six to fourteen letters after a word | 12,899 | 3,200 | 3,227 | 69 |
 | Sentence openings | 4,352 | 815 | 820 | 43 |
 
-All 40 gains came from previously highlighted spellings left literal on Space. There were no lost fixes, and all 544,933 valid occurrences stayed unchanged. The three samples still have 5,987 correctly highlighted typos that stay literal. The samples informed tuning, so real typing can differ.
+All 40 gains came from previously highlighted spellings left literal on Space. There were no lost fixes. The 544,933 occurrences include 20,597 typos and 524,336 valid inputs. Both builds left all valid inputs unchanged. The three samples still have 5,987 correctly highlighted typos that stay literal. The samples informed tuning, so real typing can differ.
 
 | Generated sentence openings | Inputs | Correct before | Correct after |
 |---|---:|---:|---:|

@@ -3044,6 +3044,57 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertNotEqual((field.value as? String)?.lowercased(),"hello")
     }
 
+    #if targetEnvironment(simulator)
+    @MainActor func testSelectedMiddleWord() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("top reciever is")
+        expectText(field,"Top reciever is")
+        field.coordinate(withNormalizedOffset:CGVector(dx:0.17,dy:0.5)).doubleTap()
+        let button = app.buttons["Replace with receiver"].firstMatch
+        guard button.waitForExistence(timeout:4) else {
+            captureScreen("MissingMiddleCorrection")
+            return XCTFail("No correction for selected reciever")
+        }
+        captureScreen("MiddleCorrection")
+        button.tap()
+        expectText(field,"Top receiver is")
+        tap(408,797)
+        expectText(field,"Top reciever is")
+    }
+
+    @MainActor func testSelectedSpelling() throws {
+        let (app,enter,tap) = try typingFixture()
+        let field = app.textFields["sample"]
+        enter("exatc")
+        expectText(field,"Exatc")
+        field.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)).doubleTap()
+        let replace = app.buttons["Replace with Exact"].firstMatch
+        guard replace.waitForExistence(timeout:4) else {
+            captureScreen("MissingSelectedSpelling")
+            return XCTFail("No correction for selected Exatc")
+        }
+        expectText(field,"Exatc")
+        captureScreen("SelectedSpelling")
+        app.buttons["Selection actions"].firstMatch.tap()
+        let spelling = app.buttons["Spelling suggestions"].firstMatch
+        XCTAssertTrue(spelling.waitForExistence(timeout:4))
+        for name in ["Case","Format","Write"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.isHittable,name)
+        }
+        XCTAssertFalse(replace.exists)
+        expectText(field,"Exatc")
+        captureScreen("SelectedSpellingActions")
+        spelling.tap()
+        XCTAssertTrue(replace.waitForExistence(timeout:4))
+        expectText(field,"Exatc")
+        replace.tap()
+        expectText(field,"Exact")
+        tap(408,797)
+        expectText(field,"Exatc")
+    }
+    #endif
+
     @MainActor func testSelectedFormatting() throws {
         let (app,enter,_) = try typingFixture()
         let field = app.textFields["sample"]

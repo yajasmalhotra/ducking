@@ -4920,6 +4920,50 @@ extension Predictor {
         s.dropFirst().contains(where: { $0.isUppercase }) || s.contains { !$0.isLetter && $0 != "'" }
     }
     func isTerm(_ s:String) -> Bool { terms[s] != nil }
+    // Selected host text has no touch history. A tap can restore just
+    // an apostrophe even when iOS also accepts the informal spelling.
+    func selectedSpellings(_ input:String, after previous:String, accepts:(String)->Bool) -> [String] {
+        let raw = input.lowercased()
+        guard (2...16).contains(raw.utf8.count), raw.utf8.allSatisfy({ (97...122).contains($0) }),
+              !Self.protectedCase(input), personal[raw] == nil, !Self.shorthand.contains(raw),
+              !Self.deliberateOnly.contains(raw), !known.contains(raw), terms[raw] == nil else { return [] }
+        if let form = contractionsByLetters[raw] ?? optionalContractions[raw] {
+            return [Self.restoreCase(form,like:input)]
+        }
+        guard raw.count >= 3, !recognizes(raw), !accepts(raw), !accepts(raw.capitalized) else { return [] }
+        let letters = Array(raw)
+        let title = input.first?.isUppercase == true
+        let limit = title || letters.count < 6 ? 1 : 2
+        var candidates = suggest(raw,after:previous)
+        // Recover single omissions displaced by long prefix completions.
+        // Use the existing first/last-letter index only on selection.
+        var missing:[Word] = []
+        tapWords(letters,limit:1) { other in
+            if other.letters.count == letters.count+1, common.contains(other.text),
+               Self.tapDistance(letters,other.letters,limit:1) == 1 { missing.append(other) }
+        }
+        // Keep the model's first choice. Give a dropped letter a chance
+        // before filling both slots with substitutions of the same key.
+        let insertions = missing.sorted { $0.prior > $1.prior }.map(\.text)
+        candidates.insert(contentsOf:insertions,at:min(candidates.count,1))
+        var result = [String]()
+        var best = limit
+        for word in candidates {
+            guard word != raw, !result.contains(word), !Self.fragments.contains(word),
+                  !Self.shorthand.contains(word), !Self.deliberateOnly.contains(word),
+                  word.utf8.allSatisfy({ (97...122).contains($0) || $0 == 39 }),
+                  !title || word.first == raw.first || word.dropFirst().first == raw.first,
+                  !word.hasPrefix(raw) || word.utf8.count == raw.utf8.count+1 || word.dropFirst(raw.count).first == "'"
+            else { continue }
+            let distance = Self.tapDistance(letters,Array(word),limit:best)
+            guard distance <= best, distance == 1 || (word.first == raw.first && word.last == raw.last),
+                  accepts(word) else { continue }
+            if distance < best { result.removeAll(); best = distance }
+            if result.count < 2 { result.append(word) }
+            if best == 1 && result.count == 2 { break }
+        }
+        return result.map { Self.restoreCase($0,like:input) }
+    }
     func habitVocabulary() -> Set<String> {
         known.union(recognized.keys).union(terms.keys).subtracting(Self.clippedNegatives)
     }

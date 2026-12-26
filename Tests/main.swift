@@ -1985,6 +1985,99 @@ func fresh() -> Typing {
 }
 do {
     let editor = fresh()
+    var selected:String?
+    var before = "", after = ""
+    var reads = 0
+    editor.localSelection = { selected }
+    editor.selectionContext = { reads += 1; return (before,after) }
+    editor.context = { selected == nil ? before : nil }
+    editor.afterCursor = { after }
+    editor.canReplace = { selected == nil && after.first.map(Typing.endsWord) != false }
+    editor.insert = { selected = nil; before += $0 }
+    editor.erase = { before.removeLast() }
+    let accepted = Set(["exact","receiver","receivers","forward","toward","hello","eat","ratio","me"])
+    editor.systemRecognizes = { accepted.contains($0.lowercased()) }
+    func select(_ word:String,_ left:String = "",_ right:String = "") {
+        before = left
+        selected = word
+        after = right
+        editor.refresh(external:true)
+    }
+    editor.tap("a")
+    expect(reads == 0,"ordinary taps do not request selection context")
+    select("Exatc")
+    expect(editor.selectionSpelling?.words == ["Exact"],"one close correction without a distracting weaker guess")
+    if let offer = editor.selectionSpelling {
+        editor.refresh(external:true)
+        expect(editor.selectionSpelling?.id == offer.id,"same selection keeps the visible action stable")
+        expect(!editor.replaceSelection(with:"Eat",id:offer.id),"reject unoffered spelling")
+        after = " changed"
+        expect(!editor.replaceSelection(with:"Exact",id:offer.id),"same word in a different location is stale")
+        after = ""
+        selected = "Other"
+        expect(!editor.replaceSelection(with:"Exact",id:offer.id),"check selection bytes at tap time")
+        select("reciever","a ",".")
+        expect(!editor.replaceSelection(with:"Exact",id:offer.id),"previous offer cannot edit a new selection")
+    }
+    for (original,word,left,right) in [("Exatc","Exact","",""),("reciever","receiver","a ","."),
+                                      ("Im","I'm","",""),("ive","I've","",""),("thats","that's","",""),
+                                      (" reciever  "," receiver  ","one","two"),("foward","forward","go ","!")] {
+        select(original,left,right)
+        let body = word.trimmingCharacters(in:.whitespaces)
+        guard let offer = editor.selectionSpelling, offer.words.contains(body) else {
+            expect(false,"missing selected spelling for "+original)
+            continue
+        }
+        expect(editor.replaceSelection(with:body,id:offer.id) && before == left+word && after == right &&
+               !editor.replaceSelection(with:body,id:offer.id),"replace exactly once with original spaces")
+        editor.backspace()
+        expect(before == left+original && after == right,"Delete restores exact selected text and spacing")
+    }
+    select("exatc ","say ","next")
+    if let offer = editor.selectionSpelling {
+        expect(editor.replaceSelection(with:"exact",id:offer.id),"replace without adding a space")
+        after = "different"
+        expect(!editor.undoLast() && before == "say exact ","do not undo against a moved cursor")
+    }
+    for (word,left,right) in [("exatc","@",""),("exatc","foo.",""),("exatc","",".com"),
+                              ("exatc","a",""),("exatc","","ly"),("exatc","","@example.org"),
+                              ("eXatc","",""),("EXATC","",""),("exatc hello","",""),
+                              ("exatc\n","",""),("hello","",""),("teh2","","")] {
+        select(word,left,right)
+        expect(editor.selectionSpelling == nil && editor.showsSelectionActions,"retain selection tools for "+left+word+right)
+    }
+    for word in Predictor.shorthand {
+        select(word)
+        expect(editor.selectionSpelling == nil,"no selection correction for "+word)
+    }
+    select("Exatc")
+    let pending = editor.selectionSpelling
+    editor.systemVocabulary = SystemVocabulary([("","Exatc")])
+    if let pending {
+        expect(!editor.replaceSelection(with:"Exact",id:pending.id),"new system vocabulary vetoes a pending offer")
+    }
+    editor.refresh(external:true)
+    expect(editor.selectionSpelling == nil,"protect Apple vocabulary")
+    editor.systemVocabulary = .init()
+    editor.predictions = false
+    select("Exatc")
+    expect(editor.selectionSpelling == nil,"respect host autocorrection setting")
+    editor.predictions = true
+    editor.field = .credential
+    let oldReads = reads
+    select("Exatc")
+    expect(editor.selectionSpelling == nil && reads == oldReads,"don't request protected field context")
+    editor.field = .normal
+    var settings = Preferences()
+    settings.words = ["Exatc"]
+    editor.apply(settings)
+    select("exatc")
+    expect(editor.selectionSpelling == nil,"keep personal spellings literal")
+    editor.endSession()
+    expect(editor.selectionSpelling == nil && !editor.showsSelectionActions,"leave no selection state across sessions")
+}
+do {
+    let editor = fresh()
     editor.resetPreferences()
     func edgeWord(_ raw:String = "connevcting", after prefix:String = "for ", manual:Bool = false) {
         editor.endSession()
